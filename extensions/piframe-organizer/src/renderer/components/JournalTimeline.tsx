@@ -1,5 +1,5 @@
-import { useEffect, useRef, type JSX, type KeyboardEvent, type MouseEvent } from 'react'
-import { Button, IconButton } from '@piframe/ui/react'
+import { useEffect, useRef, useState, type JSX, type KeyboardEvent, type MouseEvent } from 'react'
+import { Button, IconButton, SearchInput } from '@piframe/ui/react'
 import type { JournalEntry } from '../../shared/types'
 
 export function formatJournalTimestamp(iso: string): string {
@@ -35,6 +35,13 @@ export function sortJournalNewestFirst(entries: JournalEntry[]): JournalEntry[] 
       return b.index - a.index
     })
     .map((item) => item.entry)
+}
+
+export function matchesJournalSearch(entry: JournalEntry, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  if (entry.text.toLowerCase().includes(needle)) return true
+  return formatJournalTimestamp(entry.timestamp).toLowerCase().includes(needle)
 }
 
 export function formatJournalDateHeading(date: Date = new Date()): string {
@@ -199,26 +206,90 @@ export function JournalHistory({
   onNewEntry,
   onDelete
 }: JournalHistoryProps): JSX.Element {
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const input = searchInputRef.current
+    if (!input) return
+    if (searchOpen) {
+      input.focus()
+      const end = input.value.length
+      try {
+        input.setSelectionRange(end, end)
+      } catch {
+        // Ignore selection errors on unsupported input environments.
+      }
+    } else if (document.activeElement === input) {
+      input.blur()
+    }
+  }, [searchOpen])
+
   const sortedEntries = sortJournalNewestFirst(entries)
+  const trimmedQuery = searchQuery.trim()
+  const isFiltering = searchOpen && trimmedQuery.length > 0
+  const visibleEntries = isFiltering
+    ? sortedEntries.filter((entry) => matchesJournalSearch(entry, trimmedQuery))
+    : sortedEntries
 
   return (
     <section className="org-journal-history" aria-label="Journal entries">
       <div className="org-journal-history-head">
         <span className="org-section-label">Journal Entries</span>
-        <IconButton
-          icon="plus"
-          size="sm"
-          aria-label="New journal entry"
-          tooltip="New journal entry"
-          onClick={onNewEntry}
-        />
+        <div className="org-journal-history-actions">
+          <IconButton
+            icon="search"
+            size="sm"
+            active={searchOpen}
+            aria-pressed={searchOpen}
+            aria-expanded={searchOpen}
+            aria-label="Search journal entries"
+            tooltip={searchOpen ? 'Close search' : 'Search journal entries'}
+            onClick={() => setSearchOpen((open) => !open)}
+          />
+          <IconButton
+            icon="plus"
+            size="sm"
+            aria-label="New journal entry"
+            tooltip="New journal entry"
+            onClick={onNewEntry}
+          />
+        </div>
       </div>
 
-      {sortedEntries.length === 0 ? (
-        <div className="org-journal-empty">No journal entries yet.</div>
+      <div
+        className="org-journal-search-shell"
+        data-open={String(searchOpen)}
+        aria-hidden={!searchOpen || undefined}
+        inert={!searchOpen || undefined}
+      >
+        <div className="org-journal-search-shell-inner">
+          <SearchInput
+            ref={searchInputRef}
+            value={searchQuery}
+            onValueChange={setSearchQuery}
+            onClear={() => searchInputRef.current?.focus()}
+            placeholder="Search journal entries…"
+            aria-label="Search journal entries"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                setSearchOpen(false)
+              }
+            }}
+          />
+        </div>
+      </div>
+
+      {visibleEntries.length === 0 ? (
+        <div className="org-journal-empty">
+          {isFiltering ? 'No matching journal entries.' : 'No journal entries yet.'}
+        </div>
       ) : (
         <div className="org-journal-list">
-          {sortedEntries.map((entry) => {
+          {visibleEntries.map((entry) => {
             const isEditing = editingId === entry.id
             return (
               <div

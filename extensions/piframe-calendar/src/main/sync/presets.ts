@@ -61,6 +61,7 @@ export const CANONICAL_TOOL_ROUTER_SLUGS: Record<CalendarOperationKey, string> =
 
 export const DEFAULT_META_SEARCH_TOOL = 'COMPOSIO_SEARCH_TOOLS'
 export const DEFAULT_META_EXECUTE_TOOL = 'COMPOSIO_MULTI_EXECUTE_TOOL'
+export const DEFAULT_META_MANAGE_CONNECTIONS_TOOL = 'COMPOSIO_MANAGE_CONNECTIONS'
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -284,7 +285,7 @@ export function resolvePresetTools(
       updateEvent: matchInner('updateEvent'),
       deleteEvent: matchInner('deleteEvent'),
       metaSearchTool: names.has(metaSearchName) ? metaSearchName : null,
-      metaExecuteTool: names.has(metaExecuteName) ? metaExecuteName : metaExecuteName
+      metaExecuteTool: names.has(metaExecuteName) ? metaExecuteName : null
     }
   }
 

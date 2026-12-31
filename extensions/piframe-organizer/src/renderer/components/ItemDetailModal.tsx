@@ -724,6 +724,7 @@ export function ItemDetailModal({
           {/* Right Column: Scrollable Journal Entries (all entries, newest on top) */}
           <div className="org-detail-col org-detail-col--right">
             <JournalHistory
+              key={`${activeItem.kind}:${activeItem.id}`}
               entries={currentItem.journal}
               editingId={editingJournalEntry?.id ?? null}
               onSelect={handleSelectJournalEntry}

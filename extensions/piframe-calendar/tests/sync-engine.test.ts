@@ -1726,4 +1726,29 @@ describe('CalendarSyncEngine', () => {
     expect(h.store.getEvent(ev.id)?.remote?.eventId).toBe('gcal_recreated_id')
     expect(h.syncStateStore.read().outbox).toEqual([])
   })
+
+  it('does not report a fresh lastSyncedAt or zeroed summary when sync runs with zero linked calendars, and logs a warning on manual sync', async () => {
+    const adapter = makeMockAdapter()
+    const h = setupHarness({
+      adapter,
+      config: makeConfig({ linkedCalendars: [] })
+    })
+
+    expect(h.engine.getStatus().linkedCalendarCount).toBe(0)
+    expect(h.engine.getStatus().lastSyncedAt).toBeNull()
+
+    const status = await h.engine.syncNow()
+
+    expect(status.state).toBe('idle')
+    expect(status.enabled).toBe(true)
+    expect(status.linkedCalendarCount).toBe(0)
+    expect(status.lastSyncedAt).toBeNull()
+    expect(status.lastSummary).toBeNull()
+    expect(adapter.pullChanges).not.toHaveBeenCalled()
+    expect(
+      h.syncStateStore
+        .read()
+        .log.some((entry) => entry.level === 'warning' && entry.action === 'no_linked_calendars')
+    ).toBe(true)
+  })
 })

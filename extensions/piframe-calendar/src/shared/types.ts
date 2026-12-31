@@ -327,6 +327,7 @@ export interface CalendarSyncStatusSnapshot {
   connectUrl?: string | null
   nextRetryAt?: string | null
   pendingOutboxCount: number
+  linkedCalendarCount?: number
   lastSummary: CalendarSyncSummary | null
 }
 

@@ -206,6 +206,7 @@ export class CalendarSyncEngine {
       state = null
     }
     const active = Boolean(config.enabled && config.serverName)
+    const activeLinks = getActiveLinks(config)
     this.status = {
       state: active ? 'idle' : 'disabled',
       enabled: Boolean(config.enabled),
@@ -217,6 +218,7 @@ export class CalendarSyncEngine {
       connectUrl: null,
       nextRetryAt: null,
       pendingOutboxCount: state ? state.outbox.length : 0,
+      linkedCalendarCount: activeLinks.length,
       lastSummary: null
     }
   }
@@ -229,6 +231,7 @@ export class CalendarSyncEngine {
     const config = this.getConfig()
     const serverName = config.serverName ?? null
     const serverChanged = serverName !== this.status.serverName
+    const linkedCalendarCount = getActiveLinks(config).length
 
     if (serverChanged) {
       this.consecutiveFailures = 0
@@ -247,7 +250,8 @@ export class CalendarSyncEngine {
         lastError: null,
         authLayer: null,
         connectUrl: null,
-        nextRetryAt: null
+        nextRetryAt: null,
+        linkedCalendarCount
       })
     }
 
@@ -270,6 +274,7 @@ export class CalendarSyncEngine {
       enabled: true,
       serverName,
       resolvedPreset: resolvePreset(config),
+      linkedCalendarCount,
       ...(clearErrors
         ? { lastError: null, authLayer: null, connectUrl: null, nextRetryAt: null }
         : {})
@@ -516,16 +521,16 @@ export class CalendarSyncEngine {
     return snapshot
   }
 
-  private startRun(_trigger: 'manual' | 'debounce' | 'poll' | 'backoff'): Promise<CalendarSyncStatusSnapshot> {
+  private startRun(trigger: 'manual' | 'debounce' | 'poll' | 'backoff'): Promise<CalendarSyncStatusSnapshot> {
     const runPromise = (async () => {
-      let lastSnapshot = await this.executeSyncCycle()
+      let lastSnapshot = await this.executeSyncCycle(trigger)
       while (
         this.pendingRerunEventIds.size > 0 &&
         !this.disposed &&
         lastSnapshot.state === 'idle'
       ) {
         this.pendingRerunEventIds.clear()
-        lastSnapshot = await this.executeSyncCycle()
+        lastSnapshot = await this.executeSyncCycle('debounce')
       }
       this.pendingRerunEventIds.clear()
       return lastSnapshot
@@ -582,8 +587,11 @@ export class CalendarSyncEngine {
     }
   }
 
-  private async executeSyncCycle(): Promise<CalendarSyncStatusSnapshot> {
+  private async executeSyncCycle(
+    trigger: 'manual' | 'debounce' | 'poll' | 'backoff' = 'manual'
+  ): Promise<CalendarSyncStatusSnapshot> {
     const config = this.getConfig()
+    const rawActiveLinks = getActiveLinks(config)
     if (!config.enabled || !config.serverName) {
       this.stopPolling()
       this.clearDebounceTimer()
@@ -600,7 +608,8 @@ export class CalendarSyncEngine {
         authLayer: null,
         connectUrl: null,
         nextRetryAt: null,
-        pendingOutboxCount: state ? state.outbox.length : this.status.pendingOutboxCount
+        pendingOutboxCount: state ? state.outbox.length : this.status.pendingOutboxCount,
+        linkedCalendarCount: rawActiveLinks.length
       })
     }
 
@@ -627,7 +636,8 @@ export class CalendarSyncEngine {
       authLayer: null,
       connectUrl: null,
       nextRetryAt: null,
-      pendingOutboxCount: this.status.pendingOutboxCount
+      pendingOutboxCount: this.status.pendingOutboxCount,
+      linkedCalendarCount: rawActiveLinks.length
     })
 
     let dataChanged = false
@@ -642,34 +652,61 @@ export class CalendarSyncEngine {
         }
       }
 
-      const links = this.deduplicateActiveLinks(getActiveLinks(config), true)
+      const links = this.deduplicateActiveLinks(rawActiveLinks, true)
       const linkByLocalId = new Map(links.map((link) => [link.localCalendarId, link]))
+
+      if (links.length === 0) {
+        if (trigger === 'manual') {
+          this.syncStateStore.appendLog({
+            level: 'warning',
+            action: 'no_linked_calendars',
+            message:
+              'Sync skipped: no calendars are linked. Open Settings → Calendar to discover and link a remote calendar.'
+          })
+        }
+        this.consecutiveFailures = 0
+        this.nextRetryAtMs = null
+        this.clearBackoffTimer()
+        const stateAfter = this.syncStateStore.read()
+        return this.updateStatus({
+          state: 'idle',
+          enabled: true,
+          serverName: config.serverName,
+          resolvedPreset: resolvePreset(config),
+          lastSyncedAt: getLatestLastSyncedAt(stateAfter.lastSyncedAtByCalendar),
+          lastError: null,
+          authLayer: null,
+          connectUrl: null,
+          nextRetryAt: null,
+          pendingOutboxCount: stateAfter.outbox.length,
+          linkedCalendarCount: 0,
+          lastSummary: null
+        })
+      }
 
       const adapter = this.createAdapter(config)
       if (!adapter) {
         throw new Error('Calendar sync adapter is unavailable.')
       }
 
-      if (links.length > 0) {
-        // 1. Offline reconciliation: tombstones + missing remote IDs + SHA-256 drift.
-        this.reconcileOfflineChanges(config, links, linkByLocalId)
+      // 1. Offline reconciliation: tombstones + missing remote IDs + SHA-256 drift.
+      this.reconcileOfflineChanges(config, links, linkByLocalId)
 
-        // 2. Pull phase (runs before push so conflicts never clobber remote edits).
-        const pullChanged = await this.pullPhase(config, links, adapter, startedAtMs, summary)
-        if (pullChanged) dataChanged = true
+      // 2. Pull phase (runs before push so conflicts never clobber remote edits).
+      const pullChanged = await this.pullPhase(config, links, adapter, startedAtMs, summary)
+      if (pullChanged) dataChanged = true
 
-        // 3. Push phase: drain outbox in FIFO order.
-        const pushChanged = await this.pushPhase(
-          config,
-          linkByLocalId,
-          adapter,
-          summary,
-          (opId) => {
-            failingOutboxOpId = opId
-          }
-        )
-        if (pushChanged) dataChanged = true
-      }
+      // 3. Push phase: drain outbox in FIFO order.
+      const pushChanged = await this.pushPhase(
+        config,
+        linkByLocalId,
+        adapter,
+        summary,
+        (opId) => {
+          failingOutboxOpId = opId
+        }
+      )
+      if (pushChanged) dataChanged = true
 
       const finishedAtMs = this.now()
       summary.finishedAt = new Date(finishedAtMs).toISOString()
@@ -691,6 +728,7 @@ export class CalendarSyncEngine {
         connectUrl: null,
         nextRetryAt: null,
         pendingOutboxCount: finalState.outbox.length,
+        linkedCalendarCount: links.length,
         lastSummary: summary
       })
 
