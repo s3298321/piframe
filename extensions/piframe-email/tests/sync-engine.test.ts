@@ -602,6 +602,57 @@ describe('EmailSyncEngine', () => {
     }
   })
 
+  it('never marks a draft failed or double-sends if local persistence throws after remote send succeeds', async () => {
+    const store = new EmailStore(tmpDir)
+    const syncStateStore = new SyncStateStore(tmpDir)
+    store.createAccount({ id: 'gmail', name: 'Gmail', email: 'alice@gmail.com', isDefault: true })
+    const mock = createMockAdapter('gmail')
+
+    const onDraftChanged = vi.fn()
+    const engine = new EmailSyncEngine({
+      store,
+      syncStateStore,
+      getConfig: () => makeConfig([makeBinding('gmail', { preset: 'composio-gmail' })]),
+      createAdapter: () => mock.adapter,
+      onDataChanged: vi.fn(),
+      onDraftChanged,
+      onStatusChanged: vi.fn()
+    })
+
+    const upsertSpy = vi
+      .spyOn(store, 'upsertLocalSentMessage')
+      .mockImplementationOnce(() => {
+        throw new Error('ENOSPC: no space left on device')
+      })
+
+    try {
+      const draft = store.createDraft({
+        accountId: 'gmail',
+        to: 'recipient@example.com',
+        subject: 'Contract',
+        body: 'Signed copy attached.'
+      })
+
+      await expect(engine.sendDraft(draft.id)).rejects.toThrow('ENOSPC: no space left on device')
+      expect(upsertSpy).toHaveBeenCalledTimes(1)
+      expect(mock.sendCalls).toHaveLength(1)
+
+      const persisted = store.getDraft(draft.id)!
+      expect(persisted.status).toBe('sent')
+      expect(persisted.sentAt).toBe('2026-12-31T05:00:00.000Z')
+      expect(persisted.lastError).toContain('sent remotely')
+      expect(persisted.lastError).toContain('ENOSPC: no space left on device')
+      expect(onDraftChanged).toHaveBeenCalledWith(draft.id)
+
+      // Retrying must reject without invoking adapter.sendEmail a second time.
+      await expect(engine.sendDraft(draft.id)).rejects.toThrow(/sent/i)
+      expect(mock.sendCalls).toHaveLength(1)
+    } finally {
+      upsertSpy.mockRestore()
+      engine.dispose()
+    }
+  })
+
   it('sendDirect sends via default enabled account and records local Sent copy', async () => {
     const store = new EmailStore(tmpDir)
     const syncStateStore = new SyncStateStore(tmpDir)

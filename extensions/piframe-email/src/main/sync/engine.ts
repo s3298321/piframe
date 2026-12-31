@@ -500,6 +500,9 @@ export class EmailSyncEngine {
     this.sendingDraftIds.add(draftId)
 
     let transitionedToSending = false
+    let remoteSent = false
+    let sentAt: string | undefined
+    let sentMessageId: string | undefined
     let targetBinding: EmailAccountSyncBinding | null = null
 
     try {
@@ -547,7 +550,8 @@ export class EmailSyncEngine {
       }
 
       const sendResult = await adapter.sendEmail(payload)
-      const sentAt = sendResult.sentAt ?? new Date(this.now()).toISOString()
+      remoteSent = true
+      sentAt = sendResult.sentAt ?? new Date(this.now()).toISOString()
 
       const sentMessage = this.store.upsertLocalSentMessage({
         accountId: targetBinding.accountId,
@@ -565,17 +569,42 @@ export class EmailSyncEngine {
         ...(replyMeta.inReplyTo ? { inReplyTo: replyMeta.inReplyTo } : {}),
         ...(replyMeta.references ? { references: replyMeta.references } : {})
       })
+      sentMessageId = sentMessage.id
 
       const sentDraft = this.store.setDraftStatus(draftId, 'sent', {
         lastError: null,
         sentAt,
-        sentMessageId: sentMessage.id
+        sentMessageId
       })
 
       this.safeEmitDraftChanged(draftId)
       this.safeEmitDataChanged('send')
       return { draft: sentDraft, sentMessage }
     } catch (err) {
+      if (remoteSent) {
+        const warning = `Email was sent remotely, but local persistence failed: ${formatErrorMessage(err)}`
+        try {
+          this.store.setDraftStatus(draftId, 'sent', {
+            ...(sentAt ? { sentAt } : {}),
+            ...(sentMessageId ? { sentMessageId } : {}),
+            lastError: warning
+          })
+        } catch {
+          // Leave draft in non-retryable 'sending' status so a retry cannot double-send.
+        }
+        this.safeAppendLog({
+          level: 'warning',
+          action: 'send_local_persist_error',
+          ...(targetBinding ? { accountId: targetBinding.accountId } : {}),
+          ...(sentMessageId ? { messageId: sentMessageId } : {}),
+          message: warning
+        })
+        this.safeEmitDraftChanged(draftId)
+        if (sentMessageId) {
+          this.safeEmitDataChanged('send')
+        }
+        throw err
+      }
       if (err instanceof EmailSyncAuthRequiredError && targetBinding) {
         this.markAccountAuthRequired(targetBinding, err)
       }
