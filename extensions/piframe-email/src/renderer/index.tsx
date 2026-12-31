@@ -48,10 +48,44 @@ function formatReplySubject(subject: string): string {
   return /^re:/i.test(trimmed) ? trimmed : `Re: ${trimmed}`
 }
 
+function synthesizeThreadSummary(messages: EmailMessageDetail[]): EmailThreadSummary {
+  const latest = messages[messages.length - 1]
+  const seenParticipants = new Set<string>()
+  const participants: EmailThreadSummary['participants'] = []
+  const labels = new Set<string>()
+  for (const msg of messages) {
+    const email = msg.from.email.toLowerCase()
+    if (!seenParticipants.has(email)) {
+      seenParticipants.add(email)
+      participants.push(msg.from)
+    }
+    for (const label of msg.labels ?? []) {
+      labels.add(label)
+    }
+  }
+  return {
+    threadId: latest.threadId,
+    accountId: latest.accountId,
+    subject: latest.subject,
+    participants,
+    snippet: latest.snippet,
+    latestDate: latest.date,
+    messageCount: messages.length,
+    unreadCount: messages.filter((m) => !m.isRead).length,
+    isStarred: messages.some((m) => m.isStarred),
+    hasAttachments: messages.some((m) => m.hasAttachments),
+    folder: latest.folder,
+    labels: Array.from(labels),
+    messageIds: messages.map((m) => m.id)
+  }
+}
+
 export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const threadFetchSeqRef = useRef(0)
+  const loadedThreadKeyRef = useRef<string | null>(null)
+  const loadedDataVersionRef = useRef(-1)
 
   const [folder, setFolder] = useState<EmailViewFilter>('inbox')
   const [focusedAccountId, setFocusedAccountId] = useState<string | null>(null)
@@ -139,18 +173,49 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
     return data.drafts.find((d) => d.id === selectedDraftId) ?? null
   }, [selectedDraftId, data.drafts])
 
+  const dataVersionRef = useRef(data.dataVersion)
+  dataVersionRef.current = data.dataVersion
+  const folderRef = useRef(folder)
+  folderRef.current = folder
+
   const loadThread = useCallback(
-    async (threadId: string, accountId?: string): Promise<EmailMessageDetail[]> => {
+    async (
+      threadId: string,
+      accountId?: string,
+      options?: {
+        preserveExisting?: boolean
+        onResolved?: (msgs: EmailMessageDetail[]) => void
+      }
+    ): Promise<EmailMessageDetail[]> => {
       const seq = ++threadFetchSeqRef.current
+      const startDataVersion = dataVersionRef.current
+      const targetKey = accountId ? `${accountId}::${threadId}` : threadId
+      const shouldPreserve =
+        options?.preserveExisting === true && loadedThreadKeyRef.current === targetKey
+
+      if (!shouldPreserve) {
+        loadedThreadKeyRef.current = null
+        setThreadMessages([])
+      }
+
       setThreadLoading(true)
       try {
         const msgs = await data.fetchThread(threadId, accountId)
         if (seq === threadFetchSeqRef.current) {
+          const resolvedKey =
+            msgs.length > 0 ? `${msgs[0].accountId}::${msgs[0].threadId}` : targetKey
+          loadedThreadKeyRef.current = resolvedKey
+          loadedDataVersionRef.current = startDataVersion
           setThreadMessages(msgs)
+          options?.onResolved?.(msgs)
         }
         return msgs
       } catch (err: unknown) {
         if (seq === threadFetchSeqRef.current) {
+          if (!shouldPreserve) {
+            loadedThreadKeyRef.current = null
+            setThreadMessages([])
+          }
           data.reportError(err)
         }
         return []
@@ -166,12 +231,24 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
   // Keep open thread messages fresh whenever Pi tools or sync emit email.changed.
   useEffect(() => {
     if (!selectedThread) return
-    void loadThread(selectedThread.threadId, selectedThread.accountId)
+    const key = threadSelectionKey(selectedThread)
+    if (loadedThreadKeyRef.current === key && loadedDataVersionRef.current === data.dataVersion) {
+      return
+    }
+    void loadThread(selectedThread.threadId, selectedThread.accountId, {
+      preserveExisting: loadedThreadKeyRef.current === key
+    })
   }, [selectedThread?.accountId, selectedThread?.threadId, data.dataVersion, loadThread])
 
   const selectThread = useCallback(
     (thread: EmailThreadSummary): void => {
       const key = threadSelectionKey(thread)
+      if (loadedThreadKeyRef.current !== key) {
+        threadFetchSeqRef.current += 1
+        loadedThreadKeyRef.current = null
+        setThreadMessages([])
+        setThreadLoading(true)
+      }
       setSelectedThreadKey(key)
       setSelectedThreadFallback(thread)
       setSelectedDraftId(null)
@@ -382,6 +459,9 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
         return { ok: true }
       }
       if (payload.action === 'open_draft' || payload.draftId) {
+        threadFetchSeqRef.current += 1
+        loadedThreadKeyRef.current = null
+        setThreadMessages([])
         setFolder('drafts')
         setAppliedDefaultView(true)
         if (payload.draftId) {
@@ -398,11 +478,30 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
               thr.threadId === payload.threadId &&
               (!payload.accountId || thr.accountId === payload.accountId)
           )
+          const nextFolder =
+            payload.folder ??
+            match?.folder ??
+            (folderRef.current === 'drafts' ? 'inbox' : folderRef.current)
+          setFolder(nextFolder)
+          setAppliedDefaultView(true)
+
           const accountId = payload.accountId ?? match?.accountId ?? ''
           setSelectedThreadKey(accountId ? `${accountId}::${payload.threadId}` : payload.threadId)
-          if (match) setSelectedThreadFallback(match)
+          setSelectedThreadFallback(match ?? null)
           setSelectedDraftId(null)
-          void loadThread(payload.threadId, accountId || undefined)
+          void loadThread(payload.threadId, accountId || undefined, {
+            preserveExisting: false,
+            onResolved: (msgs) => {
+              if (msgs.length === 0) return
+              const resolvedKey = `${msgs[0].accountId}::${msgs[0].threadId}`
+              setSelectedThreadKey(resolvedKey)
+              setSelectedThreadFallback((prev) =>
+                prev && threadSelectionKey(prev) === resolvedKey
+                  ? prev
+                  : synthesizeThreadSummary(msgs)
+              )
+            }
+          })
         }
         return { ok: true }
       }
@@ -620,6 +719,9 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
                 searchingRemote={data.searchingRemote}
                 onSelectThread={selectThread}
                 onSelectDraft={(draft) => {
+                  threadFetchSeqRef.current += 1
+                  loadedThreadKeyRef.current = null
+                  setThreadMessages([])
                   setSelectedDraftId(draft.id)
                   setSelectedThreadKey(null)
                   setSelectedThreadFallback(null)

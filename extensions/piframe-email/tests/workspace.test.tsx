@@ -691,4 +691,183 @@ describe('piframe-email workspace UI', () => {
     // Zero hardcoded hex color literals anywhere in stylesheet (including comments)
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
   })
+
+  it('blocks SVG external loads, video/audio remote media, and CSS image-set bypasses', () => {
+    const svgImage = sanitizeEmailHtml(
+      '<svg><image href="https://tracker.example/svg.gif" /></svg>',
+      true
+    )
+    expect(svgImage.html).not.toContain('tracker.example')
+    expect(svgImage.html).not.toMatch(/<svg/i)
+    expect(svgImage.html).not.toMatch(/<image/i)
+    expect(svgImage.blockedImageCount).toBe(1)
+
+    const svgFeImage = sanitizeEmailHtml(
+      '<svg><feImage href="https://tracker.example/fe.gif" /></svg>',
+      true
+    )
+    expect(svgFeImage.html).not.toContain('tracker.example')
+    expect(svgFeImage.html).not.toMatch(/<svg/i)
+    expect(svgFeImage.html).not.toMatch(/<feImage/i)
+    expect(svgFeImage.blockedImageCount).toBe(1)
+
+    const videoAudio = sanitizeEmailHtml(
+      '<video poster="https://tracker.example/p.jpg" src="https://tracker.example/v.mp4"></video>' +
+        '<audio src="https://tracker.example/a.mp3"></audio>',
+      true
+    )
+    expect(videoAudio.html).not.toContain('tracker.example')
+    expect(videoAudio.html).not.toMatch(/<video/i)
+    expect(videoAudio.html).not.toMatch(/<audio/i)
+    expect(videoAudio.blockedImageCount).toBe(2)
+
+    const imageSet = sanitizeEmailHtml(
+      `<div style="background-image: image-set('https://tracker.example/set2.png' 1x); color: red">Hi</div>`,
+      true
+    )
+    expect(imageSet.html).not.toContain('tracker.example')
+    expect(imageSet.html).toContain('color: red')
+    expect(imageSet.blockedImageCount).toBe(1)
+
+    const webkitImageSet = sanitizeEmailHtml(
+      `<div style="background-image: -webkit-image-set(url('https://tracker.example/wk.png') 1x, url('https://tracker.example/wk2.png') 2x)">Hi</div>`,
+      true
+    )
+    expect(webkitImageSet.html).not.toContain('tracker.example')
+    expect(webkitImageSet.blockedImageCount).toBeGreaterThanOrEqual(1)
+
+    // Forbidden active/media tags remain blocked even when remote images are allowed
+    const allowedRemote = sanitizeEmailHtml(
+      '<svg><image href="https://tracker.example/svg.gif" /></svg>' +
+        '<video src="https://tracker.example/v.mp4"></video>' +
+        '<audio src="https://tracker.example/a.mp3"></audio>',
+      false
+    )
+    expect(allowedRemote.html).not.toMatch(/<svg/i)
+    expect(allowedRemote.html).not.toMatch(/<video/i)
+    expect(allowedRemote.html).not.toMatch(/<audio/i)
+  })
+
+  it('clears stale threadMessages immediately when switching threads or when fetch fails', async () => {
+    const threadBDeferred = createDeferred<EmailMessageDetail[]>()
+    const threadA = makeThread({ threadId: 'thr_a', subject: 'Thread A Subject', messageIds: ['msg_a'] })
+    const threadB = makeThread({ threadId: 'thr_b', subject: 'Thread B Subject', messageIds: ['msg_b'] })
+    const messageA = makeMessage({
+      id: 'msg_a',
+      threadId: 'thr_a',
+      subject: 'Thread A Subject',
+      textBody: 'Body exclusive to Thread A',
+      htmlBody: '<p>Body exclusive to Thread A</p>'
+    })
+
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method, params) => {
+        if (method === 'email.getSnapshot') return makeSnapshot({ threads: [threadA, threadB] })
+        if (method === 'email.getThread') {
+          const rec = params as { threadId: string }
+          if (rec.threadId === 'thr_a') return [messageA]
+          if (rec.threadId === 'thr_b') return threadBDeferred.promise
+        }
+        if (method === 'email.markRead') return { count: 1, messages: [] }
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    const rows = Array.from(container.querySelectorAll('.mail-thread-row')) as HTMLButtonElement[]
+    expect(rows.length).toBe(2)
+    await act(async () => {
+      rows[0].click()
+    })
+    await flushMicrotasks()
+    expect(container.textContent).toContain('Body exclusive to Thread A')
+
+    // Switch to Thread B while its getThread call is still pending
+    await act(async () => {
+      rows[1].click()
+    })
+    await flushMicrotasks()
+
+    expect(container.textContent).toContain('Thread B Subject')
+    expect(container.textContent).not.toContain('Body exclusive to Thread A')
+    expect(container.textContent).toContain('Loading conversation')
+
+    // Pressing r must not reply to stale Thread A message while Thread B loads
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    // Reject Thread B fetch and confirm Thread A messages do not reappear
+    await act(async () => {
+      threadBDeferred.reject(new Error('Network offline'))
+    })
+    await flushMicrotasks()
+    expect(container.textContent).not.toContain('Body exclusive to Thread A')
+    expect(container.textContent).toContain('Network offline')
+  })
+
+  it('exits drafts and hydrates unloaded threads without accountId on open_thread navigation', async () => {
+    const remoteMsg = makeMessage({
+      id: 'msg_remote',
+      accountId: 'acc_work',
+      threadId: 'thr_remote',
+      folder: 'inbox',
+      subject: 'Loaded Remote Thread',
+      textBody: 'Fetched directly by open_thread',
+      htmlBody: '<p>Fetched directly by open_thread</p>'
+    })
+
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method, params) => {
+        if (method === 'email.getSnapshot') {
+          const rec = (params ?? {}) as { folder?: string }
+          return makeSnapshot({
+            threads: rec.folder === 'drafts' ? [] : [makeThread()],
+            drafts: [makeDraft({ id: 'draft_1', subject: 'My Draft' })]
+          })
+        }
+        if (method === 'email.getThread') {
+          const rec = params as { threadId: string; accountId?: string }
+          if (rec.threadId === 'thr_remote') return [remoteMsg]
+          return []
+        }
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    // Enter Drafts first
+    await act(async () => {
+      await mock.navigate('open_draft', { draftId: 'draft_1' })
+    })
+    await flushMicrotasks()
+    expect(container.querySelector('.mail-draft-pane')).not.toBeNull()
+
+    // Dispatch open_thread without folder or accountId for an unloaded thread
+    await act(async () => {
+      const res = await mock.navigate('open_thread', { threadId: 'thr_remote' })
+      expect(res).toEqual({ ok: true })
+    })
+    await flushMicrotasks()
+
+    const inboxRadio = Array.from(container.querySelectorAll('[role="radio"]')).find((el) =>
+      el.textContent?.includes('Inbox')
+    )
+    expect(inboxRadio?.getAttribute('aria-checked')).toBe('true')
+    expect(container.querySelector('.mail-draft-pane')).toBeNull()
+    expect(container.querySelector('.mail-reading-pane')).not.toBeNull()
+    expect(container.textContent).toContain('Loaded Remote Thread')
+    expect(container.textContent).toContain('Fetched directly by open_thread')
+  })
 })

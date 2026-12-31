@@ -26,13 +26,19 @@ const FORBID_TAGS = [
   'meta',
   'link',
   'base',
-  'style'
+  'style',
+  'svg',
+  'math',
+  'video',
+  'audio',
+  'track'
 ]
 
 const FORBID_ATTR = ['srcdoc', 'formaction', 'xlink:href']
 const REMOTE_URL_RE = /^(?:https?:)?\/\//i
 const UNSAFE_SCHEME_RE = /^\s*(?:javascript|vbscript|data):/i
-const CSS_URL_RE = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi
+const CSS_IMAGE_FN_RE = /(?:^|[^a-zA-Z0-9_-])((?:-webkit-)?image-set|image|url)\s*\(/gi
+const QUOTED_STR_RE = /(['"])([^'"]*)\1/g
 
 function isRemoteUrl(raw: string): boolean {
   return REMOTE_URL_RE.test(raw.trim())
@@ -40,6 +46,111 @@ function isRemoteUrl(raw: string): boolean {
 
 function isUnsafeScheme(raw: string): boolean {
   return UNSAFE_SCHEME_RE.test(raw.trim())
+}
+
+function findClosingParen(input: string, openIndex: number): number {
+  let depth = 0
+  let quote: string | null = null
+  let escaped = false
+  for (let i = openIndex; i < input.length; i++) {
+    const ch = input[i]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (quote) {
+      if (ch === '\\') escaped = true
+      else if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") quote = ch
+    else if (ch === '(') depth += 1
+    else if (ch === ')') {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return input.length - 1
+}
+
+function cssArgsMatchUrl(args: string, predicate: (url: string) => boolean): boolean {
+  QUOTED_STR_RE.lastIndex = 0
+  let qm: RegExpExecArray | null
+  while ((qm = QUOTED_STR_RE.exec(args)) !== null) {
+    if (predicate(qm[2])) return true
+  }
+  const nestedUrlRe = /url\(\s*([^'"\s)]+)\s*\)/gi
+  let um: RegExpExecArray | null
+  while ((um = nestedUrlRe.exec(args)) !== null) {
+    if (predicate(um[1])) return true
+  }
+  return args
+    .split(/[\s,]+/)
+    .map((tok) => tok.trim().replace(/^['"]|['"]$/g, ''))
+    .some((tok) => Boolean(tok) && predicate(tok))
+}
+
+function scrubCssRemoteImages(
+  style: string,
+  blockRemoteImages: boolean
+): { style: string; blockedCount: number } {
+  let blockedCount = 0
+  let out = ''
+  let cursor = 0
+  CSS_IMAGE_FN_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = CSS_IMAGE_FN_RE.exec(style)) !== null) {
+    const fnName = match[1]
+    const nameOffset = match.index + match[0].toLowerCase().lastIndexOf(fnName.toLowerCase())
+    const openParenIdx = style.indexOf('(', nameOffset + fnName.length)
+    if (openParenIdx < 0) continue
+    const closeParenIdx = findClosingParen(style, openParenIdx)
+    const args = style.slice(openParenIdx + 1, closeParenIdx)
+    const hasUnsafe = cssArgsMatchUrl(args, isUnsafeScheme)
+    const hasRemote = cssArgsMatchUrl(args, isRemoteUrl)
+
+    out += style.slice(cursor, nameOffset)
+    if (hasUnsafe) {
+      out += 'none'
+    } else if (blockRemoteImages && hasRemote) {
+      blockedCount += 1
+      out += 'none'
+    } else {
+      out += style.slice(nameOffset, closeParenIdx + 1)
+    }
+
+    cursor = closeParenIdx + 1
+    CSS_IMAGE_FN_RE.lastIndex = cursor
+  }
+
+  out += style.slice(cursor)
+  return { style: out, blockedCount }
+}
+
+function countForbiddenRemoteMedia(html: string): number {
+  if (typeof DOMParser === 'undefined') return 0
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  let count = 0
+  const mediaEls = doc.querySelectorAll('svg image, svg feImage, svg feimage, svg use, video, audio, track')
+  for (const el of Array.from(mediaEls)) {
+    const hasDirectRemote = ['href', 'xlink:href', 'src', 'poster'].some((name) => {
+      const val = el.getAttribute(name)
+      return Boolean(val && isRemoteUrl(val))
+    })
+    const tag = el.tagName.toLowerCase()
+    const hasChildRemoteSource =
+      (tag === 'video' || tag === 'audio') &&
+      Array.from(el.querySelectorAll('source')).some((srcEl) => {
+        const s = srcEl.getAttribute('src') ?? ''
+        const ss = srcEl.getAttribute('srcset') ?? ''
+        return isRemoteUrl(s) || (ss ? hasRemoteSrcset(ss) : false)
+      })
+    if (hasDirectRemote || hasChildRemoteSource) {
+      count += 1
+    }
+  }
+  return count
 }
 
 function hasRemoteSrcset(srcset: string): boolean {
@@ -78,6 +189,7 @@ export function sanitizeEmailHtml(
     return { html: '', blockedImageCount: 0 }
   }
 
+  let blockedImageCount = blockRemoteImages ? countForbiddenRemoteMedia(html) : 0
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     FORBID_TAGS,
@@ -86,10 +198,9 @@ export function sanitizeEmailHtml(
     ALLOW_UNKNOWN_PROTOCOLS: false
   })
   if (!fragment) {
-    return { html: '', blockedImageCount: 0 }
+    return { html: '', blockedImageCount }
   }
 
-  let blockedImageCount = 0
   const elements = Array.from(fragment.querySelectorAll('*'))
 
   for (const el of elements) {
@@ -157,22 +268,12 @@ export function sanitizeEmailHtml(
       }
     }
 
-    // Scrub `url(...)` in inline style attributes.
+    // Scrub `url(...)`, `image-set(...)`, `-webkit-image-set(...)`, and `image(...)` in inline style attributes.
     const style = el.getAttribute('style')
-    if (style && /url\s*\(/i.test(style)) {
-      let localBlocked = 0
-      const cleanedStyle = style.replace(CSS_URL_RE, (match, _quote: string, url: string) => {
-        if (isUnsafeScheme(url)) {
-          return 'none'
-        }
-        if (blockRemoteImages && isRemoteUrl(url)) {
-          localBlocked += 1
-          return 'none'
-        }
-        return match
-      })
-      blockedImageCount += localBlocked
-      const declarations = cleanedStyle
+    if (style && /(?:url|image-set|image)\s*\(/i.test(style)) {
+      const scrubbed = scrubCssRemoteImages(style, blockRemoteImages)
+      blockedImageCount += scrubbed.blockedCount
+      const declarations = scrubbed.style
         .split(';')
         .map((decl) => decl.trim())
         .filter((decl) => decl.length > 0 && !/:\s*none\s*$/i.test(decl))
