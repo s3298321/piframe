@@ -43,6 +43,7 @@ import {
 import { useExtensions } from './extensions/useExtensions'
 import { WorkspaceNavigationRouter } from './navigation/workspace-navigation-router'
 import SettingsModal, { type SettingsTab } from './settings/SettingsModal'
+import EditorContextMenu from './components/EditorContextMenu'
 import FileTreeSidebar from './sidebar/FileTreeSidebar'
 import SideChatPanel from './sidechat/SideChatPanel'
 import { usePiChat } from './sidechat/usePiChat'
@@ -460,16 +461,20 @@ export function App(): JSX.Element {
 
     if (showOnboarding) {
       return (
-        <OnboardingScreen
-          onSkip={handleOnboardingSkip}
-          onOpenVaultPath={handleOnboardingOpenVaultPath}
-          bootError={bootError}
-        />
+        <>
+          <OnboardingScreen
+            onSkip={handleOnboardingSkip}
+            onOpenVaultPath={handleOnboardingOpenVaultPath}
+            bootError={bootError}
+          />
+          <EditorContextMenu />
+        </>
       )
     }
 
     return (
-      <div className="app welcome-window">
+      <>
+        <div className="app welcome-window">
         <div className="welcome-dragbar" />
         <main className="welcome-screen">
           <div className="welcome-content">
@@ -524,23 +529,28 @@ export function App(): JSX.Element {
           </div>
         </main>
       </div>
+      <EditorContextMenu />
+      </>
     )
   }
 
   return (
-    <VaultWorkspaceShell
-      key={vaultState.vault.path}
-      initialVaultState={vaultState}
-      initialExtensions={initialExtensions}
-      windowContext={windowContext}
-      recentVaults={recentVaults}
-      themeState={themeState}
-      settingsModal={settingsModal}
-      onSetSettingsModal={setSettingsModal}
-      onThemeChange={handleThemeChange}
-      onPickVault={pickVault}
-      onSelectVault={openVault}
-    />
+    <>
+      <VaultWorkspaceShell
+        key={vaultState.vault.path}
+        initialVaultState={vaultState}
+        initialExtensions={initialExtensions}
+        windowContext={windowContext}
+        recentVaults={recentVaults}
+        themeState={themeState}
+        settingsModal={settingsModal}
+        onSetSettingsModal={setSettingsModal}
+        onThemeChange={handleThemeChange}
+        onPickVault={pickVault}
+        onSelectVault={openVault}
+      />
+      <EditorContextMenu />
+    </>
   )
 }
 
