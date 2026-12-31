@@ -336,4 +336,40 @@ describe('Task 3: Built-in Formula Function Upgrades', () => {
     expect(c.G7?.value).toBeCloseTo(0.126825, 5)
     expect(c.G8?.value).toBeCloseTo(0.12, 6)
   })
+
+  it('fixes IPMT/PPMT type=1 periods >= 2, XMATCH binary search with blanks, and YEARFRAC basis=1 leap-year spans (Review #2, #6, #10)', () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        makeSheet('Edge', {
+          A1: { value: 10 },
+          // A2 intentionally blank
+          A3: { value: 30 },
+          A4: { value: 40 },
+          // #2: type = 1 (beginning-of-period) 2-period loan of 1000 @ 10%
+          B1: { formula: '=IPMT(0.1, 1, 2, 1000, 0, 1)' },
+          B2: { formula: '=IPMT(0.1, 2, 2, 1000, 0, 1)' },
+          B3: { formula: '=PPMT(0.1, 1, 2, 1000, 0, 1)' },
+          B4: { formula: '=PPMT(0.1, 2, 2, 1000, 0, 1)' },
+          // #6: XMATCH binary ascending with blank cell at mid index 1
+          C1: { formula: '=XMATCH(10, A1:A4, 0, 2)' },
+          C2: { formula: '=XMATCH(40, A1:A4, 0, 2)' },
+          // #10: YEARFRAC basis=1 across a full leap year (2024-01-01 to 2025-01-01) = 1.0
+          D1: { formula: '=YEARFRAC(DATE(2024, 1, 1), DATE(2025, 1, 1), 1)' },
+          D2: { formula: '=YEARFRAC(DATE(2024, 1, 1), DATE(2024, 7, 1), 1)' }
+        })
+      ]
+    }
+
+    const out = recalculateWorkbook(wb)
+    const c = out.sheets[0]!.cells
+    expect(c.B1?.value).toBeCloseTo(0, 6)
+    expect(c.B2?.value).toBeCloseTo(-47.6190476, 4)
+    expect((c.B3?.value as number) + (c.B4?.value as number)).toBeCloseTo(-1000, 4)
+
+    expect(c.C1?.value).toBe(1)
+    expect(c.C2?.value).toBe(4)
+
+    expect(c.D1?.value).toBeCloseTo(1, 10)
+    expect(c.D2?.value).toBeCloseTo(182 / 366, 8)
+  })
 })

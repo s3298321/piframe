@@ -246,7 +246,7 @@ function scanQuoted(text: string, start: number, quoteChar: string): number {
   return text.length
 }
 
-/** Check whether there is a comma at paren depth 0 after `fromIdx` before the enclosing `)`. */
+/** Check whether there is a comma at paren/brace depth 0 after `fromIdx` before the enclosing `)`. */
 function hasCommaBeforeClosingParen(text: string, fromIdx: number): boolean {
   let depth = 0
   let i = fromIdx
@@ -260,10 +260,10 @@ function hasCommaBeforeClosingParen(text: string, fromIdx: number): boolean {
       i = scanQuoted(text, i, "'")
       continue
     }
-    if (ch === '(') depth++
-    else if (ch === ')') {
-      if (depth === 0) return false
-      depth--
+    if (ch === '(' || ch === '{') depth++
+    else if (ch === ')' || ch === '}') {
+      if (ch === ')' && depth === 0) return false
+      if (depth > 0) depth--
     } else if (ch === ',' && depth === 0) {
       return true
     }
@@ -274,7 +274,8 @@ function hasCommaBeforeClosingParen(text: string, fromIdx: number): boolean {
 
 /**
  * Scope-aware and LET-aware tokenizer rewriter for defined-name renames and scope widening.
- * Never touches string literals, function calls (`FOO(`), or identifiers shadowed by `LET(...)`.
+ * Never touches string literals, function calls (`FOO(`), unquoted 3D sheet prefixes (`Jan:Mar!`),
+ * or identifiers shadowed/captured by enclosing `LET(...)` bindings.
  */
 export function renameDefinedNameInFormula(
   formula: string,
@@ -284,13 +285,11 @@ export function renameDefinedNameInFormula(
 ): string {
   if (!formula) return formula
   const oldLower = oldName.toLowerCase()
+  const newLower = newName.toLowerCase()
   const rewriteSheetLower = opts.rewriteSheetPrefix?.toLowerCase()
   const stripSheetLower = opts.stripSheetPrefix?.toLowerCase()
 
-  if (
-    oldLower === newName.toLowerCase() &&
-    stripSheetLower === undefined
-  ) {
+  if (oldLower === newLower && stripSheetLower === undefined) {
     return formula
   }
 
@@ -336,7 +335,11 @@ export function renameDefinedNameInFormula(
           const targetIdent = formula.slice(afterBang, j)
           const isFunc = j < len && formula[j] === '('
           if (!isFunc && targetIdent.toLowerCase() === oldLower) {
-            if (stripSheetLower !== undefined && sheetLower === stripSheetLower) {
+            if (
+              stripSheetLower !== undefined &&
+              sheetLower === stripSheetLower &&
+              !isShadowedByLet(newLower)
+            ) {
               out += newName
               i = j
               continue
@@ -360,7 +363,7 @@ export function renameDefinedNameInFormula(
       continue
     }
 
-    // Track commas and parentheses for LET lexical scopes
+    // Track commas, parentheses, and array-literal braces for LET lexical scopes
     if (ch === ',') {
       const top = stack[stack.length - 1]
       if (top && top.isLet) {
@@ -377,7 +380,7 @@ export function renameDefinedNameInFormula(
       continue
     }
 
-    if (ch === '(') {
+    if (ch === '(' || ch === '{') {
       stack.push({
         isLet: false,
         argIndex: 0,
@@ -390,14 +393,14 @@ export function renameDefinedNameInFormula(
       continue
     }
 
-    if (ch === ')') {
+    if (ch === ')' || ch === '}') {
       stack.pop()
       out += ch
       i++
       continue
     }
 
-    // Identifier, function call, or unquoted sheet prefix
+    // Identifier, function call, unquoted 3D sheet range prefix, or unquoted sheet prefix
     const firstCp = readCodePointAt(formula, i)
     if (isUnicodeIdentStart(firstCp)) {
       let j = i + firstCp.length
@@ -407,6 +410,27 @@ export function renameDefinedNameInFormula(
         j += nc.length
       }
       const ident = formula.slice(i, j)
+
+      // Unquoted 3D sheet range prefix: Jan:Mar! (emit verbatim so start sheet is never rewritten as a defined name)
+      if (j < len && formula[j] === ':') {
+        const secondStart = j + 1
+        if (secondStart < len) {
+          const secondFirst = readCodePointAt(formula, secondStart)
+          if (isUnicodeIdentStart(secondFirst)) {
+            let k = secondStart + secondFirst.length
+            while (k < len) {
+              const nc = readCodePointAt(formula, k)
+              if (!isUnicodeIdentPart(nc)) break
+              k += nc.length
+            }
+            if (k < len && formula[k] === '!') {
+              out += formula.slice(i, k + 1)
+              i = k + 1
+              continue
+            }
+          }
+        }
+      }
 
       // Unquoted sheet prefix: Sheet1!Target
       if (j < len && formula[j] === '!') {
@@ -424,7 +448,11 @@ export function renameDefinedNameInFormula(
           const targetIdent = formula.slice(afterBang, k)
           const isFunc = k < len && formula[k] === '('
           if (!isFunc && targetIdent.toLowerCase() === oldLower) {
-            if (stripSheetLower !== undefined && sheetLower === stripSheetLower) {
+            if (
+              stripSheetLower !== undefined &&
+              sheetLower === stripSheetLower &&
+              !isShadowedByLet(newLower)
+            ) {
               out += newName
               i = k
               continue
@@ -469,11 +497,12 @@ export function renameDefinedNameInFormula(
         continue
       }
 
-      // Bare identifier: rewrite if requested and not shadowed by LET
+      // Bare identifier: rewrite if requested and neither oldName nor newName is shadowed by LET
       if (
         opts.rewriteBare &&
         ident.toLowerCase() === oldLower &&
-        !isShadowedByLet(oldLower)
+        !isShadowedByLet(oldLower) &&
+        !isShadowedByLet(newLower)
       ) {
         out += newName
       } else {

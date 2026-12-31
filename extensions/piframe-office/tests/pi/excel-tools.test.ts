@@ -2017,5 +2017,40 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
       ctx
     )
     expect(delBuiltin.isError).toBe(true)
+
+    // Review #9: Passing sheet without scope in defineName scopes to that sheet; passing scope: "workbook" + sheet errors
+    const inferredSheetRes = await editTool.execute(
+      'dn-inferred-sheet',
+      {
+        path: 'names.xlsx',
+        operations: [{ op: 'defineName', name: 'InferredLocal', formula: '7', sheet: 'Config' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(inferredSheetRes.isError).toBeUndefined()
+    const checkInferred = await readTool.execute(
+      'dn-check-inferred',
+      { path: 'names.xlsx', mode: 'definedNames' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(checkInferred.content[0]!.text).toContain('**InferredLocal** (Sheet "Config")')
+
+    const conflictingScope = await editTool.execute(
+      'dn-conflict-scope',
+      {
+        path: 'names.xlsx',
+        operations: [
+          { op: 'defineName', name: 'BadCombo', formula: '1', scope: 'workbook', sheet: 'Config' }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(conflictingScope.isError).toBe(true)
   })
 })

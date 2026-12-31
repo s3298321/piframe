@@ -304,29 +304,34 @@ function fnXmatch(args: readonly FormulaNode[], ctx: EvalContext): EvalValue {
   // Binary search modes (2 = ascending, -2 = descending)
   if ((searchMode === 2 || searchMode === -2) && !allowWildcards) {
     const asc = searchMode === 2
+    // Compact comparable entries while preserving their original 0-based indices so blanks/errors never discard halves.
+    const validIndices: number[] = []
+    for (let i = 0; i < items.length; i++) {
+      const cell = items[i]!
+      if (!isFormulaError(cell) && cell !== null) {
+        validIndices.push(i)
+      }
+    }
     let lo = 0
-    let hi = items.length - 1
+    let hi = validIndices.length - 1
     let exactIdx = -1
     let bestSmaller = -1
     let bestLarger = -1
     while (lo <= hi) {
       const mid = (lo + hi) >> 1
-      const cell = items[mid]!
-      if (isFormulaError(cell) || cell === null) {
-        lo = mid + 1
-        continue
-      }
+      const origIdx = validIndices[mid]!
+      const cell = items[origIdx]!
       if (matchesLookupValue(cell, lookupVal, false)) {
-        exactIdx = mid
+        exactIdx = origIdx
         break
       }
       const cmp = compareScalars(cell, lookupVal)
       if (cmp < 0) {
-        bestSmaller = mid
+        bestSmaller = origIdx
         if (asc) lo = mid + 1
         else hi = mid - 1
       } else {
-        bestLarger = mid
+        bestLarger = origIdx
         if (asc) hi = mid - 1
         else lo = mid + 1
       }
@@ -1475,9 +1480,22 @@ function fnYearFrac(args: readonly FormulaNode[], ctx: EvalContext): EvalValue {
   if (basis === 2) return checkFiniteNumber(actualDays / 360)
   if (basis === 3) return checkFiniteNumber(actualDays / 365)
 
-  // basis === 1: Actual/Actual
-  if (p1.year === p2.year) {
-    return checkFiniteNumber(actualDays / (isLeapYear(p1.year) ? 366 : 365))
+  // basis === 1: Actual/Actual (Excel standard leap-year rule)
+  const withinOneYear =
+    p1.year === p2.year ||
+    (p2.year === p1.year + 1 &&
+      (p2.month < p1.month || (p2.month === p1.month && p2.day <= p1.day)))
+  if (withinOneYear) {
+    let denom = 365
+    if (isLeapYear(p1.year)) {
+      const feb29 = datePartsToExcelSerial(p1.year, 2, 29)
+      if (feb29 !== null && feb29 >= s1 && feb29 <= s2) denom = 366
+    }
+    if (denom === 365 && p2.year !== p1.year && isLeapYear(p2.year)) {
+      const feb29 = datePartsToExcelSerial(p2.year, 2, 29)
+      if (feb29 !== null && feb29 >= s1 && feb29 <= s2) denom = 366
+    }
+    return checkFiniteNumber(actualDays / denom)
   }
   let totalYearDays = 0
   const yearCount = p2.year - p1.year + 1
@@ -1711,7 +1729,7 @@ function calcIpmt(
   if (type === 1 && per === 1) return 0
   const pmt = calcPmt(rate, nper, pv, fv, type)
   if (rate === 0) return 0
-  const k = type === 1 ? per - 2 : per - 1
+  const k = per - 1
   const f = Math.pow(1 + rate, k)
   const balance = pv * f + pmt * (1 + rate * type) * ((f - 1) / rate)
   const interest = -balance * rate

@@ -42,6 +42,8 @@ import {
   clearRangeFormatting,
   colIndexToLetters,
   createHistory,
+  EXCEL_MAX_COL,
+  EXCEL_MAX_ROW,
   defineName,
   deleteCol,
   deleteConditionalFormat,
@@ -740,6 +742,10 @@ export function SpreadsheetEditor({
   const [nameBoxDraft, setNameBoxDraft] = useState('A1')
   const [nameBoxEditing, setNameBoxEditing] = useState(false)
   const [nameBoxError, setNameBoxError] = useState<string | null>(null)
+  const [viewBounds, setViewBounds] = useState<{ rows: number; cols: number }>({
+    rows: MIN_ROWS,
+    cols: MIN_COLS
+  })
   const [freezeMenuOpen, setFreezeMenuOpen] = useState(false)
   const [showInvalidHighlight, setShowInvalidHighlight] = useState(false)
 
@@ -785,8 +791,8 @@ export function SpreadsheetEditor({
   const selectionRef = useRef(selection)
   selectionRef.current = selection
 
-  const totalRows = Math.max(activeSheet.rowCount, MIN_ROWS)
-  const totalCols = Math.max(activeSheet.colCount, MIN_COLS)
+  const totalRows = Math.max(activeSheet.rowCount, viewBounds.rows)
+  const totalCols = Math.max(activeSheet.colCount, viewBounds.cols)
 
   const hiddenColSet = useMemo(() => new Set(activeSheet.hiddenCols ?? []), [activeSheet.hiddenCols])
   const hiddenColSetRef = useRef(hiddenColSet)
@@ -962,6 +968,7 @@ export function SpreadsheetEditor({
     setNameBoxMenuOpen(false)
     setNameBoxEditing(false)
     setNameBoxError(null)
+    setViewBounds({ rows: MIN_ROWS, cols: MIN_COLS })
     setFreezeMenuOpen(false)
     setRenamingSheetIdx(null)
     draggingSheetIdxRef.current = null
@@ -1273,7 +1280,16 @@ export function SpreadsheetEditor({
 
   // Close popovers and context menus on outside click or Escape.
   useEffect(() => {
-    if (!colorMenu && !bordersMenuOpen && !formatMenuOpen && !contextMenu && !freezeMenuOpen) return
+    if (
+      !colorMenu &&
+      !bordersMenuOpen &&
+      !formatMenuOpen &&
+      !contextMenu &&
+      !freezeMenuOpen &&
+      !nameBoxMenuOpen
+    ) {
+      return
+    }
     const onPointerDown = (event: PointerEvent): void => {
       if (editorRootRef.current?.closest('[inert]')) return
       const target = event.target as Node | null
@@ -1972,6 +1988,7 @@ export function SpreadsheetEditor({
     setNameBoxMenuOpen(false)
     setNameBoxEditing(false)
     setNameBoxError(null)
+    setViewBounds({ rows: MIN_ROWS, cols: MIN_COLS })
     setFreezeMenuOpen(false)
     setRenamingSheetIdx(null)
     if (viewportRef.current) {
@@ -1988,12 +2005,27 @@ export function SpreadsheetEditor({
         switchSheet(clampedSheet)
       }
       const targetSheet = currentWb.sheets[clampedSheet]
-      const maxRowIdx = Math.max(MIN_ROWS, targetSheet?.rowCount ?? MIN_ROWS) - 1
-      const maxColIdx = Math.max(MIN_COLS, targetSheet?.colCount ?? MIN_COLS) - 1
-      const startRow = Math.max(0, Math.min(range.startRow, maxRowIdx))
-      const endRow = Math.max(startRow, Math.min(range.endRow, maxRowIdx))
-      const startCol = Math.max(0, Math.min(range.startCol, maxColIdx))
-      const endCol = Math.max(startCol, Math.min(range.endCol, maxColIdx))
+      const baseRows = Math.max(MIN_ROWS, targetSheet?.rowCount ?? MIN_ROWS)
+      const baseCols = Math.max(MIN_COLS, targetSheet?.colCount ?? MIN_COLS)
+      const MAX_VIEW_ROWS = 50_000
+      const MAX_VIEW_COLS = 1_000
+      const startRow = Math.max(0, Math.min(range.startRow, MAX_VIEW_ROWS - 1))
+      const startCol = Math.max(0, Math.min(range.startCol, MAX_VIEW_COLS - 1))
+      const isFullColJump = range.startRow === 0 && range.endRow >= EXCEL_MAX_ROW
+      const isFullRowJump = range.startCol === 0 && range.endCol >= EXCEL_MAX_COL
+      const endRow = isFullColJump
+        ? Math.max(startRow, baseRows - 1)
+        : Math.max(startRow, Math.min(range.endRow, MAX_VIEW_ROWS - 1))
+      const endCol = isFullRowJump
+        ? Math.max(startCol, baseCols - 1)
+        : Math.max(startCol, Math.min(range.endCol, MAX_VIEW_COLS - 1))
+
+      const neededRows = endRow + 1 > baseRows ? Math.min(MAX_VIEW_ROWS, endRow + 20) : MIN_ROWS
+      const neededCols = endCol + 1 > baseCols ? Math.min(MAX_VIEW_COLS, endCol + 5) : MIN_COLS
+      setViewBounds((prev) => ({
+        rows: Math.max(prev.rows, neededRows),
+        cols: Math.max(prev.cols, neededCols)
+      }))
       setAnchor({ row: startRow, col: startCol })
       setFocusCell({ row: endRow, col: endCol })
       setNameBoxMenuOpen(false)
@@ -3869,10 +3901,9 @@ export function SpreadsheetEditor({
                 ) {
                   return
                 }
-                if (!nameBoxError) {
-                  setNameBoxEditing(false)
-                  setNameBoxDraft(displayedNameBoxValue)
-                }
+                setNameBoxEditing(false)
+                setNameBoxDraft(displayedNameBoxValue)
+                setNameBoxError(null)
               }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
@@ -3899,6 +3930,9 @@ export function SpreadsheetEditor({
                 setFormatMenuOpen(false)
                 setFreezeMenuOpen(false)
                 setContextMenu(null)
+                setNameBoxError(null)
+                setNameBoxEditing(false)
+                setNameBoxDraft(displayedNameBoxValue)
                 setNameBoxMenuOpen((prev) => !prev)
               }}
             >

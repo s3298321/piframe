@@ -2300,7 +2300,7 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
             type: 'string',
             enum: ['workbook', 'sheet'],
             description:
-              'For defineName / updateDefinedName / deleteDefinedName: "workbook" (default) or "sheet" (paired with "sheet" or default sheet).'
+              'For defineName / updateDefinedName / deleteDefinedName: "workbook" or "sheet". If omitted and "sheet" is specified, defaults to "sheet" scope on that sheet; passing scope: "workbook" together with "sheet" is rejected.'
           },
           newScope: {
             type: 'string',
@@ -3453,8 +3453,11 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 if (scopeRaw !== undefined && scopeRaw !== 'workbook' && scopeRaw !== 'sheet') {
                   throw new Error(`${tag}: scope must be "workbook" or "sheet".`)
                 }
+                if (scopeRaw === 'workbook' && rawOp.sheet !== undefined) {
+                  throw new Error(`${tag}: cannot specify "sheet" when scope is "workbook".`)
+                }
                 let localSheetId: number | undefined
-                if (scopeRaw === 'sheet') {
+                if (scopeRaw === 'sheet' || (scopeRaw === undefined && rawOp.sheet !== undefined)) {
                   localSheetId = getTargetSheetIdx(rawOp.sheet)
                 }
                 if (rawOp.overwrite !== undefined && typeof rawOp.overwrite !== 'boolean') {
@@ -3486,11 +3489,14 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 if (scopeRaw !== undefined && scopeRaw !== 'workbook' && scopeRaw !== 'sheet') {
                   throw new Error(`${tag}: scope must be "workbook" or "sheet".`)
                 }
+                if (scopeRaw === 'workbook' && rawOp.sheet !== undefined) {
+                  throw new Error(`${tag}: cannot specify "sheet" when scope is "workbook".`)
+                }
                 let targetLocalSheetId: number | undefined
-                if (scopeRaw === 'sheet') {
+                if (scopeRaw === 'sheet' || (scopeRaw === undefined && rawOp.sheet !== undefined)) {
                   targetLocalSheetId = getTargetSheetIdx(rawOp.sheet)
                 } else if (scopeRaw === undefined) {
-                  const candidateSheet = getTargetSheetIdx(rawOp.sheet)
+                  const candidateSheet = getTargetSheetIdx(undefined)
                   if (findDefinedName(wb, name, candidateSheet)) {
                     targetLocalSheetId = candidateSheet
                   } else {
@@ -3505,6 +3511,9 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   newScopeRaw !== 'sheet'
                 ) {
                   throw new Error(`${tag}: newScope must be "workbook" or "sheet".`)
+                }
+                if (newScopeRaw === 'workbook' && rawOp.newSheet !== undefined) {
+                  throw new Error(`${tag}: cannot specify "newSheet" when newScope is "workbook".`)
                 }
                 let nextLocalSheetId: number | null | undefined
                 if (newScopeRaw === 'workbook') {
@@ -3552,10 +3561,11 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 if (scopeRaw !== undefined && scopeRaw !== 'workbook' && scopeRaw !== 'sheet') {
                   throw new Error(`${tag}: scope must be "workbook" or "sheet".`)
                 }
+                if (scopeRaw === 'workbook' && rawOp.sheet !== undefined) {
+                  throw new Error(`${tag}: cannot specify "sheet" when scope is "workbook".`)
+                }
                 let targetLocalSheetId: number | undefined
-                if (scopeRaw === 'sheet') {
-                  targetLocalSheetId = getTargetSheetIdx(rawOp.sheet)
-                } else if (scopeRaw === undefined && rawOp.sheet !== undefined) {
+                if (scopeRaw === 'sheet' || (scopeRaw === undefined && rawOp.sheet !== undefined)) {
                   targetLocalSheetId = getTargetSheetIdx(rawOp.sheet)
                 }
                 wb = deleteDefinedName(wb, name, targetLocalSheetId, { recalculate: false })

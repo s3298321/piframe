@@ -446,4 +446,50 @@ describe('Task 2: Defined-Name CRUD & Structural Lifecycle Sync', () => {
     expect(wb.definedNames?.find((d) => d.name === 'LocalS1' && d.localSheetId === 2)).toBeUndefined()
     expect(wb.definedNames?.find((d) => d.name === 'LocalS2')?.localSheetId).toBe(2)
   })
+
+  it('handles LET array literals, LET/local-scope variable capture, and 3D start-sheet prefixes safely on rename/widen (Review #3, #4, #5)', () => {
+    let wb: SpreadsheetWorkbookData = {
+      sheets: [
+        makeSheet('Jan', {
+          A1: { formula: '=LET(x, {1,2}, Rate, 5, Rate) + Rate' },
+          A2: { formula: '=LET(Bar, 10, Foo)' },
+          A3: { formula: '=LET(Bar, 10, Jan!LocalFoo + Bar)' },
+          A4: { formula: '=LocalFoo' },
+          A5: { formula: '=SUM(Jan:Mar!B2) + Jan' },
+          B2: { value: 1 }
+        }),
+        makeSheet('Feb', {
+          A1: { formula: '=Foo' },
+          B2: { value: 2 }
+        }),
+        makeSheet('Mar', { B2: { value: 3 } })
+      ],
+      definedNames: [
+        { name: 'Rate', formula: '0.1' },
+        { name: 'Foo', formula: '100' },
+        { name: 'Bar', formula: '999', localSheetId: 1 },
+        { name: 'LocalFoo', formula: '50', localSheetId: 0 },
+        { name: 'LocalBar', formula: '77', localSheetId: 0 },
+        { name: 'Jan', formula: '42' }
+      ]
+    }
+
+    // #3: {1,2} inside LET must not desync LET argument positions
+    wb = updateDefinedName(wb, { name: 'Rate' }, { name: 'TaxRate' })
+    expect(wb.sheets[0]!.cells.A1?.formula).toBe('=LET(x, {1,2}, Rate, 5, Rate) + TaxRate')
+
+    // #4a & #4c: Renaming workbook Foo -> Bar must NOT rewrite inside LET(Bar, ...) OR on Feb (which has local Bar)
+    wb = updateDefinedName(wb, { name: 'Foo' }, { name: 'Bar' })
+    expect(wb.sheets[0]!.cells.A2?.formula).toBe('=LET(Bar, 10, Foo)')
+    expect(wb.sheets[1]!.cells.A1?.formula).toBe('=Foo')
+
+    // #4b & #4d: Widening Jan!LocalFoo -> workbook LocalBar (where Jan itself has local LocalBar) must not capture LET or Jan's local LocalBar
+    wb = updateDefinedName(wb, { name: 'LocalFoo', localSheetId: 0 }, { name: 'LocalBar', localSheetId: null })
+    expect(wb.sheets[0]!.cells.A3?.formula).toBe('=LET(Bar, 10, Jan!LocalFoo + Bar)')
+    expect(wb.sheets[0]!.cells.A4?.formula).toBe('=LocalFoo')
+
+    // #5: Renaming workbook name "Jan" -> "January" must NOT corrupt 3D prefix Jan:Mar!B2
+    wb = updateDefinedName(wb, { name: 'Jan' }, { name: 'January' })
+    expect(wb.sheets[0]!.cells.A5?.formula).toBe('=SUM(Jan:Mar!B2) + January')
+  })
 })

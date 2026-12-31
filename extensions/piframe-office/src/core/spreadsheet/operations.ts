@@ -2922,7 +2922,8 @@ export function updateDefinedName(
     const optionsForContext = (contextSheetIdx: number | undefined): RenameDefinedNameOptions | null => {
       if (oldScope === undefined && nextLocalSheetId === undefined) {
         const shadowed =
-          contextSheetIdx !== undefined && sheetsWithLocalOld.has(contextSheetIdx)
+          contextSheetIdx !== undefined &&
+          (sheetsWithLocalOld.has(contextSheetIdx) || sheetsWithLocalNew.has(contextSheetIdx))
         return shadowed ? null : { rewriteBare: true }
       }
       if (oldScope !== undefined && nextLocalSheetId === oldScope && oldScopeSheetName) {
@@ -2932,16 +2933,16 @@ export function updateDefinedName(
         }
       }
       if (isWideningToWorkbook && oldScopeSheetName) {
+        const shadowedByNew =
+          contextSheetIdx !== undefined && sheetsWithLocalNew.has(contextSheetIdx)
+        if (shadowedByNew) {
+          return null
+        }
         if (contextSheetIdx === oldScope) {
           return {
             rewriteBare: true,
             stripSheetPrefix: oldScopeSheetName
           }
-        }
-        const shadowedByNew =
-          contextSheetIdx !== undefined && sheetsWithLocalNew.has(contextSheetIdx)
-        if (shadowedByNew) {
-          return null
         }
         return {
           rewriteBare: false,

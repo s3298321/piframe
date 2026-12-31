@@ -320,4 +320,91 @@ describe('SpreadsheetEditor Name Box & NameManagerDialog UI', () => {
     expect(css).toContain('.sheet-name-box-wrap')
     expect(css).toContain('.sheet-name-manager')
   })
+
+  it('dismisses Name Box dropdown on outside click & Escape, clears error on blur/dropdown toggle, and grows view bounds on out-of-bounds jumps (Review #1, #7, #8)', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Sheet1',
+          cells: { A1: { value: 1, display: '1' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 25,
+          colCount: 10
+        }
+      ],
+      activeSheetIndex: 0,
+      definedNames: [{ name: 'TaxRate', formula: '0.1' }]
+    }
+
+    renderEditor(wb)
+    await flushUi()
+
+    // #1: Open Name Box dropdown -> outside pointerdown closes it; re-open -> Escape closes it
+    const dropBtn = host.querySelector('button[aria-label="Defined names menu"]') as HTMLButtonElement
+    act(() => {
+      dropBtn.click()
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-name-box-menu')).not.toBeNull()
+
+    const viewport = host.querySelector('.sheet-grid-viewport') as HTMLElement
+    act(() => {
+      viewport.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-name-box-menu')).toBeNull()
+
+    act(() => {
+      dropBtn.click()
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-name-box-menu')).not.toBeNull()
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-name-box-menu')).toBeNull()
+
+    // #7: Invalid Name Box input -> blur reverts & clears error; dropdown click also clears error
+    const nameBox = host.querySelector('input[aria-label="Name Box"]') as HTMLInputElement
+    act(() => {
+      nameBox.focus()
+    })
+    setInputValue(nameBox, '123bad')
+    act(() => {
+      nameBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-name-box-error')).not.toBeNull()
+
+    act(() => {
+      nameBox.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: viewport }))
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-name-box-error')).toBeNull()
+    expect(nameBox.value).toBe('A1')
+
+    setInputValue(nameBox, '123bad')
+    act(() => {
+      nameBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-name-box-error')).not.toBeNull()
+    act(() => {
+      dropBtn.click()
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-name-box-error')).toBeNull()
+    expect(host.querySelector('.sheet-name-box-menu')).not.toBeNull()
+
+    // #8: Typing AA150 + Enter grows sheet view bounds past default 100x26 instead of clamping to Z100
+    setInputValue(nameBox, 'AA150')
+    act(() => {
+      nameBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    expect(nameBox.value).toBe('AA150')
+  })
 })
