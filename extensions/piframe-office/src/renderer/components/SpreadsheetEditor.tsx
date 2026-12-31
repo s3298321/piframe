@@ -24,6 +24,8 @@ import type {
   SpreadsheetMergeRange,
   SpreadsheetSelectSheetPayload,
   SpreadsheetSheetData,
+  SpreadsheetTable,
+  SpreadsheetTableTotalsFunction,
   SpreadsheetVerticalAlign,
   SpreadsheetWorkbookData
 } from '@shared/types'
@@ -47,7 +49,9 @@ import {
   colIndexToLetters,
   computeDoubleClickFillTarget,
   computeSelectionStats,
+  convertTableToRange,
   createHistory,
+  createTable,
   cycleFormulaRefAnchorAtCursor,
   EXCEL_MAX_COL,
   EXCEL_MAX_ROW,
@@ -57,6 +61,7 @@ import {
   deleteDefinedName,
   deleteRow,
   deleteSheet,
+  deleteTable,
   duplicateSheet,
   evaluateSheetConditionalFormats,
   extractFormulaReferenceHighlights,
@@ -68,6 +73,8 @@ import {
   findInvalidCells,
   findMatchingDefinedNameForSelection,
   findSmartSelectRegion,
+  findTableAtCell,
+  findTableByName,
   formatCellDisplay,
   formatCellRef,
   formatDefinedNameFormulaForSelection,
@@ -76,6 +83,8 @@ import {
   getAutoFilterColumnStats,
   getAutoFilterStatusSummary,
   getCellDataValidation,
+  getTableColumnStats,
+  getTableSections,
   hasActiveColumnFilters,
   hideCols,
   hideRows,
@@ -99,6 +108,7 @@ import {
   replaceInSheet,
   resolveDefinedNameForSheet,
   resolveDefinedNameTarget,
+  resolveTableCellStyle,
   resolveValidationListOptions,
   serializeRangeToTsv,
   setAutoFilterColumnFilter,
@@ -107,9 +117,13 @@ import {
   setDataValidation,
   setFreezePane,
   setRowHeight,
+  setTableColumnFilter,
+  setTableColumnTotal,
   sortAutoFilterByColor,
   sortAutoFilterByColumn,
   sortSheetByColumn,
+  sortTableByColor,
+  sortTableByColumn,
   toggleAutoFilter,
   toggleMergeRange,
   undoHistory,
@@ -117,6 +131,7 @@ import {
   unhideRows,
   updateConditionalFormat,
   updateDefinedName,
+  updateTable,
   validateCellInput,
   validateDefinedName,
   type CellCoord,
@@ -150,7 +165,23 @@ import {
 import { CfIconSvg, ConditionalFormatDialog } from './ConditionalFormatDialog'
 import { NameManagerDialog } from './NameManagerDialog'
 import { SpreadsheetFindReplaceBar } from './SpreadsheetFindReplaceBar'
+import { TableDialog } from './TableDialog'
 import { resolveSpreadsheetSheetIndex, saveSpreadsheetSheetState } from '../view-state'
+
+const TABLE_TOTALS_MENU_OPTIONS: ReadonlyArray<{
+  fn: SpreadsheetTableTotalsFunction
+  label: string
+}> = [
+  { fn: 'none', label: 'None' },
+  { fn: 'average', label: 'Average' },
+  { fn: 'count', label: 'Count' },
+  { fn: 'countNums', label: 'Count Numbers' },
+  { fn: 'max', label: 'Max' },
+  { fn: 'min', label: 'Min' },
+  { fn: 'stdDev', label: 'StdDev' },
+  { fn: 'sum', label: 'Sum' },
+  { fn: 'var', label: 'Var' }
+]
 
 function parseNameBoxRefTarget(
   raw: string,
@@ -768,7 +799,26 @@ export function SpreadsheetEditor({
     col: number
     x: number
     y: number
+    tableId?: number
   } | null>(null)
+  const [tableDialog, setTableDialog] = useState<{
+    mode: 'create' | 'edit'
+    initialRange: CellRange
+    tableId?: number
+  } | null>(null)
+  const [totalsMenu, setTotalsMenu] = useState<{
+    tableId: number
+    colIndex: number
+    row: number
+    col: number
+    x: number
+    y: number
+  } | null>(null)
+  const [effectiveTheme, setEffectiveTheme] = useState<'light' | 'dark'>(() =>
+    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'panda'
+      ? 'light'
+      : 'dark'
+  )
   const [dvDropdown, setDvDropdown] = useState<{
     row: number
     col: number
@@ -814,6 +864,7 @@ export function SpreadsheetEditor({
   const nameBoxInputRef = useRef<HTMLInputElement | null>(null)
   const toolbarRef = useRef<HTMLDivElement | null>(null)
   const contextMenuRef = useRef<HTMLDivElement | null>(null)
+  const totalsMenuRef = useRef<HTMLDivElement | null>(null)
 
   const isDraggingRef = useRef(false)
   const hasDraggedRef = useRef(false)
@@ -1488,6 +1539,20 @@ export function SpreadsheetEditor({
     []
   )
 
+  // Track Bond (dark) vs Panda (light) theme for table style palettes.
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+    const syncTheme = (): void => {
+      setEffectiveTheme(
+        document.documentElement.getAttribute('data-theme') === 'panda' ? 'light' : 'dark'
+      )
+    }
+    syncTheme()
+    const obs = new MutationObserver(syncTheme)
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => obs.disconnect()
+  }, [])
+
   // Close popovers and context menus on outside click or Escape.
   useEffect(() => {
     if (
@@ -1496,7 +1561,8 @@ export function SpreadsheetEditor({
       !formatMenuOpen &&
       !contextMenu &&
       !freezeMenuOpen &&
-      !nameBoxMenuOpen
+      !nameBoxMenuOpen &&
+      !totalsMenu
     ) {
       return
     }
@@ -1525,6 +1591,9 @@ export function SpreadsheetEditor({
       ) {
         setNameBoxMenuOpen(false)
       }
+      if (totalsMenu && totalsMenuRef.current && target && !totalsMenuRef.current.contains(target)) {
+        setTotalsMenu(null)
+      }
     }
     const onKeyDown = (event: KeyboardEvent): void => {
       if (editorRootRef.current?.closest('[inert]')) return
@@ -1535,6 +1604,7 @@ export function SpreadsheetEditor({
         setFreezeMenuOpen(false)
         setContextMenu(null)
         setNameBoxMenuOpen(false)
+        setTotalsMenu(null)
       }
     }
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -1543,7 +1613,7 @@ export function SpreadsheetEditor({
       document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [colorMenu, bordersMenuOpen, formatMenuOpen, contextMenu, freezeMenuOpen, nameBoxMenuOpen])
+  }, [colorMenu, bordersMenuOpen, formatMenuOpen, contextMenu, freezeMenuOpen, nameBoxMenuOpen, totalsMenu])
 
   // Finalize drag selection (and apply Format Painter) on window mouseup.
   const applyFormatPainterToRange = useCallback(
@@ -1977,6 +2047,60 @@ export function SpreadsheetEditor({
     [workbook, safeSheetIndex, commitWorkbook, totalRows]
   )
 
+  const handleApplyTableColumnFilter = useCallback(
+    (tableId: number, col: number, filter: SpreadsheetColumnFilter | null): void => {
+      const next = setTableColumnFilter(workbook, safeSheetIndex, tableId, col, filter)
+      commitWorkbook(next)
+      viewportRef.current?.focus()
+    },
+    [workbook, safeSheetIndex, commitWorkbook]
+  )
+
+  const handleSortTable = useCallback(
+    (tableId: number, col: number, direction: SortDirection): void => {
+      const next = sortTableByColumn(workbook, safeSheetIndex, tableId, col, direction)
+      commitWorkbook(next)
+      viewportRef.current?.focus()
+    },
+    [workbook, safeSheetIndex, commitWorkbook]
+  )
+
+  const handleSortTableByColor = useCallback(
+    (tableId: number, col: number, target: 'fill' | 'font', color: string): void => {
+      const next = sortTableByColor(workbook, safeSheetIndex, tableId, col, target, color)
+      commitWorkbook(next)
+      viewportRef.current?.focus()
+    },
+    [workbook, safeSheetIndex, commitWorkbook]
+  )
+
+  const openTableDialog = useCallback((): void => {
+    if (file.format === 'xls') return
+    if (editingRef.current) commitInlineEdit()
+    setContextMenu(null)
+    setColorMenu(null)
+    setBordersMenuOpen(false)
+    setFormatMenuOpen(false)
+    setAutoFilterMenu(null)
+    setDvDropdown(null)
+    setFreezeMenuOpen(false)
+    setNameBoxMenuOpen(false)
+    setTotalsMenu(null)
+
+    const currentSheet = activeSheetRef.current
+    const existing = findTableAtCell(currentSheet, anchor.row, anchor.col)
+    if (existing) {
+      setTableDialog({ mode: 'edit', initialRange: existing.range, tableId: existing.id })
+      return
+    }
+    const sel = selectionRef.current
+    const isSingle = sel.startRow === sel.endRow && sel.startCol === sel.endCol
+    const initialRange = isSingle
+      ? findSmartSelectRegion(currentSheet, anchor.row, anchor.col, totalRows, totalCols)
+      : sel
+    setTableDialog({ mode: 'create', initialRange })
+  }, [file.format, anchor.row, anchor.col, totalRows, totalCols, commitInlineEdit])
+
   const handleClearSelection = useCallback((): void => {
     const next = clearRange(workbook, safeSheetIndex, selectionRef.current)
     commitWorkbook(next)
@@ -2361,6 +2485,11 @@ export function SpreadsheetEditor({
         void pasteFromClipboard()
         return
       }
+      if (mod && !event.shiftKey && !event.altKey && lowerKey === 't') {
+        event.preventDefault()
+        openTableDialog()
+        return
+      }
       if (mod && event.shiftKey && lowerKey === 'l') {
         event.preventDefault()
         handleToggleAutoFilter()
@@ -2419,6 +2548,7 @@ export function SpreadsheetEditor({
         setFreezeMenuOpen(false)
         setAutoFilterMenu(null)
         setDvDropdown(null)
+        setTotalsMenu(null)
         setFindOpen(false)
         if (formatPainterRef.current) {
           formatPainterRef.current = null
@@ -2757,12 +2887,33 @@ export function SpreadsheetEditor({
     [switchSheet, scrollCellIntoView]
   )
 
+  const activeTable = useMemo(
+    () => findTableAtCell(activeSheet, anchor.row, anchor.col),
+    [activeSheet, anchor.row, anchor.col]
+  )
+
   const matchingDefinedName = useMemo(
     () => findMatchingDefinedNameForSelection(workbook, safeSheetIndex, selection, anchor),
     [workbook, safeSheetIndex, selection, anchor]
   )
 
-  const displayedNameBoxValue = matchingDefinedName?.name ?? formatRangeRef(selection)
+  const matchingTableForSelection = useMemo(() => {
+    for (const tbl of activeSheet.tables ?? []) {
+      const target = getTableSections(tbl).dataRange ?? tbl.range
+      if (
+        selection.startRow === target.startRow &&
+        selection.endRow === target.endRow &&
+        selection.startCol === target.startCol &&
+        selection.endCol === target.endCol
+      ) {
+        return tbl
+      }
+    }
+    return null
+  }, [activeSheet.tables, selection])
+
+  const displayedNameBoxValue =
+    matchingDefinedName?.name ?? matchingTableForSelection?.displayName ?? formatRangeRef(selection)
 
   useEffect(() => {
     if (!nameBoxEditing) {
@@ -2770,6 +2921,19 @@ export function SpreadsheetEditor({
       setNameBoxError(null)
     }
   }, [displayedNameBoxValue, nameBoxEditing])
+
+  const allWorkbookTables = useMemo(() => {
+    const out: Array<{ sheetIndex: number; sheetName: string; table: SpreadsheetTable }> = []
+    for (let sIdx = 0; sIdx < workbook.sheets.length; sIdx++) {
+      const s = workbook.sheets[sIdx]!
+      for (const tbl of s.tables ?? []) {
+        out.push({ sheetIndex: sIdx, sheetName: s.name, table: tbl })
+      }
+    }
+    return out.sort((a, b) =>
+      a.table.displayName.toLowerCase().localeCompare(b.table.displayName.toLowerCase())
+    )
+  }, [workbook.sheets])
 
   const visibleSheetDefinedNames = useMemo(() => {
     const list = (workbook.definedNames ?? []).filter(
@@ -2814,6 +2978,14 @@ export function SpreadsheetEditor({
         setNameBoxError(null)
         setNameManagerOpen(true)
       }
+      return
+    }
+
+    // 1b. Existing workbook table name -> jump to #Data range
+    const existingTable = findTableByName(currentWb, trimmed)
+    if (existingTable) {
+      const sections = getTableSections(existingTable.table)
+      jumpToTarget(existingTable.sheetIndex, sections.dataRange ?? existingTable.table.range)
       return
     }
 
@@ -3328,6 +3500,10 @@ export function SpreadsheetEditor({
   const renderCellItem = (item: (typeof visibleCells)[number]) => {
     const cell = activeSheet.cells[item.address]
     const style = cell?.style
+    const cellTable = findTableAtCell(activeSheet, item.row, item.col)
+    const tableStyle = cellTable
+      ? resolveTableCellStyle(activeSheet, item.row, item.col, effectiveTheme, hiddenRowSet)
+      : null
     const cf = cfResults.get(item.address)
     const cfStyle = cf?.style
     const hideValue = cf?.dataBar?.showValue === false || cf?.icon?.showValue === false
@@ -3346,8 +3522,18 @@ export function SpreadsheetEditor({
     const isMatch = findMatchSet.has(item.address)
     const isCurrentMatch = currentMatchAddress === item.address
 
-    const effBold = cfStyle?.bold !== undefined ? cfStyle.bold : Boolean(style?.bold)
-    const effItalic = cfStyle?.italic !== undefined ? cfStyle.italic : Boolean(style?.italic)
+    const effBold =
+      cfStyle?.bold !== undefined
+        ? cfStyle.bold
+        : style?.bold !== undefined
+          ? style.bold
+          : Boolean(tableStyle?.bold)
+    const effItalic =
+      cfStyle?.italic !== undefined
+        ? cfStyle.italic
+        : style?.italic !== undefined
+          ? style.italic
+          : Boolean(tableStyle?.italic)
     const effUnderline = cfStyle?.underline !== undefined ? cfStyle.underline : Boolean(style?.underline)
     const effStrike = cfStyle?.strike !== undefined ? cfStyle.strike : Boolean(style?.strike)
 
@@ -3359,15 +3545,39 @@ export function SpreadsheetEditor({
       ? `${Math.round(style.fontSize * (12.5 / 11) * 10) / 10}px`
       : undefined
 
-    const isFilterHeader =
+    const isTableFilterHeader =
+      cellTable !== null &&
+      cellTable.headerRowCount > 0 &&
+      cellTable.showFilterButton !== false &&
+      item.row === cellTable.range.startRow
+    const isSheetFilterHeader =
+      !isTableFilterHeader &&
       autoFilter !== undefined &&
       item.row === autoFilter.range.startRow &&
       item.col >= autoFilter.range.startCol &&
       item.col <= autoFilter.range.endCol
-    const colHasFilter = isFilterHeader && Boolean(autoFilter.columns[item.col])
+    const isFilterHeader = isTableFilterHeader || isSheetFilterHeader
+    const activeFilterSource = isTableFilterHeader ? cellTable!.autoFilter : autoFilter
+    const colHasFilter = isFilterHeader && Boolean(activeFilterSource?.columns[item.col])
     const colSort =
-      isFilterHeader && autoFilter.sort?.col === item.col ? autoFilter.sort : undefined
-    const colFilterMenuOpen = isFilterHeader && autoFilterMenu?.col === item.col
+      isFilterHeader && activeFilterSource?.sort?.col === item.col
+        ? activeFilterSource.sort
+        : undefined
+    const colFilterMenuOpen =
+      isFilterHeader &&
+      autoFilterMenu?.col === item.col &&
+      (isTableFilterHeader ? autoFilterMenu.tableId === cellTable!.id : autoFilterMenu.tableId === undefined)
+    const isTableTotalsCell =
+      cellTable !== null &&
+      cellTable.totalsRowCount > 0 &&
+      item.row === cellTable.range.endRow &&
+      item.row === activeCellAnchor.row &&
+      item.col === activeCellAnchor.col &&
+      !editing
+    const isTableBottomRight =
+      cellTable !== null &&
+      item.row === cellTable.range.endRow &&
+      item.col === cellTable.range.endCol
     const invalidReason = showInvalidHighlight ? invalidCellsMap.get(item.address) : undefined
     const isDvDropdownCell =
       item.row === activeCellAnchor.row &&
@@ -3378,13 +3588,19 @@ export function SpreadsheetEditor({
 
     const indentLevel = style?.indent && style.indent > 0 ? style.indent : 0
     const baseRightPad =
-      isFilterHeader && isDvDropdownCell ? 44 : isDvDropdownCell ? 24 : isFilterHeader ? 22 : 6
+      isFilterHeader && isDvDropdownCell
+        ? 44
+        : isDvDropdownCell || isTableTotalsCell
+          ? 24
+          : isFilterHeader
+            ? 22
+            : 6
     const paddingLeft = indentLevel > 0 && align !== 'right' ? 6 + indentLevel * 12 : undefined
     const paddingRight =
       indentLevel > 0 && align === 'right' ? baseRightPad + indentLevel * 12 : undefined
 
-    const effColor = cfStyle?.color || style?.color || cf?.autoContrastText || undefined
-    const effFill = cfStyle?.fill || style?.fill || undefined
+    const effColor = cfStyle?.color || style?.color || cf?.autoContrastText || tableStyle?.color || undefined
+    const effFill = cfStyle?.fill || style?.fill || tableStyle?.fill || undefined
 
     const inlineStyle: CSSProperties = {
       left: item.left,
@@ -3400,10 +3616,10 @@ export function SpreadsheetEditor({
       backgroundColor: effFill,
       paddingLeft,
       paddingRight,
-      borderTop: borderSideToCss(cfStyle?.borders?.top ?? style?.borders?.top),
-      borderRight: borderSideToCss(cfStyle?.borders?.right ?? style?.borders?.right),
-      borderBottom: borderSideToCss(cfStyle?.borders?.bottom ?? style?.borders?.bottom),
-      borderLeft: borderSideToCss(cfStyle?.borders?.left ?? style?.borders?.left)
+      borderTop: borderSideToCss(cfStyle?.borders?.top ?? style?.borders?.top ?? tableStyle?.borders?.top),
+      borderRight: borderSideToCss(cfStyle?.borders?.right ?? style?.borders?.right ?? tableStyle?.borders?.right),
+      borderBottom: borderSideToCss(cfStyle?.borders?.bottom ?? style?.borders?.bottom ?? tableStyle?.borders?.bottom),
+      borderLeft: borderSideToCss(cfStyle?.borders?.left ?? style?.borders?.left ?? tableStyle?.borders?.left)
     }
 
     const valignClass = style?.valign
@@ -3446,6 +3662,7 @@ export function SpreadsheetEditor({
           setFreezeMenuOpen(false)
           setAutoFilterMenu(null)
           setDvDropdown(null)
+          setTotalsMenu(null)
           if (editingRef.current) {
             if (canFormulaPick(editingRef.current)) {
               formulaPickAnchorRef.current = { row: item.row, col: item.col }
@@ -3667,13 +3884,20 @@ export function SpreadsheetEditor({
               if (editingRef.current) commitInlineEdit()
               setContextMenu(null)
               setColorMenu(null)
-              if (autoFilterMenu?.col === item.col) {
+              setTotalsMenu(null)
+              const targetTableId = isTableFilterHeader ? cellTable!.id : undefined
+              if (autoFilterMenu?.col === item.col && autoFilterMenu.tableId === targetTableId) {
                 setAutoFilterMenu(null)
                 return
               }
               const rect = (event.currentTarget as HTMLButtonElement).getBoundingClientRect()
               const pos = clampMenuCoords(rect.right - 268, rect.bottom + 4, 276, 440)
-              setAutoFilterMenu({ col: item.col, x: pos.x, y: pos.y })
+              setAutoFilterMenu({
+                col: item.col,
+                x: pos.x,
+                y: pos.y,
+                ...(targetTableId !== undefined ? { tableId: targetTableId } : {})
+              })
             }}
           >
             {colHasFilter ? (
@@ -3687,6 +3911,48 @@ export function SpreadsheetEditor({
             )}
           </button>
         )}
+        {isTableTotalsCell && cellTable && (
+          <button
+            type="button"
+            className={`sheet-table-totals-trigger${
+              totalsMenu?.tableId === cellTable.id && totalsMenu.col === item.col ? ' open' : ''
+            }`}
+            aria-label="Totals function"
+            aria-expanded={totalsMenu?.tableId === cellTable.id && totalsMenu.col === item.col}
+            aria-haspopup="menu"
+            title="Choose Totals Row aggregation function"
+            onMouseDown={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+            }}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (editingRef.current) commitInlineEdit()
+              setContextMenu(null)
+              setColorMenu(null)
+              setAutoFilterMenu(null)
+              setDvDropdown(null)
+              if (totalsMenu?.tableId === cellTable.id && totalsMenu.col === item.col) {
+                setTotalsMenu(null)
+                return
+              }
+              const rect = (event.currentTarget as HTMLButtonElement).getBoundingClientRect()
+              const pos = clampMenuCoords(rect.left - 110, rect.bottom + 4, 156, 260)
+              setTotalsMenu({
+                tableId: cellTable.id,
+                colIndex: item.col - cellTable.range.startCol,
+                row: item.row,
+                col: item.col,
+                x: pos.x,
+                y: pos.y
+              })
+            }}
+          >
+            <Icon name="chevronDown" size={11} />
+          </button>
+        )}
+        {isTableBottomRight && <span className="sheet-table-resize-grip" aria-hidden="true" />}
       </div>
     )
   }
@@ -4661,6 +4927,24 @@ export function SpreadsheetEditor({
             >
               Names
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="table"
+              active={Boolean(activeTable)}
+              disabled={file.format === 'xls'}
+              aria-label="Table"
+              tooltip={
+                file.format === 'xls'
+                  ? 'Excel Tables require .xlsx format'
+                  : activeTable
+                    ? `Table Options — ${activeTable.displayName} (${modSymbol}T)`
+                    : `Format as Table (${modSymbol}T)`
+              }
+              onClick={openTableDialog}
+            >
+              Table
+            </Button>
             <div className="sheet-toolbar-popover-wrap">
               <Button
                 variant="ghost"
@@ -4890,38 +5174,69 @@ export function SpreadsheetEditor({
           )}
           {nameBoxMenuOpen && (
             <div className="sheet-name-box-menu" role="menu">
-              {visibleSheetDefinedNames.length === 0 ? (
+              {visibleSheetDefinedNames.length === 0 && allWorkbookTables.length === 0 ? (
                 <div className="sheet-name-box-menu-empty">No defined names</div>
               ) : (
-                visibleSheetDefinedNames.map((dn) => {
-                  const navTarget = resolveDefinedNameTarget(workbook, dn, safeSheetIndex, anchor)
-                  return (
-                    <button
-                      key={`${dn.localSheetId ?? 'wb'}:${dn.name.toLowerCase()}`}
-                      type="button"
-                      role="menuitem"
-                      className="sheet-context-item sheet-name-box-menu-item"
-                      onClick={() => {
-                        setNameBoxMenuOpen(false)
-                        if (navTarget) {
-                          jumpToTarget(navTarget.sheetIndex, navTarget.range)
-                        } else {
-                          setNameManagerOpen(true)
-                        }
-                      }}
-                    >
-                      <span className="sheet-name-box-item-main">
-                        <span className="sheet-name-box-item-name">{dn.name}</span>
-                        {dn.localSheetId !== undefined && (
-                          <span className="sheet-name-box-item-scope">Sheet</span>
-                        )}
-                      </span>
-                      <span className="sheet-name-box-item-formula" title={`=${dn.formula}`}>
-                        ={dn.formula}
-                      </span>
-                    </button>
-                  )
-                })
+                <>
+                  {allWorkbookTables.map(({ sheetIndex, sheetName, table }) => {
+                    const target = getTableSections(table).dataRange ?? table.range
+                    return (
+                      <button
+                        key={`tbl:${table.id}`}
+                        type="button"
+                        role="menuitem"
+                        className="sheet-context-item sheet-name-box-menu-item"
+                        onClick={() => {
+                          setNameBoxMenuOpen(false)
+                          jumpToTarget(sheetIndex, target)
+                        }}
+                      >
+                        <span className="sheet-name-box-item-main">
+                          <span className="sheet-name-box-item-name">{table.displayName}</span>
+                          <span className="sheet-name-box-item-scope">Table</span>
+                        </span>
+                        <span
+                          className="sheet-name-box-item-formula"
+                          title={`${sheetName}!${formatRangeRef(table.range)}`}
+                        >
+                          {formatRangeRef(table.range)}
+                        </span>
+                      </button>
+                    )
+                  })}
+                  {allWorkbookTables.length > 0 && visibleSheetDefinedNames.length > 0 && (
+                    <div className="sheet-context-sep" />
+                  )}
+                  {visibleSheetDefinedNames.map((dn) => {
+                    const navTarget = resolveDefinedNameTarget(workbook, dn, safeSheetIndex, anchor)
+                    return (
+                      <button
+                        key={`${dn.localSheetId ?? 'wb'}:${dn.name.toLowerCase()}`}
+                        type="button"
+                        role="menuitem"
+                        className="sheet-context-item sheet-name-box-menu-item"
+                        onClick={() => {
+                          setNameBoxMenuOpen(false)
+                          if (navTarget) {
+                            jumpToTarget(navTarget.sheetIndex, navTarget.range)
+                          } else {
+                            setNameManagerOpen(true)
+                          }
+                        }}
+                      >
+                        <span className="sheet-name-box-item-main">
+                          <span className="sheet-name-box-item-name">{dn.name}</span>
+                          {dn.localSheetId !== undefined && (
+                            <span className="sheet-name-box-item-scope">Sheet</span>
+                          )}
+                        </span>
+                        <span className="sheet-name-box-item-formula" title={`=${dn.formula}`}>
+                          ={dn.formula}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </>
               )}
               <div className="sheet-context-sep" />
               <button
@@ -5382,24 +5697,83 @@ export function SpreadsheetEditor({
 
       {autoFilterMenu &&
         (() => {
-          const stats = getAutoFilterColumnStats(activeSheet, autoFilterMenu.col)
+          const tableId = autoFilterMenu.tableId
+          const stats =
+            tableId !== undefined
+              ? getTableColumnStats(activeSheet, tableId, autoFilterMenu.col)
+              : getAutoFilterColumnStats(activeSheet, autoFilterMenu.col)
           if (!stats) return null
           return (
             <AutoFilterMenu
-              key={`${safeSheetIndex}:${autoFilterMenu.col}`}
+              key={`${safeSheetIndex}:${tableId ?? 'sheet'}:${autoFilterMenu.col}`}
               stats={stats}
               x={autoFilterMenu.x}
               y={autoFilterMenu.y}
-              onSort={(direction) => handleSort(direction, autoFilterMenu.col)}
-              onSortByColor={(target, color) =>
-                handleSortByColor(autoFilterMenu.col, target, color)
+              onSort={(direction) =>
+                tableId !== undefined
+                  ? handleSortTable(tableId, autoFilterMenu.col, direction)
+                  : handleSort(direction, autoFilterMenu.col)
               }
-              onApplyFilter={(filter) => handleApplyColumnFilter(autoFilterMenu.col, filter)}
+              onSortByColor={(target, color) =>
+                tableId !== undefined
+                  ? handleSortTableByColor(tableId, autoFilterMenu.col, target, color)
+                  : handleSortByColor(autoFilterMenu.col, target, color)
+              }
+              onApplyFilter={(filter) =>
+                tableId !== undefined
+                  ? handleApplyTableColumnFilter(tableId, autoFilterMenu.col, filter)
+                  : handleApplyColumnFilter(autoFilterMenu.col, filter)
+              }
               onClose={() => {
                 setAutoFilterMenu(null)
                 viewportRef.current?.focus()
               }}
             />
+          )
+        })()}
+
+      {totalsMenu &&
+        (() => {
+          const tbl = (activeSheet.tables ?? []).find((t) => t.id === totalsMenu.tableId)
+          const colDef = tbl?.columns[totalsMenu.colIndex]
+          if (!tbl || !colDef) return null
+          const currentFn: SpreadsheetTableTotalsFunction = colDef.totalsRowFunction ?? 'none'
+          return (
+            <div
+              ref={totalsMenuRef}
+              className="sheet-table-totals-menu"
+              role="menu"
+              aria-label="Totals row function"
+              style={{ left: totalsMenu.x, top: totalsMenu.y }}
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              {TABLE_TOTALS_MENU_OPTIONS.map((opt) => (
+                <button
+                  key={opt.fn}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={currentFn === opt.fn}
+                  className={`sheet-context-item${currentFn === opt.fn ? ' active' : ''}`}
+                  onClick={() => {
+                    const currentWb = historyRef.current.present
+                    const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+                    const nextWb = setTableColumnTotal(
+                      currentWb,
+                      sheetIdx,
+                      totalsMenu.tableId,
+                      totalsMenu.colIndex,
+                      opt.fn
+                    )
+                    commitWorkbook(nextWb)
+                    setTotalsMenu(null)
+                    viewportRef.current?.focus()
+                  }}
+                >
+                  <span>{opt.label}</span>
+                  {currentFn === opt.fn && <Icon name="check" size={12} />}
+                </button>
+              ))}
+            </div>
           )
         })()}
 
@@ -5540,6 +5914,43 @@ export function SpreadsheetEditor({
         }}
         onClose={() => {
           setNameManagerOpen(false)
+          requestAnimationFrame(() => viewportRef.current?.focus())
+        }}
+      />
+
+      <TableDialog
+        open={tableDialog !== null}
+        mode={tableDialog?.mode ?? 'create'}
+        workbook={workbook}
+        activeSheetIndex={safeSheetIndex}
+        initialRange={tableDialog?.initialRange ?? selection}
+        table={
+          tableDialog?.tableId !== undefined
+            ? (activeSheet.tables ?? []).find((t) => t.id === tableDialog.tableId) ?? null
+            : null
+        }
+        onCreate={(input) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(createTable(currentWb, sheetIdx, input))
+        }}
+        onUpdate={(tableId, patch) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(updateTable(currentWb, sheetIdx, tableId, patch))
+        }}
+        onConvertToRange={(tableId) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(convertTableToRange(currentWb, sheetIdx, tableId))
+        }}
+        onDelete={(tableId, clearCells) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(deleteTable(currentWb, sheetIdx, tableId, { clearCells }))
+        }}
+        onClose={() => {
+          setTableDialog(null)
           requestAnimationFrame(() => viewportRef.current?.focus())
         }}
       />
@@ -5783,6 +6194,60 @@ export function SpreadsheetEditor({
                 <span>{autoFilterActive ? 'Turn Off Filter' : 'Filter'}</span>
                 <span className="workspace-menu-hint">{modSymbol}⇧L</span>
               </button>
+              <div className="sheet-context-sep" />
+              {(() => {
+                const ctxTable = findTableAtCell(activeSheet, contextMenu.row, contextMenu.col)
+                if (ctxTable) {
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="sheet-context-item"
+                        disabled={file.format === 'xls'}
+                        onClick={() => {
+                          setContextMenu(null)
+                          setTableDialog({
+                            mode: 'edit',
+                            initialRange: ctxTable.range,
+                            tableId: ctxTable.id
+                          })
+                        }}
+                      >
+                        Table Options…
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="sheet-context-item"
+                        onClick={() => {
+                          setContextMenu(null)
+                          const currentWb = historyRef.current.present
+                          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+                          commitWorkbook(convertTableToRange(currentWb, sheetIdx, ctxTable.id))
+                        }}
+                      >
+                        Convert to Range
+                      </button>
+                    </>
+                  )
+                }
+                return (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    disabled={file.format === 'xls'}
+                    onClick={() => {
+                      setContextMenu(null)
+                      openTableDialog()
+                    }}
+                  >
+                    <span>Format as Table…</span>
+                    <span className="workspace-menu-hint">{modSymbol}T</span>
+                  </button>
+                )
+              })()}
               <button
                 type="button"
                 role="menuitem"
