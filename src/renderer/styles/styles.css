@@ -3758,3 +3758,67 @@ select.settings-override-select:disabled {
 .editor-context-menu-suggestion .pf-menu-item-label {
   font-weight: 600;
 }
+
+.dictionary-add-form {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dictionary-add-form .pf-input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.dictionary-filter-input {
+  display: flex;
+}
+
+.dictionary-filter-input .pf-input {
+  width: 100%;
+}
+
+.dictionary-feedback {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+.dictionary-feedback-error {
+  color: var(--err-fg, #e5534b);
+}
+
+.dictionary-feedback-notice {
+  color: var(--muted);
+}
+
+.dictionary-word-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-md, 8px);
+  overflow: hidden;
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--surface-2, var(--bg));
+}
+
+.dictionary-word-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.45rem 0.35rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.dictionary-word-row:last-child {
+  border-bottom: none;
+}
+
+.dictionary-word-label {
+  font-size: 0.84rem;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
