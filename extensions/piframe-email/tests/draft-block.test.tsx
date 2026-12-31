@@ -694,6 +694,139 @@ describe('EmailDraftBlock chat block', () => {
     expect(findButton(container, 'Send')).toBeUndefined()
   })
 
+  it('does not let unrelated email.draftChanged events hijack a streaming draft without an id', async () => {
+    const harness = createMockHarness({
+      draft: null,
+      account: null,
+      status: 'running',
+      args: {
+        to: 'alice@example.com',
+        subject: 'Streaming Subject',
+        body: 'Drafting content…'
+      }
+    })
+
+    await mountBlock(harness.ctx)
+    await flushAsync()
+
+    // Event with inline draft payload for another draftId must be ignored.
+    await harness.emitEvent(EVENT_EMAIL_DRAFT_CHANGED, {
+      draftId: 'drf_other',
+      status: 'draft',
+      draft: makeDraft({
+        id: 'drf_other',
+        subject: 'Hijacked Subject',
+        body: 'Hijacked body',
+        status: 'draft'
+      })
+    })
+    // Event without inline draft payload must also NOT trigger a fetch or adopt drf_other.
+    await harness.emitEvent(EVENT_EMAIL_DRAFT_CHANGED, {
+      draftId: 'drf_other',
+      status: 'draft'
+    })
+    await flushAsync()
+
+    expect(container.textContent).toContain('Streaming Subject')
+    expect(container.textContent).toContain('Drafting content…')
+    expect(container.textContent).not.toContain('Hijacked Subject')
+    expect(container.textContent).not.toContain('Hijacked body')
+    expect(harness.rpcCall).not.toHaveBeenCalledWith('email.getDraft', expect.anything())
+    expect(findButton(container, 'Send')?.disabled).toBe(true)
+  })
+
+  it('dismisses a failed send Banner in a single click when both actionError and draft.lastError are set', async () => {
+    const initialDraft = makeDraft()
+    let emitOnFail!: () => Promise<void>
+    const harness = createMockHarness({
+      draft: initialDraft,
+      rpcImpl: async (method) => {
+        if (method === 'email.getDraft') return initialDraft
+        if (method === 'email.listAccounts') return DEFAULT_ACCOUNTS
+        if (method === 'email.sendDraft') {
+          await emitOnFail()
+          throw new Error('SMTP connection refused')
+        }
+        return null
+      }
+    })
+    emitOnFail = async () => {
+      await harness.emitEvent(EVENT_EMAIL_DRAFT_CHANGED, {
+        draftId: 'drf_123',
+        status: 'failed',
+        draft: makeDraft({
+          status: 'failed',
+          lastError: 'SMTP connection refused'
+        })
+      })
+    }
+
+    await mountBlock(harness.ctx)
+    await flushAsync()
+
+    await act(async () => {
+      findButton(container, 'Send')!.click()
+    })
+    await flushAsync()
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('SMTP connection refused')
+
+    const dismissBtn = container.querySelector('button[aria-label="Dismiss"]') as HTMLButtonElement
+    expect(dismissBtn).toBeTruthy()
+    act(() => {
+      dismissBtn.click()
+    })
+
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('ignores stale mount email.getDraft after a payload-less email.draftChanged refetch', async () => {
+    const staleMountFetch = createDeferred<EmailDraft | null>()
+    const eventFetch = createDeferred<EmailDraft | null>()
+    let getDraftCalls = 0
+    const harness = createMockHarness({
+      draft: makeDraft({ status: 'draft', subject: 'Initial Subject' }),
+      rpcImpl: async (method) => {
+        if (method === 'email.getDraft') {
+          getDraftCalls += 1
+          return getDraftCalls === 1 ? await staleMountFetch.promise : await eventFetch.promise
+        }
+        if (method === 'email.listAccounts') return DEFAULT_ACCOUNTS
+        return null
+      }
+    })
+
+    await mountBlock(harness.ctx, false)
+    expect(getDraftCalls).toBe(1)
+
+    // Event arrives without inline payload.draft -> triggers a newer refetch.
+    await harness.emitEvent(EVENT_EMAIL_DRAFT_CHANGED, { draftId: 'drf_123' })
+    expect(getDraftCalls).toBe(2)
+
+    await act(async () => {
+      eventFetch.resolve(
+        makeDraft({
+          status: 'sent',
+          subject: 'Event Refetched Subject',
+          sentAt: '2026-12-31T06:28:00.000Z'
+        })
+      )
+    })
+    await flushAsync()
+    expect(container.textContent).toContain('Event Refetched Subject')
+    expect(container.textContent).toContain('Sent')
+
+    // Slower mount fetch resolves afterwards with stale draft -> must be ignored.
+    await act(async () => {
+      staleMountFetch.resolve(makeDraft({ status: 'draft', subject: 'Stale Mount Subject' }))
+    })
+    await flushAsync()
+
+    expect(container.textContent).toContain('Event Refetched Subject')
+    expect(container.textContent).not.toContain('Stale Mount Subject')
+    expect(findButton(container, 'Send')).toBeUndefined()
+  })
+
   it('keeps chat-block styles token-only with Bond/Panda button border rules', () => {
     const cssPath = path.resolve(import.meta.dirname, '../src/chat-block/styles.css')
     const css = fs.readFileSync(cssPath, 'utf8')

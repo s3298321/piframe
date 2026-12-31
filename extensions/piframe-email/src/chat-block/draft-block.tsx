@@ -305,21 +305,26 @@ export function EmailDraftBlock({ ctx }: { ctx: ChatBlockExtensionContext }): JS
       const currentId = draftIdRef.current
 
       if (evt.event === EVENT_EMAIL_DRAFT_CHANGED) {
+        if (!currentId) return
         const payload = (evt.payload ?? {}) as DraftChangedEventPayload
-        if (payload.draftId && currentId && payload.draftId !== currentId) return
+        if (payload.draftId !== undefined && payload.draftId !== currentId) return
 
         if (payload.draft) {
           const normalized = normalizeDraft(payload.draft)
-          if (normalized && (!currentId || normalized.id === currentId)) {
+          if (
+            normalized &&
+            normalized.id === currentId &&
+            (!payload.draftId || payload.draftId === currentId)
+          ) {
             applyLiveDraft(normalized)
-            return
           }
+          return
         }
 
-        const lookupId = payload.draftId || currentId
-        if (lookupId && (!currentId || lookupId === currentId)) {
+        if (payload.draftId === currentId) {
+          draftVersionRef.current += 1
           const versionAtStart = draftVersionRef.current
-          void fetchLatestDraft(lookupId, versionAtStart)
+          void fetchLatestDraft(currentId, versionAtStart)
         }
         return
       }
@@ -564,10 +569,7 @@ export function EmailDraftBlock({ ctx }: { ctx: ChatBlockExtensionContext }): JS
   }
 
   const handleDismissError = (): void => {
-    if (actionError) {
-      setActionError(null)
-      return
-    }
+    setActionError(null)
     if (draft.lastError) {
       setDismissedDraftError(draft.lastError)
     }
