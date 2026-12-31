@@ -21,6 +21,7 @@ import type {
   SpreadsheetConditionalFormatRule,
   SpreadsheetConditionalFormatRuleType,
   SpreadsheetDataValidationRule,
+  SpreadsheetDefinedName,
   SpreadsheetFilterCriterion,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
@@ -1517,6 +1518,37 @@ function upsertWorkbookChild(
   return filtered
 }
 
+function buildDefinedNamesEl(
+  definedNames?: readonly SpreadsheetDefinedName[],
+  preservedRawEls?: readonly XmlElement[]
+): XmlElement | null {
+  const children: XmlElement[] = []
+  if (definedNames) {
+    for (const dn of definedNames) {
+      const attrs: Record<string, string | number | undefined> = {
+        ...(dn.ooxmlAttrs ?? {}),
+        name: dn.name
+      }
+      if (dn.localSheetId !== undefined) {
+        attrs.localSheetId = dn.localSheetId
+      }
+      if (dn.comment !== undefined && dn.comment.length > 0) {
+        attrs.comment = dn.comment
+      }
+      if (dn.hidden) {
+        attrs.hidden = '1'
+      }
+      children.push(el('definedName', attrs, dn.formula))
+    }
+  }
+  if (preservedRawEls) {
+    for (const raw of preservedRawEls) {
+      children.push(raw)
+    }
+  }
+  return children.length > 0 ? el('definedNames', null, children) : null
+}
+
 function writeFreshXlsxWorkbook(target: SpreadsheetWorkbookData): Buffer {
   const targetSheets =
     target.sheets.length > 0 ? target.sheets : [createEmptySheetData('Sheet1')]
@@ -1596,16 +1628,22 @@ function writeFreshXlsxWorkbook(target: SpreadsheetWorkbookData): Buffer {
     })
   ])
 
+  const definedNamesEl = buildDefinedNamesEl(target.definedNames)
+  const workbookChildren: XmlElement[] = [
+    el('bookViews', null, [el('workbookView', { activeTab: activeSheetIndex })]),
+    el('sheets', null, sheetEntries)
+  ]
+  if (definedNamesEl !== null) {
+    workbookChildren.push(definedNamesEl)
+  }
+
   const workbookXml = el(
     'workbook',
     {
       xmlns: NS_SPREADSHEETML,
       'xmlns:r': NS_OFFICE_RELS
     },
-    [
-      el('bookViews', null, [el('workbookView', { activeTab: activeSheetIndex })]),
-      el('sheets', null, sheetEntries)
-    ]
+    workbookChildren
   )
 
   const wbRelsXml = el('Relationships', { xmlns: NS_PACKAGE_RELS }, wbRels)
@@ -1774,7 +1812,7 @@ function patchExistingXlsxWorkbook(
   const sheetsContainer = findChildLocal(wbRoot, 'sheets')
   const rawExistingSheets = findChildrenLocal(sheetsContainer, 'sheet')
   const existingWorksheets: ExistingSheetInfo[] = []
-  const preservedNonWorksheets: XmlElement[] = []
+  const preservedNonWorksheets: Array<{ origIdx: number; el: XmlElement }> = []
   let maxSheetId = 0
 
   for (let i = 0; i < rawExistingSheets.length; i += 1) {
@@ -1788,7 +1826,7 @@ function patchExistingXlsxWorkbook(
     const rId = getAttrLocal(sEl, 'id') ?? ''
     const rel = relsById.get(rId)
     if (rel !== undefined && !isRelType(rel.type, 'worksheet')) {
-      preservedNonWorksheets.push(cloneElement(sEl))
+      preservedNonWorksheets.push({ origIdx: i, el: cloneElement(sEl) })
       continue
     }
     const partPath =
@@ -1906,11 +1944,30 @@ function patchExistingXlsxWorkbook(
     }
   }
 
+  const origNonWsIdxToFinalIdx = new Map<number, number>()
   for (const nonWs of preservedNonWorksheets) {
-    finalSheetEls.push(nonWs)
+    origNonWsIdxToFinalIdx.set(nonWs.origIdx, finalSheetEls.length)
+    finalSheetEls.push(nonWs.el)
   }
 
-  // Update <bookViews> and <sheets> in workbook.xml.
+  // Preserve any chartsheet/non-worksheet-scoped <definedName> entries with remapped localSheetId.
+  const preservedChartsheetDefinedNames: XmlElement[] = []
+  if (origNonWsIdxToFinalIdx.size > 0) {
+    const existingDnContainer = findChildLocal(wbRoot, 'definedNames')
+    for (const dnEl of findChildrenLocal(existingDnContainer, 'definedName')) {
+      const localIdRaw = getAttrLocal(dnEl, 'localSheetId')
+      if (localIdRaw === undefined || localIdRaw.trim().length === 0) continue
+      const origId = Number.parseInt(localIdRaw, 10)
+      const mappedFinalIdx = origNonWsIdxToFinalIdx.get(origId)
+      if (mappedFinalIdx !== undefined) {
+        const cloned = cloneElement(dnEl)
+        cloned.attrs.localSheetId = String(mappedFinalIdx)
+        preservedChartsheetDefinedNames.push(cloned)
+      }
+    }
+  }
+
+  // Update <bookViews>, <sheets>, and <definedNames> in workbook.xml.
   let wbChildren = wbRoot.children.filter((c): c is XmlElement => c.type === 'element')
   let bookViewsEl = findChildLocal(wbChildren, 'bookViews')
   if (bookViewsEl === undefined) {
@@ -1925,6 +1982,15 @@ function patchExistingXlsxWorkbook(
   }
   wbChildren = upsertWorkbookChild(wbChildren, 'bookViews', bookViewsEl)
   wbChildren = upsertWorkbookChild(wbChildren, 'sheets', el('sheets', null, finalSheetEls))
+  const nextDefinedNamesEl = buildDefinedNamesEl(
+    target.definedNames,
+    preservedChartsheetDefinedNames
+  )
+  if (nextDefinedNamesEl !== null) {
+    wbChildren = upsertWorkbookChild(wbChildren, 'definedNames', nextDefinedNamesEl)
+  } else {
+    wbChildren = wbChildren.filter((c) => getLocalName(c.name) !== 'definedNames')
+  }
   wbRoot.children = wbChildren
   if (wbRoot.attrs.xmlns === undefined) {
     wbRoot.attrs.xmlns = NS_SPREADSHEETML

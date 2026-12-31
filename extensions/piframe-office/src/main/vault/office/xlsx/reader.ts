@@ -27,6 +27,7 @@ import type {
   SpreadsheetDataValidationOperator,
   SpreadsheetDataValidationRule,
   SpreadsheetDataValidationType,
+  SpreadsheetDefinedName,
   SpreadsheetFilterCriterion,
   SpreadsheetFreezePane,
   SpreadsheetMergeRange,
@@ -1192,6 +1193,7 @@ export function readXlsxWorkbook(buf: Buffer): XlsxReadResult {
 
   // Parse worksheets in workbook tab order.
   const sheets: SpreadsheetSheetData[] = []
+  const xmlSheetIndexToParsedIndex = new Map<number, number>()
   const sheetsEl = findChildLocal(workbookRoot, 'sheets')
   const sheetEls = findChildrenLocal(sheetsEl, 'sheet')
 
@@ -1211,6 +1213,7 @@ export function readXlsxWorkbook(buf: Buffer): XlsxReadResult {
         ? resolveOoxmlTarget(workbookPath, rel.target)
         : `xl/worksheets/sheet${i + 1}.xml`
 
+    xmlSheetIndexToParsedIndex.set(i, sheets.length)
     const wsRoot = parseXmlIfPresent(zip, targetPath)
     if (wsRoot === null) {
       sheets.push(createEmptySheetData(sheetName))
@@ -1224,6 +1227,50 @@ export function readXlsxWorkbook(buf: Buffer): XlsxReadResult {
     sheets.push(createEmptySheetData('Sheet1'))
   }
 
+  // Parse workbook & sheet-scoped <definedNames>.
+  const definedNames: SpreadsheetDefinedName[] = []
+  const definedNamesEl = findChildLocal(workbookRoot, 'definedNames')
+  for (const dnEl of findChildrenLocal(definedNamesEl, 'definedName')) {
+    const name = getAttrLocal(dnEl, 'name')?.trim()
+    if (!name) continue
+    const formula = decodeXstring(getText(dnEl)).trim().replace(/^=/, '')
+    const localSheetIdRaw = getAttrLocal(dnEl, 'localSheetId')
+    let localSheetId: number | undefined
+    if (localSheetIdRaw !== undefined && localSheetIdRaw.trim().length > 0) {
+      const parsedId = Number.parseInt(localSheetIdRaw, 10)
+      if (!Number.isInteger(parsedId) || parsedId < 0) continue
+      const mapped = xmlSheetIndexToParsedIndex.get(parsedId)
+      if (mapped === undefined) {
+        // Scoped to a non-worksheet (e.g. chartsheet): preserved directly by xlsx/writer.ts on patch.
+        continue
+      }
+      localSheetId = mapped
+    }
+    const comment = getAttrLocal(dnEl, 'comment')
+    const hidden = parseOoxmlBool(getAttrLocal(dnEl, 'hidden'), false)
+    const ooxmlAttrs: Record<string, string> = {}
+    for (const [attrKey, attrVal] of Object.entries(dnEl.attrs)) {
+      const localAttr = getLocalName(attrKey)
+      if (
+        localAttr === 'name' ||
+        localAttr === 'localSheetId' ||
+        localAttr === 'comment' ||
+        localAttr === 'hidden'
+      ) {
+        continue
+      }
+      ooxmlAttrs[attrKey] = attrVal
+    }
+    definedNames.push({
+      name,
+      formula,
+      ...(localSheetId !== undefined ? { localSheetId } : {}),
+      ...(comment !== undefined && comment.length > 0 ? { comment } : {}),
+      ...(hidden ? { hidden: true } : {}),
+      ...(Object.keys(ooxmlAttrs).length > 0 ? { ooxmlAttrs } : {})
+    })
+  }
+
   const activeSheetIndex =
     Number.isInteger(rawActiveTab) && rawActiveTab >= 0 && rawActiveTab < sheets.length
       ? rawActiveTab
@@ -1232,7 +1279,8 @@ export function readXlsxWorkbook(buf: Buffer): XlsxReadResult {
   return {
     workbook: {
       sheets,
-      activeSheetIndex
+      activeSheetIndex,
+      ...(definedNames.length > 0 ? { definedNames } : {})
     },
     warnings
   }
