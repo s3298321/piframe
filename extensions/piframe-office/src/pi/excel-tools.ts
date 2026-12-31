@@ -20,13 +20,16 @@ import {
   clearRangeFormatting,
   colIndexToLetters,
   colLettersToIndex,
+  convertTableToRange,
   copyRangeWithFormulaShift,
+  createTable,
   defineName,
   deleteCols,
   deleteConditionalFormat,
   deleteDefinedName,
   deleteRows,
   deleteSheet,
+  deleteTable,
   disableAutoFilter,
   duplicateSheet,
   enableAutoFilter,
@@ -34,6 +37,7 @@ import {
   evaluateWorkbookExpression,
   findDefinedName,
   findInvalidCells,
+  findTableByName,
   formatCellDisplay,
   formatCellRef,
   formatRangeRef,
@@ -60,6 +64,7 @@ import {
   setDataValidation,
   setFreezePane,
   setRowHeight,
+  setTableColumnTotal,
   sortAutoFilterByColor,
   sortAutoFilterByColumn,
   sortSheetByColumn,
@@ -69,6 +74,7 @@ import {
   unhideRows,
   updateConditionalFormat,
   updateDefinedName,
+  updateTable,
   validateCellValue,
   type CellBatchInput,
   type CellRange
@@ -107,6 +113,9 @@ import type {
   SpreadsheetDefinedName,
   SpreadsheetDifferentialStyle,
   SpreadsheetSheetData,
+  SpreadsheetTable,
+  SpreadsheetTableStyleInfo,
+  SpreadsheetTableTotalsFunction,
   SpreadsheetWorkbookData
 } from '../shared/types'
 import {
@@ -670,9 +679,159 @@ function formatDefinedNameSummaryLine(
   return `- **${dn.name}** (${scopeLabel}): \`=${dn.formula}\` → ${preview}${suffix}`
 }
 
+const VALID_TABLE_TOTALS_FUNCTIONS: ReadonlySet<SpreadsheetTableTotalsFunction> = new Set([
+  'none',
+  'average',
+  'count',
+  'countNums',
+  'max',
+  'min',
+  'stdDev',
+  'sum',
+  'var',
+  'custom'
+])
+
+function parseTableStylePatch(rawOp: Record<string, unknown>): Partial<SpreadsheetTableStyleInfo> {
+  const stylePatch: Partial<SpreadsheetTableStyleInfo> = {}
+  if (typeof rawOp.style === 'string' && rawOp.style.trim()) {
+    stylePatch.name = rawOp.style.trim()
+  } else if (isRecord(rawOp.style)) {
+    if (typeof rawOp.style.name === 'string' && rawOp.style.name.trim()) {
+      stylePatch.name = rawOp.style.name.trim()
+    }
+    if (typeof rawOp.style.showRowStripes === 'boolean') {
+      stylePatch.showRowStripes = rawOp.style.showRowStripes
+    }
+    if (typeof rawOp.style.showColumnStripes === 'boolean') {
+      stylePatch.showColumnStripes = rawOp.style.showColumnStripes
+    }
+    if (typeof rawOp.style.showFirstColumn === 'boolean') {
+      stylePatch.showFirstColumn = rawOp.style.showFirstColumn
+    }
+    if (typeof rawOp.style.showLastColumn === 'boolean') {
+      stylePatch.showLastColumn = rawOp.style.showLastColumn
+    }
+  }
+  if (typeof rawOp.showRowStripes === 'boolean') {
+    stylePatch.showRowStripes = rawOp.showRowStripes
+  }
+  if (typeof rawOp.showColumnStripes === 'boolean') {
+    stylePatch.showColumnStripes = rawOp.showColumnStripes
+  }
+  if (typeof rawOp.showFirstColumn === 'boolean') {
+    stylePatch.showFirstColumn = rawOp.showFirstColumn
+  }
+  if (typeof rawOp.showLastColumn === 'boolean') {
+    stylePatch.showLastColumn = rawOp.showLastColumn
+  }
+  return stylePatch
+}
+
+function applyTableColumnTotalsPatch(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableId: number,
+  columnTotals: Record<string, unknown>,
+  label: string
+): SpreadsheetWorkbookData {
+  let curWb = wb
+  for (const [colKey, spec] of Object.entries(columnTotals)) {
+    const liveTbl = curWb.sheets[sheetIndex]?.tables?.find((t) => t.id === tableId)
+    if (!liveTbl) break
+    let colIdx = liveTbl.columns.findIndex(
+      (c) => c.name.toLowerCase() === colKey.toLowerCase()
+    )
+    if (colIdx < 0 && /^\d+$/.test(colKey)) {
+      const parsedIdx = Number.parseInt(colKey, 10)
+      if (parsedIdx >= 0 && parsedIdx < liveTbl.columns.length) colIdx = parsedIdx
+    }
+    if (colIdx < 0) {
+      throw new Error(`${label}: unknown column "${colKey}" in columnTotals.`)
+    }
+    if (typeof spec === 'string') {
+      const fn = spec as SpreadsheetTableTotalsFunction
+      if (!VALID_TABLE_TOTALS_FUNCTIONS.has(fn)) {
+        throw new Error(`${label}: invalid totals function "${spec}".`)
+      }
+      curWb = setTableColumnTotal(curWb, sheetIndex, tableId, colIdx, fn, undefined, {
+        recalculate: false
+      })
+    } else if (isRecord(spec)) {
+      if (typeof spec.formula === 'string') {
+        curWb = setTableColumnTotal(curWb, sheetIndex, tableId, colIdx, 'custom', spec.formula, {
+          recalculate: false
+        })
+      } else if (typeof spec.function === 'string') {
+        const fn = spec.function as SpreadsheetTableTotalsFunction
+        if (!VALID_TABLE_TOTALS_FUNCTIONS.has(fn)) {
+          throw new Error(`${label}: invalid totals function "${spec.function}".`)
+        }
+        curWb = setTableColumnTotal(
+          curWb,
+          sheetIndex,
+          tableId,
+          colIdx,
+          fn,
+          typeof spec.label === 'string' ? spec.label : undefined,
+          { recalculate: false }
+        )
+      } else if (typeof spec.label === 'string') {
+        curWb = setTableColumnTotal(curWb, sheetIndex, tableId, colIdx, 'none', spec.label, {
+          recalculate: false
+        })
+      }
+    }
+  }
+  return curWb
+}
+
+function formatTableSummaryLine(
+  sheetName: string,
+  table: SpreadsheetTable,
+  detailed: boolean
+): string {
+  const rangeStr = formatRangeRef(table.range)
+  const flags: string[] = []
+  if (table.headerRowCount === 0) flags.push('no header')
+  if (table.totalsRowCount > 0) flags.push('totals row')
+  if (table.showFilterButton === false) flags.push('filter hidden')
+  if (table.style?.name) flags.push(`style: ${table.style.name}`)
+  const activeFilterCols = table.autoFilter ? Object.keys(table.autoFilter.columns).length : 0
+  if (activeFilterCols > 0) {
+    flags.push(`${activeFilterCols} active filter${activeFilterCols === 1 ? '' : 's'}`)
+  }
+  const flagStr = flags.length > 0 ? ` [${flags.join('; ')}]` : ''
+  if (!detailed) {
+    return `- **${table.displayName}** (${sheetName} \`${rangeStr}\`, ${table.columns.length} cols)${flagStr}`
+  }
+  const colDescriptions = table.columns.map((col) => {
+    if (col.totalsRowFunction && col.totalsRowFunction !== 'none') {
+      if (col.totalsRowFunction === 'custom' && col.totalsRowFormula) {
+        return `${col.name} (custom: \`=${col.totalsRowFormula}\`)`
+      }
+      return `${col.name} (${col.totalsRowFunction})`
+    }
+    if (col.totalsRowLabel) {
+      return `${col.name} (label: "${col.totalsRowLabel}")`
+    }
+    return col.name
+  })
+  const styleFlags: string[] = []
+  if (table.style?.showRowStripes) styleFlags.push('rowStripes')
+  if (table.style?.showColumnStripes) styleFlags.push('colStripes')
+  if (table.style?.showFirstColumn) styleFlags.push('firstCol')
+  if (table.style?.showLastColumn) styleFlags.push('lastCol')
+  const styleDetail = styleFlags.length > 0 ? ` (${styleFlags.join(', ')})` : ''
+  return [
+    `- **${table.displayName}** (Sheet "${sheetName}", range \`${rangeStr}\`)${flagStr}${styleDetail}`,
+    `  - Columns (${table.columns.length}): ${colDescriptions.join(', ')}`
+  ].join('\n')
+}
+
 export interface ExcelReadParams {
   path: string
-  mode?: 'table' | 'overview' | 'cells' | 'validations' | 'conditionalFormats' | 'definedNames'
+  mode?: 'table' | 'overview' | 'cells' | 'validations' | 'conditionalFormats' | 'definedNames' | 'tables'
   sheet?: string | number
   range?: string
   rowOffset?: number
@@ -701,9 +860,9 @@ export const EXCEL_READ_PARAMETERS: Record<string, unknown> = {
     },
     mode: {
       type: 'string',
-      enum: ['table', 'overview', 'cells', 'validations', 'conditionalFormats', 'definedNames'],
+      enum: ['table', 'overview', 'cells', 'validations', 'conditionalFormats', 'definedNames', 'tables'],
       description:
-        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter, validation, conditional format & defined name summaries), "cells" (JSON cell map with values, formulas, and optional styles), "validations" (all Data Validation rules, resolved dropdown options, and invalid cell audit), "conditionalFormats" (all Conditional Formatting rules with priorities, ranges, conditions, and styles), or "definedNames" (all workbook and sheet-scoped named ranges/formulas with evaluated previews).'
+        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter, tables, validation, conditional format & defined name summaries), "cells" (JSON cell map with values, formulas, and optional styles), "validations" (all Data Validation rules, resolved dropdown options, and invalid cell audit), "conditionalFormats" (all Conditional Formatting rules with priorities, ranges, conditions, and styles), "definedNames" (all workbook and sheet-scoped named ranges/formulas with evaluated previews), or "tables" (all native Excel Tables with ranges, columns, styles, totals functions, and filter state).'
     },
     sheet: {
       anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
@@ -951,6 +1110,15 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           if (mergeNotes.length > 0) {
             extraParts.push(`**Merged Ranges:**\n${mergeNotes.join('\n')}`)
           }
+          const tableNotes: string[] = []
+          for (const sheet of wb.sheets) {
+            for (const tbl of sheet.tables ?? []) {
+              tableNotes.push(formatTableSummaryLine(sheet.name, tbl, false))
+            }
+          }
+          if (tableNotes.length > 0) {
+            extraParts.push(`**Tables (${tableNotes.length}):**\n${tableNotes.join('\n')}`)
+          }
           if (matchingNames.length > 0 || params.includeDefinedNames === true) {
             const cap = params.includeDefinedNames === true ? matchingNames.length : 25
             const shown = matchingNames.slice(0, cap)
@@ -971,7 +1139,47 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
             uiActiveSheet,
             sheetCount: wb.sheets.length,
             sheets: wb.sheets.map((s) => s.name),
-            definedNameCount: matchingNames.length
+            definedNameCount: matchingNames.length,
+            tableCount: tableNotes.length
+          })
+        }
+
+        // Tables inspection mode
+        if (mode === 'tables') {
+          const targetSheetIndices =
+            params.sheet !== undefined
+              ? [resolveSheetIndex(wb, params.sheet, defaultSheetIdx)]
+              : wb.sheets.map((_, idx) => idx)
+
+          const matchingTables: Array<{ sheetName: string; table: SpreadsheetTable }> = []
+          for (const sIdx of targetSheetIndices) {
+            const s = wb.sheets[sIdx]!
+            for (const tbl of s.tables ?? []) {
+              matchingTables.push({ sheetName: s.name, table: tbl })
+            }
+          }
+          const lines: string[] = [
+            headerLines.join('\n'),
+            `### Tables (${matchingTables.length})`
+          ]
+          if (matchingTables.length === 0) {
+            lines.push(
+              params.sheet !== undefined
+                ? '_(No tables on this sheet)_'
+                : '_(No tables in this workbook)_'
+            )
+          } else {
+            for (const item of matchingTables) {
+              lines.push(formatTableSummaryLine(item.sheetName, item.table, true))
+            }
+          }
+          const bounded = truncateToolText(lines.join('\n'))
+          return okResult(bounded.text, {
+            path: loaded.path,
+            hash: loaded.hash,
+            uiActiveSheet,
+            tableCount: matchingTables.length,
+            truncated: bounded.truncated
           })
         }
 
@@ -1251,7 +1459,13 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
                 .map((r) => formatValidationRuleSummaryLine(wb, targetIdx, r, 20))
                 .join('\n')}`
             : ''
-        const body = `${headerLines.join('\n')}${mergeLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\n${view.markdown}${tableDvSection}`
+        const sheetTablesLine =
+          sheet.tables && sheet.tables.length > 0
+            ? `\n**Tables:** ${sheet.tables
+                .map((t) => `${t.displayName} (${formatRangeRef(t.range)})`)
+                .join(', ')}`
+            : ''
+        const body = `${headerLines.join('\n')}${mergeLine}${sheetTablesLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\n${view.markdown}${tableDvSection}`
         const bounded = truncateToolText(body)
         return okResult(bounded.text, {
           path: loaded.path,
@@ -1933,7 +2147,11 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               'unhideRows',
               'defineName',
               'updateDefinedName',
-              'deleteDefinedName'
+              'deleteDefinedName',
+              'createTable',
+              'updateTable',
+              'deleteTable',
+              'convertTableToRange'
             ],
             description: 'Operation kind.'
           },
@@ -1989,9 +2207,9 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
             description: 'For clearRange: also strip formatting from the range (default: false).'
           },
           style: {
-            type: 'object',
+            anyOf: [{ type: 'string' }, { type: 'object' }],
             description:
-              'Formatting patch: { bold?, italic?, underline?, strike?, fontSize? (6-72), fontFamily?, wrap?, color?, fill?, align?: "left"|"center"|"right", valign?: "top"|"middle"|"bottom", indent? (0-15), numFmt?, borders?: { top?, right?, bottom?, left? } }. Pass null for a field to clear it.'
+              'For styleRange: formatting patch object ({ bold?, italic?, underline?, strike?, fontSize?, fontFamily?, wrap?, color?, fill?, align?, valign?, indent?, numFmt?, borders? }). For createTable / updateTable: table style preset name string (e.g. "TableStyleMedium2") or style object ({ name?, showRowStripes?, showColumnStripes?, showFirstColumn?, showLastColumn? }).'
           },
           borderPreset: {
             type: 'string',
@@ -2318,6 +2536,51 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
           overwrite: {
             type: 'boolean',
             description: 'For defineName: overwrite an existing defined name in the same scope (default: false).'
+          },
+          table: {
+            anyOf: [{ type: 'string' }, { type: 'integer', minimum: 1 }],
+            description: 'For updateTable / deleteTable / convertTableToRange: target Excel Table name or numeric ID.'
+          },
+          hasHeaders: {
+            type: 'boolean',
+            description: 'For createTable: whether the first row of range already contains column headers (default: true).'
+          },
+          headerRow: {
+            type: 'boolean',
+            description: 'For createTable / updateTable: show table header row (default: true).'
+          },
+          totalsRow: {
+            type: 'boolean',
+            description: 'For createTable / updateTable: show table totals row at the bottom (default: false).'
+          },
+          showRowStripes: {
+            type: 'boolean',
+            description: 'For createTable / updateTable: enable banded rows.'
+          },
+          showColumnStripes: {
+            type: 'boolean',
+            description: 'For createTable / updateTable: enable banded columns.'
+          },
+          showFirstColumn: {
+            type: 'boolean',
+            description: 'For createTable / updateTable: emphasize the first column.'
+          },
+          showLastColumn: {
+            type: 'boolean',
+            description: 'For createTable / updateTable: emphasize the last column.'
+          },
+          showFilterButton: {
+            type: 'boolean',
+            description: 'For createTable / updateTable: show AutoFilter dropdown buttons on header cells.'
+          },
+          columnTotals: {
+            type: 'object',
+            description:
+              'For createTable / updateTable: map of column name (or 0-based column index string) -> { function?: "none"|"average"|"count"|"countNums"|"max"|"min"|"stdDev"|"sum"|"var"|"custom", label?: string, formula?: string }.'
+          },
+          clearCells: {
+            type: 'boolean',
+            description: 'For deleteTable: also clear all cells inside the table range (default: false).'
           }
         }
       }
@@ -3571,6 +3834,184 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 wb = deleteDefinedName(wb, name, targetLocalSheetId, { recalculate: false })
                 formulasDirty = true
                 opSummaries.push(`deleteDefinedName(${name})`)
+                break
+              }
+
+              case 'createTable': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const rangeStr = typeof rawOp.range === 'string' ? rawOp.range.trim() : ''
+                const parsedRange = rangeStr ? parseRangeRef(rangeStr) : null
+                if (!parsedRange) {
+                  throw new Error(`${tag} (createTable): requires a valid A1 "range" (e.g. "A1:D10").`)
+                }
+                const stylePatch = parseTableStylePatch(rawOp)
+                const headerRowCount: 0 | 1 | undefined =
+                  typeof rawOp.headerRow === 'boolean' ? (rawOp.headerRow ? 1 : 0) : undefined
+                const prevCount = (wb.sheets[sIdx]?.tables ?? []).length
+                wb = createTable(
+                  wb,
+                  sIdx,
+                  {
+                    range: parsedRange,
+                    ...(typeof rawOp.name === 'string' && rawOp.name.trim()
+                      ? { name: rawOp.name.trim() }
+                      : {}),
+                    ...(typeof rawOp.hasHeaders === 'boolean'
+                      ? { hasHeaders: rawOp.hasHeaders }
+                      : {}),
+                    ...(headerRowCount !== undefined ? { headerRowCount } : {}),
+                    ...(typeof rawOp.totalsRow === 'boolean'
+                      ? { totalsRow: rawOp.totalsRow }
+                      : {}),
+                    ...(typeof rawOp.showFilterButton === 'boolean'
+                      ? { showFilterButton: rawOp.showFilterButton }
+                      : {}),
+                    ...(Object.keys(stylePatch).length > 0 ? { style: stylePatch } : {})
+                  },
+                  { recalculate: false }
+                )
+                const createdTable = wb.sheets[sIdx]?.tables?.[prevCount]
+                if (createdTable && isRecord(rawOp.columnTotals)) {
+                  wb = applyTableColumnTotalsPatch(
+                    wb,
+                    sIdx,
+                    createdTable.id,
+                    rawOp.columnTotals,
+                    `${tag} (createTable)`
+                  )
+                }
+                formulasDirty = true
+                opSummaries.push(`createTable(${createdTable?.displayName ?? rawOp.name ?? rangeStr})`)
+                break
+              }
+
+              case 'updateTable': {
+                const rawTarget = rawOp.table ?? rawOp.name
+                if (
+                  (typeof rawTarget !== 'string' || !rawTarget.trim()) &&
+                  typeof rawTarget !== 'number'
+                ) {
+                  throw new Error(`${tag} (updateTable): requires "table" name or ID.`)
+                }
+                let sIdx: number
+                let tableId: number
+                if (typeof rawTarget === 'string') {
+                  const found = findTableByName(wb, rawTarget.trim())
+                  if (!found) {
+                    throw new Error(`${tag} (updateTable): table "${rawTarget.trim()}" not found.`)
+                  }
+                  sIdx = found.sheetIndex
+                  tableId = found.table.id
+                } else {
+                  sIdx = getTargetSheetIdx(rawOp.sheet)
+                  tableId = rawTarget
+                }
+
+                const stylePatch = parseTableStylePatch(rawOp)
+                const parsedRange =
+                  typeof rawOp.range === 'string' && rawOp.range.trim()
+                    ? parseRangeRef(rawOp.range.trim())
+                    : undefined
+                if (rawOp.range !== undefined && !parsedRange) {
+                  throw new Error(`${tag} (updateTable): invalid A1 "range".`)
+                }
+                const nextName =
+                  typeof rawOp.newName === 'string' && rawOp.newName.trim()
+                    ? rawOp.newName.trim()
+                    : rawOp.table !== undefined && typeof rawOp.name === 'string' && rawOp.name.trim()
+                      ? rawOp.name.trim()
+                      : undefined
+
+                wb = updateTable(
+                  wb,
+                  sIdx,
+                  tableId,
+                  {
+                    ...(nextName !== undefined ? { name: nextName } : {}),
+                    ...(parsedRange ? { range: parsedRange } : {}),
+                    ...(typeof rawOp.headerRow === 'boolean'
+                      ? { headerRowCount: rawOp.headerRow ? 1 : 0 }
+                      : {}),
+                    ...(typeof rawOp.totalsRow === 'boolean'
+                      ? { totalsRowCount: rawOp.totalsRow ? 1 : 0 }
+                      : {}),
+                    ...(typeof rawOp.showFilterButton === 'boolean'
+                      ? { showFilterButton: rawOp.showFilterButton }
+                      : {}),
+                    ...(Object.keys(stylePatch).length > 0 ? { style: stylePatch } : {})
+                  },
+                  { recalculate: false }
+                )
+
+                if (isRecord(rawOp.columnTotals)) {
+                  wb = applyTableColumnTotalsPatch(
+                    wb,
+                    sIdx,
+                    tableId,
+                    rawOp.columnTotals,
+                    `${tag} (updateTable)`
+                  )
+                }
+                const updatedTbl = wb.sheets[sIdx]?.tables?.find((t) => t.id === tableId)
+                formulasDirty = true
+                opSummaries.push(`updateTable(${updatedTbl?.displayName ?? String(rawTarget)})`)
+                break
+              }
+
+              case 'convertTableToRange': {
+                const rawTarget = rawOp.table ?? rawOp.name
+                if (
+                  (typeof rawTarget !== 'string' || !rawTarget.trim()) &&
+                  typeof rawTarget !== 'number'
+                ) {
+                  throw new Error(`${tag} (convertTableToRange): requires "table" name or ID.`)
+                }
+                let sIdx: number
+                let tableId: number | string = typeof rawTarget === 'string' ? rawTarget.trim() : rawTarget
+                if (typeof rawTarget === 'string') {
+                  const found = findTableByName(wb, rawTarget.trim())
+                  if (!found) {
+                    throw new Error(
+                      `${tag} (convertTableToRange): table "${rawTarget.trim()}" not found.`
+                    )
+                  }
+                  sIdx = found.sheetIndex
+                  tableId = found.table.id
+                } else {
+                  sIdx = getTargetSheetIdx(rawOp.sheet)
+                }
+                wb = convertTableToRange(wb, sIdx, tableId, { recalculate: false })
+                formulasDirty = true
+                opSummaries.push(`convertTableToRange(${String(rawTarget)})`)
+                break
+              }
+
+              case 'deleteTable': {
+                const rawTarget = rawOp.table ?? rawOp.name
+                if (
+                  (typeof rawTarget !== 'string' || !rawTarget.trim()) &&
+                  typeof rawTarget !== 'number'
+                ) {
+                  throw new Error(`${tag} (deleteTable): requires "table" name or ID.`)
+                }
+                let sIdx: number
+                let tableId: number | string = typeof rawTarget === 'string' ? rawTarget.trim() : rawTarget
+                if (typeof rawTarget === 'string') {
+                  const found = findTableByName(wb, rawTarget.trim())
+                  if (!found) {
+                    throw new Error(`${tag} (deleteTable): table "${rawTarget.trim()}" not found.`)
+                  }
+                  sIdx = found.sheetIndex
+                  tableId = found.table.id
+                } else {
+                  sIdx = getTargetSheetIdx(rawOp.sheet)
+                }
+                wb = deleteTable(wb, sIdx, tableId, {
+                  recalculate: false,
+                  clearCells: rawOp.clearCells === true
+                })
+                formulasDirty = true
+                opSummaries.push(`deleteTable(${String(rawTarget)})`)
                 break
               }
 
