@@ -175,6 +175,34 @@ describe('createPiframeAssetHandler HTML CSP hardening', () => {
       })
     )
     expect(upperPiframeRes.status).toBe(403)
+
+    const originOnlyRefererRes = await handler(
+      new Request('piframe-asset://vault/.pi/mcp.json', {
+        headers: { referer: 'piframe-asset://vault/' }
+      })
+    )
+    expect(originOnlyRefererRes.status).toBe(403)
+
+    const originHeaderOnlyRes = await handler(
+      new Request('piframe-asset://vault/.pi/mcp.json', {
+        headers: { origin: 'piframe-asset://vault' }
+      })
+    )
+    expect(originHeaderOnlyRes.status).toBe(403)
+
+    const traversalRefererRes = await handler(
+      new Request('piframe-asset://vault/.pi/mcp.json', {
+        headers: { referer: 'piframe-asset://vault/site/../a' }
+      })
+    )
+    expect(traversalRefererRes.status).toBe(403)
+
+    const siblingHostRes = await handler(
+      new Request('piframe-asset://vault/.pi/mcp.json', {
+        headers: { origin: 'piframe-asset://vault-other' }
+      })
+    )
+    expect(siblingHostRes.status).toBe(200)
   })
 
   it('allows extension-data HTML to load assets from .piframe/extension-data/', async () => {
@@ -221,6 +249,13 @@ describe('createPiframeAssetHandler HTML CSP hardening', () => {
     const okRes = await handler(new Request('piframe-asset://chat-media/img.png'))
     expect(okRes.status).toBe(200)
     expect(okRes.headers.get('content-type')).toBe('image/png')
+
+    const siblingHostRes = await handler(
+      new Request('piframe-asset://chat-media/img.png', {
+        headers: { origin: 'piframe-asset://vault-other' }
+      })
+    )
+    expect(siblingHostRes.status).toBe(200)
   })
 
   it('blocks unprotected vault HTML referers from reading unlocked protected assets and applies vault CSP to protected HTML', async () => {
@@ -261,6 +296,34 @@ describe('createPiframeAssetHandler HTML CSP hardening', () => {
     expect(protectedHtmlRes.status).toBe(200)
     expect(protectedHtmlRes.headers.get('cache-control')).toBe('no-store')
     expect(protectedHtmlRes.headers.get('content-security-policy')).toBe(VAULT_HTML_CSP)
+
+    const originOnlyRefererRes = await handler(
+      new Request('piframe-asset://vault/secret/data.json', {
+        headers: { referer: 'piframe-asset://vault/' }
+      })
+    )
+    expect(originOnlyRefererRes.status).toBe(403)
+
+    const originHeaderOnlyRes = await handler(
+      new Request('piframe-asset://vault/secret/data.json', {
+        headers: { origin: 'piframe-asset://vault' }
+      })
+    )
+    expect(originHeaderOnlyRes.status).toBe(403)
+
+    const traversalRefererRes = await handler(
+      new Request('piframe-asset://vault/secret/data.json', {
+        headers: { referer: 'piframe-asset://vault/site/../a' }
+      })
+    )
+    expect(traversalRefererRes.status).toBe(403)
+
+    const siblingHostRes = await handler(
+      new Request('piframe-asset://vault/secret/data.json', {
+        headers: { origin: 'piframe-asset://vault-other' }
+      })
+    )
+    expect(siblingHostRes.status).toBe(200)
   })
 
   it('classifies normalized .pi and .piframe paths via isVaultInternalRelPath', () => {

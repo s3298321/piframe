@@ -111,6 +111,13 @@ function isVaultOriginHeader(value: string | null): boolean {
   )
 }
 
+function isFromVaultContext(request: Request): boolean {
+  return (
+    isVaultOriginHeader(request.headers.get('referer')) ||
+    isVaultOriginHeader(request.headers.get('origin'))
+  )
+}
+
 function parseVaultRefererRelPath(request: Request): string | null {
   const referer = request.headers.get('referer')
   if (!referer) {
@@ -246,10 +253,7 @@ export function createPiframeAssetHandler(
 
     const chatMediaFileName = fromChatMediaUrl(request.url)
     if (chatMediaFileName !== null) {
-      if (
-        isVaultOriginHeader(request.headers.get('referer')) ||
-        isVaultOriginHeader(request.headers.get('origin'))
-      ) {
+      if (isFromVaultContext(request)) {
         return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
       }
       const stagingDir = peekChatMediaStagingDir(options?.chatMediaDir)
@@ -312,10 +316,11 @@ export function createPiframeAssetHandler(
       return new Response('Forbidden asset URL', { status: 403, headers: CORS_HEADERS })
     }
 
-    // Standard vault HTML must not read internal .pi/ or .piframe/ files.
-    if (isVaultInternalRelPath(relPath)) {
+    // Standard vault HTML must not read internal .pi/ or .piframe/ files. Fail closed if
+    // a vault Referer/Origin cannot be resolved to a verified internal vault path.
+    if (isVaultInternalRelPath(relPath) && isFromVaultContext(request)) {
       const refRel = parseVaultRefererRelPath(request)
-      if (refRel !== null && !isVaultInternalRelPath(refRel)) {
+      if (refRel === null || !isVaultInternalRelPath(refRel)) {
         return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
       }
     }
@@ -338,9 +343,9 @@ export function createPiframeAssetHandler(
             headers: { ...CORS_HEADERS, 'Cache-Control': 'no-store' }
           })
         }
-        if (protectedResult.isProtected) {
+        if (protectedResult.isProtected && options.isProtectedPath && isFromVaultContext(request)) {
           const refRel = parseVaultRefererRelPath(request)
-          if (refRel !== null && options.isProtectedPath && !options.isProtectedPath(refRel)) {
+          if (refRel === null || !options.isProtectedPath(refRel)) {
             return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
           }
         }
