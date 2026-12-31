@@ -6,6 +6,7 @@ import {
   shouldBlockVaultFrameNavigation,
   shouldBlockVaultFrameRequest,
   VAULT_ASSET_ORIGIN,
+  VaultFrameTrustTracker,
   type FrameLike
 } from '../../src/main/vault/frame-isolation'
 
@@ -414,6 +415,358 @@ describe('vault frame isolation', () => {
           { isProtectedPath }
         )
       ).toBe(true)
+    })
+  })
+
+  describe('VaultFrameTrustTracker and host-initiated navigation', () => {
+    it('blocks requests and navigations after history.replaceState spoofs frame.url and referer to .pi/ or protected paths', () => {
+      const tracker = new VaultFrameTrustTracker()
+      tracker.recordCommittedNavigation(10, 20, 'piframe-asset://vault/site/index.html', {
+        isProtectedPath
+      })
+
+      // Simulated post-replaceState frame & referer spoofing .pi/mcp.json
+      const spoofedInternalFrame: FrameLike = {
+        url: 'piframe-asset://vault/.pi/mcp.json',
+        parent: MAIN_FRAME,
+        processId: 10,
+        routingId: 20
+      }
+
+      for (const targetUrl of [
+        'piframe-asset://vault/.pi/mcp.json',
+        'piframe-asset://vault/.piframe/settings.json',
+        'piframe-asset://vault/secret/private.md'
+      ]) {
+        expect(
+          shouldBlockVaultFrameRequest(
+            {
+              url: targetUrl,
+              frame: spoofedInternalFrame,
+              referrer: 'piframe-asset://vault/.pi/mcp.json',
+              resourceType: 'xhr'
+            },
+            { isProtectedPath, trustTracker: tracker }
+          )
+        ).toBe(true)
+
+        expect(
+          shouldBlockVaultFrameNavigation(
+            {
+              url: targetUrl,
+              isMainFrame: false,
+              frame: spoofedInternalFrame,
+              initiator: spoofedInternalFrame
+            },
+            { isProtectedPath, trustTracker: tracker }
+          )
+        ).toBe(true)
+      }
+
+      // Simulated post-replaceState frame & referer spoofing secret/private.md
+      const spoofedProtectedFrame: FrameLike = {
+        url: 'piframe-asset://vault/secret/private.md',
+        parent: MAIN_FRAME,
+        processId: 10,
+        routingId: 20
+      }
+
+      for (const targetUrl of [
+        'piframe-asset://vault/.pi/mcp.json',
+        'piframe-asset://vault/.piframe/settings.json',
+        'piframe-asset://vault/secret/private.md'
+      ]) {
+        expect(
+          shouldBlockVaultFrameRequest(
+            {
+              url: targetUrl,
+              frame: spoofedProtectedFrame,
+              referrer: 'piframe-asset://vault/secret/private.md',
+              resourceType: 'xhr'
+            },
+            { isProtectedPath, trustTracker: tracker }
+          )
+        ).toBe(true)
+
+        expect(
+          shouldBlockVaultFrameNavigation(
+            {
+              url: targetUrl,
+              isMainFrame: false,
+              frame: spoofedProtectedFrame,
+              initiator: spoofedProtectedFrame
+            },
+            { isProtectedPath, trustTracker: tracker }
+          )
+        ).toBe(true)
+      }
+    })
+
+    it('fails closed for untracked spoofed vault frames', () => {
+      const tracker = new VaultFrameTrustTracker()
+      const untrackedInternalFrame: FrameLike = {
+        url: 'piframe-asset://vault/.pi/piframe-extension-data/foo/index.html',
+        parent: MAIN_FRAME,
+        processId: 99,
+        routingId: 1
+      }
+      expect(
+        shouldBlockVaultFrameRequest(
+          {
+            url: 'piframe-asset://vault/.pi/mcp.json',
+            frame: untrackedInternalFrame,
+            referrer: untrackedInternalFrame.url,
+            resourceType: 'xhr'
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(true)
+      expect(
+        shouldBlockVaultFrameNavigation(
+          {
+            url: 'piframe-asset://vault/secret/private.md',
+            isMainFrame: false,
+            frame: {
+              url: 'piframe-asset://vault/secret/index.html',
+              parent: MAIN_FRAME,
+              processId: 99,
+              routingId: 2
+            }
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(true)
+    })
+
+    it('allows genuinely committed internal and protected frames to access matching resources', () => {
+      const tracker = new VaultFrameTrustTracker()
+      tracker.recordCommittedNavigation(
+        1,
+        10,
+        'piframe-asset://vault/.pi/piframe-extension-data/piframe-opencourse/viz/index.html',
+        { isProtectedPath }
+      )
+      tracker.recordCommittedNavigation(1, 11, 'piframe-asset://vault/secret/index.html', {
+        isProtectedPath
+      })
+
+      const internalFrame: FrameLike = {
+        url: 'piframe-asset://vault/.pi/piframe-extension-data/piframe-opencourse/viz/index.html',
+        parent: MAIN_FRAME,
+        processId: 1,
+        routingId: 10
+      }
+      expect(
+        shouldBlockVaultFrameRequest(
+          {
+            url: 'piframe-asset://vault/.piframe/extension-data/piframe-opencourse/viz-bridge.js',
+            frame: internalFrame,
+            resourceType: 'script'
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(false)
+
+      const protectedFrame: FrameLike = {
+        url: 'piframe-asset://vault/secret/index.html',
+        parent: MAIN_FRAME,
+        processId: 1,
+        routingId: 11
+      }
+      expect(
+        shouldBlockVaultFrameRequest(
+          {
+            url: 'piframe-asset://vault/secret/style.css',
+            frame: protectedFrame,
+            resourceType: 'stylesheet'
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(false)
+      // Protected frame still cannot access .pi/
+      expect(
+        shouldBlockVaultFrameRequest(
+          {
+            url: 'piframe-asset://vault/.pi/mcp.json',
+            frame: protectedFrame,
+            resourceType: 'xhr'
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(true)
+    })
+
+    it('inherits parent immutable trust record for nested about:srcdoc and blob child frames even after parent replaceState', () => {
+      const tracker = new VaultFrameTrustTracker()
+      tracker.recordCommittedNavigation(5, 1, 'piframe-asset://vault/site/index.html', {
+        isProtectedPath
+      })
+      // Navigating child to about:srcdoc deletes any child entry (if it existed)
+      tracker.recordCommittedNavigation(5, 2, 'about:srcdoc', { isProtectedPath })
+
+      const spoofedParent: FrameLike = {
+        url: 'piframe-asset://vault/.pi/mcp.json',
+        parent: MAIN_FRAME,
+        processId: 5,
+        routingId: 1
+      }
+      const srcdocChild: FrameLike = {
+        url: 'about:srcdoc',
+        parent: spoofedParent,
+        processId: 5,
+        routingId: 2
+      }
+      const blobChild: FrameLike = {
+        url: 'blob:piframe-asset://vault/uuid-456',
+        parent: spoofedParent,
+        processId: 5,
+        routingId: 3
+      }
+
+      for (const child of [srcdocChild, blobChild]) {
+        expect(
+          shouldBlockVaultFrameRequest(
+            {
+              url: 'piframe-asset://vault/.pi/mcp.json',
+              frame: child,
+              referrer: 'piframe-asset://vault/.pi/mcp.json',
+              resourceType: 'xhr'
+            },
+            { isProtectedPath, trustTracker: tracker }
+          )
+        ).toBe(true)
+        expect(
+          shouldBlockVaultFrameNavigation(
+            {
+              url: 'piframe-asset://vault/secret/private.md',
+              isMainFrame: false,
+              frame: child
+            },
+            { isProtectedPath, trustTracker: tracker }
+          )
+        ).toBe(true)
+      }
+    })
+
+    it('allows host-initiated navigation from an unprotected frame to a protected HTML file and consumes the one-shot token, while blocking subframe-initiated navigation', () => {
+      const tracker = new VaultFrameTrustTracker()
+      tracker.recordCommittedNavigation(7, 3, 'piframe-asset://vault/public/about.html', {
+        isProtectedPath
+      })
+
+      const publicFrame: FrameLike = {
+        url: 'piframe-asset://vault/public/about.html',
+        parent: MAIN_FRAME,
+        processId: 7,
+        routingId: 3
+      }
+      const hostMainFrame: FrameLike = {
+        url: 'file:///app/index.html',
+        parent: null
+      }
+      const targetUrl = 'piframe-asset://vault/secret/index.html?v=2'
+
+      // Host-initiated navigation + matching subFrame request succeed
+      expect(
+        shouldBlockVaultFrameNavigation(
+          {
+            url: targetUrl,
+            isMainFrame: false,
+            frame: publicFrame,
+            initiator: hostMainFrame
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(false)
+      expect(
+        shouldBlockVaultFrameRequest(
+          {
+            url: targetUrl,
+            frame: publicFrame,
+            resourceType: 'subFrame'
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(false)
+
+      // One-shot token is now consumed; repeat request is blocked
+      expect(
+        shouldBlockVaultFrameRequest(
+          {
+            url: targetUrl,
+            frame: publicFrame,
+            resourceType: 'subFrame'
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(true)
+
+      // Host-initiated navigation to non-vault or malformed vault URL is still blocked
+      expect(
+        shouldBlockVaultFrameNavigation(
+          {
+            url: 'https://example.com',
+            isMainFrame: false,
+            frame: publicFrame,
+            initiator: hostMainFrame
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(true)
+      expect(
+        shouldBlockVaultFrameNavigation(
+          {
+            url: 'piframe-asset://vault/site/../a',
+            isMainFrame: false,
+            frame: publicFrame,
+            initiator: hostMainFrame
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(true)
+
+      // Subframe-initiated or null-initiator navigation to protected HTML is blocked
+      expect(
+        shouldBlockVaultFrameNavigation(
+          {
+            url: targetUrl,
+            isMainFrame: false,
+            frame: publicFrame,
+            initiator: publicFrame
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(true)
+      expect(
+        shouldBlockVaultFrameNavigation(
+          {
+            url: targetUrl,
+            isMainFrame: false,
+            frame: publicFrame,
+            initiator: null
+          },
+          { isProtectedPath, trustTracker: tracker }
+        )
+      ).toBe(true)
+    })
+
+    it('clears records on clearProcess and clearAll', () => {
+      const tracker = new VaultFrameTrustTracker()
+      tracker.recordCommittedNavigation(1, 1, 'piframe-asset://vault/.pi/index.html', {
+        isProtectedPath
+      })
+      tracker.recordCommittedNavigation(2, 1, 'piframe-asset://vault/secret/index.html', {
+        isProtectedPath
+      })
+
+      tracker.clearProcess(1)
+      expect(tracker.getTrustedFrame({ parent: MAIN_FRAME, processId: 1, routingId: 1 })).toBeNull()
+      expect(
+        tracker.getTrustedFrame({ parent: MAIN_FRAME, processId: 2, routingId: 1 })?.isProtected
+      ).toBe(true)
+
+      tracker.clearAll()
+      expect(tracker.getTrustedFrame({ parent: MAIN_FRAME, processId: 2, routingId: 1 })).toBeNull()
     })
   })
 })

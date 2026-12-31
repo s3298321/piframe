@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -324,6 +324,51 @@ describe('createPiframeAssetHandler HTML CSP hardening', () => {
       })
     )
     expect(siblingHostRes.status).toBe(200)
+  })
+
+  it('blocks in-vault symlinks pointing into .pi/ or .piframe/ from standard vault HTML referers', async () => {
+    symlinkSync(
+      path.join(vaultDir, '.pi', 'mcp.json'),
+      path.join(vaultDir, 'site', 'leak.json')
+    )
+    symlinkSync(
+      path.join(vaultDir, '.pi', 'piframe-extension-data', 'piframe-opencourse', 'viz', 'index.html'),
+      path.join(vaultDir, 'site', 'leak.html')
+    )
+
+    const handler = createPiframeAssetHandler(() => vaultDir)
+    const leakRes = await handler(
+      new Request('piframe-asset://vault/site/leak.json', {
+        headers: { referer: 'piframe-asset://vault/site/index.html' }
+      })
+    )
+    expect(leakRes.status).toBe(403)
+
+    const leakHtmlDirectRes = await handler(new Request('piframe-asset://vault/site/leak.html'))
+    expect(leakHtmlDirectRes.status).toBe(200)
+    expect(leakHtmlDirectRes.headers.get('content-security-policy')).toBe(EXTENSION_DATA_HTML_CSP)
+  })
+
+  it('returns 403 instead of 423 when a locked protected file is requested from an unprotected vault referer', async () => {
+    const handler = createPiframeAssetHandler(() => vaultDir, {
+      readProtectedAsset: (relPath) => {
+        if (relPath === 'secret/locked.md') {
+          return { status: 'locked', isProtected: true }
+        }
+        return null
+      },
+      isProtectedPath: (relPath) => relPath === 'secret' || relPath.startsWith('secret/')
+    })
+
+    const res = await handler(
+      new Request('piframe-asset://vault/secret/locked.md', {
+        headers: { referer: 'piframe-asset://vault/site/index.html' }
+      })
+    )
+    expect(res.status).toBe(403)
+
+    const hostRes = await handler(new Request('piframe-asset://vault/secret/locked.md'))
+    expect(hostRes.status).toBe(423)
   })
 
   it('classifies normalized .pi and .piframe paths via isVaultInternalRelPath', () => {

@@ -12,12 +12,14 @@ import { getFileExtension, getMediaMimeType } from './files'
 import {
   fromAssetUrl,
   fromChatMediaUrl,
+  getRealVaultRoot,
   isPathInsideRoot,
   normalizeRelPath,
   peekChatMediaStagingDir,
   PIFRAME_ASSET_HOST,
   PIFRAME_ASSET_SCHEME,
   resolveVaultPath,
+  toVaultRelPath,
   VaultPathError
 } from './paths'
 
@@ -337,17 +339,19 @@ export function createPiframeAssetHandler(
         return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
       }
       if (protectedResult !== null) {
+        const isProtectedResult =
+          protectedResult.status === 'locked' || protectedResult.isProtected
+        if (isProtectedResult && options.isProtectedPath && isFromVaultContext(request)) {
+          const refRel = parseVaultRefererRelPath(request)
+          if (refRel === null || !options.isProtectedPath(refRel)) {
+            return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
+          }
+        }
         if (protectedResult.status === 'locked') {
           return new Response('Locked', {
             status: 423,
             headers: { ...CORS_HEADERS, 'Cache-Control': 'no-store' }
           })
-        }
-        if (protectedResult.isProtected && options.isProtectedPath && isFromVaultContext(request)) {
-          const refRel = parseVaultRefererRelPath(request)
-          if (refRel === null || !options.isProtectedPath(refRel)) {
-            return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
-          }
         }
         const ext = getFileExtension(relPath)
         const contentType = getMediaMimeType(ext) ?? 'application/octet-stream'
@@ -373,6 +377,23 @@ export function createPiframeAssetHandler(
       return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
     }
 
+    let realAbs: string
+    try {
+      realAbs = realpathSync(absPath)
+    } catch {
+      return new Response('Not found', { status: 404, headers: CORS_HEADERS })
+    }
+
+    const realRel = toVaultRelPath(getRealVaultRoot(vaultPath), realAbs)
+    const isInternalTarget =
+      isVaultInternalRelPath(relPath) || (realRel !== null && isVaultInternalRelPath(realRel))
+    if (isInternalTarget && isFromVaultContext(request)) {
+      const refRel = parseVaultRefererRelPath(request)
+      if (refRel === null || !isVaultInternalRelPath(refRel)) {
+        return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
+      }
+    }
+
     let stat
     try {
       stat = statSync(absPath)
@@ -393,7 +414,13 @@ export function createPiframeAssetHandler(
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
-      ...(isHtmlAssetExtension(ext) ? { 'Content-Security-Policy': getHtmlCsp(relPath) } : {})
+      ...(isHtmlAssetExtension(ext)
+        ? {
+            'Content-Security-Policy': isInternalTarget
+              ? EXTENSION_DATA_HTML_CSP
+              : VAULT_HTML_CSP
+          }
+        : {})
     })
 
     if (request.method === 'HEAD') {

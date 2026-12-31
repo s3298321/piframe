@@ -51,10 +51,13 @@ export {
   shouldBlockVaultFrameNavigation,
   shouldBlockVaultFrameRequest,
   VAULT_ASSET_ORIGIN,
+  VaultFrameTrustTracker,
   type FrameLike,
+  type RecordCommittedNavigationOptions,
   type VaultFrameIsolationOptions,
   type VaultFrameNavigationDetails,
-  type VaultFrameRequestDetails
+  type VaultFrameRequestDetails,
+  type VaultFrameTrustRecord
 } from './frame-isolation'
 export {
   VaultManager,

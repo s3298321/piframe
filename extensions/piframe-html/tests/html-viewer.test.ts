@@ -788,4 +788,87 @@ describe('piframe-html viewer', () => {
     expect(mock.header.actionsEl.childElementCount).toBe(0)
     expect(mock.header.setStatus).not.toHaveBeenCalled()
   })
+
+  it('13. cancels pending autosave and sets status to Not saved on dirty external conflict', async () => {
+    vi.useFakeTimers()
+    const mock = createMockContext({ autoFocus: true })
+    const cleanup = mountTracked(container, mock.ctx)
+    await vi.runAllTimersAsync()
+
+    const editorView = EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)!
+    const localDraft = '<html><body>Local unsaved</body></html>\n'
+    editorView.dispatch({
+      changes: { from: 0, to: editorView.state.doc.length, insert: localDraft }
+    })
+
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saving…', 'dirty')
+
+    mock.setDiskContent('<html><body>Disk external</body></html>\n', 'hash-disk-new')
+    mock.emitExternalChange()
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const conflictBanner = container.querySelector('.html-conflict-banner') as HTMLElement
+    expect(conflictBanner.style.display).not.toBe('none')
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Not saved', 'err')
+
+    // Advancing past the 500ms autosave delay must NOT fire writeText or revert status
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(mock.writeText).not.toHaveBeenCalled()
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Not saved', 'err')
+
+    cleanup()
+  })
+
+  it('14. chains unmount save after an in-flight autosave using the updated hash so edits are not dropped', async () => {
+    vi.useFakeTimers()
+    const firstWriteDeferred = createDeferred<FileWriteResult>()
+    const mock = createMockContext({
+      autoFocus: true,
+      writeTextImpl: async (_relPath, _content, expectedHash) => {
+        if (expectedHash === 'hash-v1') {
+          return firstWriteDeferred.promise
+        }
+        return {
+          status: 'ok',
+          mtimeMs: 3000,
+          hash: 'hash-v3'
+        }
+      }
+    })
+    const cleanup = mountTracked(container, mock.ctx)
+    await vi.runAllTimersAsync()
+
+    const editorView = EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)!
+    const v1 = '<html><body>v1</body></html>\n'
+    const v2 = '<html><body>v2</body></html>\n'
+
+    editorView.dispatch({
+      changes: { from: 0, to: editorView.state.doc.length, insert: v1 }
+    })
+    // Trigger autosave for v1 (remains pending)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mock.writeText).toHaveBeenCalledTimes(1)
+    expect(mock.writeText).toHaveBeenCalledWith('site/index.html', v1, 'hash-v1')
+
+    // Edit v2 while v1 write is still in flight, then unmount before v1 resolves
+    editorView.dispatch({
+      changes: { from: 0, to: editorView.state.doc.length, insert: v2 }
+    })
+    cleanup()
+
+    // Still only 1 writeText in flight (no stale-hash concurrent write)
+    expect(mock.writeText).toHaveBeenCalledTimes(1)
+
+    // Once v1 resolves with hash-v2, chained final save fires with (path, v2, 'hash-v2')
+    firstWriteDeferred.resolve({ status: 'ok', mtimeMs: 2000, hash: 'hash-v2' })
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(mock.writeText).toHaveBeenCalledTimes(2)
+    expect(mock.writeText).toHaveBeenNthCalledWith(2, 'site/index.html', v2, 'hash-v2')
+  })
 })

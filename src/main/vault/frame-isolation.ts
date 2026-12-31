@@ -12,11 +12,125 @@ export const VAULT_ASSET_ORIGIN = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_ASSET_HOS
 export interface FrameLike {
   readonly url?: string | null
   readonly parent?: FrameLike | null
+  readonly processId?: number
+  readonly routingId?: number
+}
+
+export interface VaultFrameTrustRecord {
+  url: string
+  relPath: string
+  isInternal: boolean
+  isProtected: boolean
+}
+
+export interface RecordCommittedNavigationOptions {
+  isProtectedPath?: (relPath: string) => boolean
+}
+
+function makeFrameKey(processId: unknown, routingId: unknown): string | null {
+  if (
+    typeof processId === 'number' &&
+    Number.isFinite(processId) &&
+    typeof routingId === 'number' &&
+    Number.isFinite(routingId)
+  ) {
+    return `${processId}:${routingId}`
+  }
+  return null
+}
+
+/**
+ * Main-side immutable tracker of committed subframe vault navigations, immune to
+ * in-page `history.replaceState` / `history.pushState` URL and `Referer` spoofing.
+ */
+export class VaultFrameTrustTracker {
+  private readonly records = new Map<string, VaultFrameTrustRecord>()
+  private readonly pendingHostNavigations = new Map<string, string>()
+
+  recordCommittedNavigation(
+    processId: number,
+    routingId: number,
+    url: string,
+    options?: RecordCommittedNavigationOptions
+  ): void {
+    const key = makeFrameKey(processId, routingId)
+    if (key === null) {
+      return
+    }
+    const relPath = parseVaultAssetRelPath(url)
+    if (relPath !== null) {
+      this.records.set(key, {
+        url: url.trim(),
+        relPath,
+        isInternal: isVaultInternalRelPath(relPath),
+        isProtected: Boolean(options?.isProtectedPath?.(relPath))
+      })
+    } else {
+      this.records.delete(key)
+    }
+  }
+
+  getTrustedFrame(frame: FrameLike | null | undefined): VaultFrameTrustRecord | null {
+    let curr: FrameLike | null | undefined = frame
+    while (curr && curr.parent) {
+      const key = makeFrameKey(curr.processId, curr.routingId)
+      if (key !== null) {
+        const record = this.records.get(key)
+        if (record) {
+          return record
+        }
+      }
+      curr = curr.parent
+    }
+    return null
+  }
+
+  allowHostNavigation(frame: FrameLike | null | undefined, url: string): void {
+    const key = makeFrameKey(frame?.processId, frame?.routingId)
+    if (key === null) {
+      return
+    }
+    this.pendingHostNavigations.set(key, url.trim())
+  }
+
+  consumeHostNavigation(frame: FrameLike | null | undefined, url: string): boolean {
+    const key = makeFrameKey(frame?.processId, frame?.routingId)
+    if (key === null) {
+      return false
+    }
+    const expected = this.pendingHostNavigations.get(key)
+    if (expected === undefined || expected !== url.trim()) {
+      return false
+    }
+    this.pendingHostNavigations.delete(key)
+    return true
+  }
+
+  clearProcess(processId: number): void {
+    const prefix = `${processId}:`
+    for (const key of this.records.keys()) {
+      if (key.startsWith(prefix)) {
+        this.records.delete(key)
+      }
+    }
+    for (const key of this.pendingHostNavigations.keys()) {
+      if (key.startsWith(prefix)) {
+        this.pendingHostNavigations.delete(key)
+      }
+    }
+  }
+
+  clearAll(): void {
+    this.records.clear()
+    this.pendingHostNavigations.clear()
+  }
 }
 
 export interface VaultFrameIsolationOptions {
   /** Returns true when `relPath` refers to a protected file or folder. */
   isProtectedPath?: (relPath: string) => boolean
+  /** Optional Main-side committed navigation tracker immune to `history.replaceState` spoofing. */
+  trustTracker?: VaultFrameTrustTracker
 }
 
 export interface VaultFrameRequestDetails {
@@ -95,6 +209,51 @@ export function isAllowedVaultFrameUrl(rawUrl: string): boolean {
   )
 }
 
+function isHostMainFrame(initiator: string | FrameLike | null | undefined): boolean {
+  if (!initiator || typeof initiator !== 'object') {
+    return false
+  }
+  return (
+    initiator.parent == null &&
+    typeof initiator.url === 'string' &&
+    initiator.url.trim().length > 0 &&
+    !isVaultOriginUrl(initiator.url)
+  )
+}
+
+function isDisallowedVaultTargetForTrust(
+  targetUrl: string,
+  trusted: VaultFrameTrustRecord | null,
+  options?: VaultFrameIsolationOptions
+): boolean {
+  if (!isAllowedVaultFrameUrl(targetUrl)) {
+    return true
+  }
+
+  if (!isVaultOriginUrl(targetUrl)) {
+    return false
+  }
+
+  const targetRel = parseVaultAssetRelPath(targetUrl)
+  if (targetRel === null) {
+    return true
+  }
+
+  if (isVaultInternalRelPath(targetRel)) {
+    if (trusted === null || !trusted.isInternal) {
+      return true
+    }
+  }
+
+  if (options?.isProtectedPath?.(targetRel)) {
+    if (trusted === null || !trusted.isProtected) {
+      return true
+    }
+  }
+
+  return false
+}
+
 function isDisallowedVaultTarget(
   targetUrl: string,
   originUrl: string,
@@ -141,6 +300,31 @@ export function shouldBlockVaultFrameRequest(
   details: VaultFrameRequestDetails,
   options?: VaultFrameIsolationOptions
 ): boolean {
+  if (
+    details.resourceType === 'subFrame' &&
+    options?.trustTracker?.consumeHostNavigation(details.frame, details.url)
+  ) {
+    if (!isAllowedVaultFrameUrl(details.url)) {
+      return true
+    }
+    return isVaultOriginUrl(details.url) && parseVaultAssetRelPath(details.url) === null
+  }
+
+  if (options?.trustTracker) {
+    const trusted = options.trustTracker.getTrustedFrame(details.frame)
+    const fromVaultContext =
+      trusted !== null ||
+      isVaultSubframe(details.frame) ||
+      (details.resourceType !== 'mainFrame' &&
+        (isVaultOriginUrl(details.referrer) || isVaultOriginUrl(details.initiatorOrigin)))
+
+    if (!fromVaultContext) {
+      return false
+    }
+
+    return isDisallowedVaultTargetForTrust(details.url, trusted, options)
+  }
+
   let originUrl = getVaultSubframeOriginUrl(details.frame)
   if (originUrl === null && details.resourceType !== 'mainFrame') {
     if (isVaultOriginUrl(details.referrer)) {
@@ -166,6 +350,39 @@ export function shouldBlockVaultFrameNavigation(
 ): boolean {
   if (details.isMainFrame) {
     return false
+  }
+
+  if (isHostMainFrame(details.initiator)) {
+    if (!isAllowedVaultFrameUrl(details.url)) {
+      return true
+    }
+    if (isVaultOriginUrl(details.url)) {
+      if (parseVaultAssetRelPath(details.url) === null) {
+        return true
+      }
+      options?.trustTracker?.allowHostNavigation(details.frame, details.url)
+    }
+    return false
+  }
+
+  if (options?.trustTracker) {
+    const initiatorFrame =
+      details.initiator && typeof details.initiator === 'object' ? details.initiator : null
+    const trusted =
+      options.trustTracker.getTrustedFrame(details.frame) ??
+      options.trustTracker.getTrustedFrame(initiatorFrame)
+    const fromVaultContext =
+      trusted !== null ||
+      isVaultSubframe(details.frame) ||
+      (typeof details.initiator === 'string'
+        ? isVaultOriginUrl(details.initiator)
+        : isVaultSubframe(initiatorFrame))
+
+    if (!fromVaultContext) {
+      return false
+    }
+
+    return isDisallowedVaultTargetForTrust(details.url, trusted, options)
   }
 
   let originUrl = getVaultSubframeOriginUrl(details.frame)

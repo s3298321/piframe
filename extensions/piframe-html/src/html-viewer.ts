@@ -497,6 +497,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     }
     if (savingPromise) {
       await savingPromise
+      if (disposed) return
       if (!forceOverwrite && (!draft || !isDirty(draft))) return
     }
     const activeDraft = draft
@@ -511,7 +512,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       try {
         setStatus('Saving…')
         const result = await ctx.files.writeText(activeDraft.path, snapshot, expectedHash)
-        if (disposed) return
         if (result.status === 'conflict') {
           hasSaveError = false
           setConflict({
@@ -519,6 +519,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
             diskHash: result.diskHash,
             diskMtimeMs: result.diskMtimeMs
           })
+          if (disposed) return
           setStatus('Not saved')
           setError('This file changed on disk while you were editing it.')
           return
@@ -530,11 +531,12 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
         iframeNeedsReload = true
         hasSaveError = false
         setConflict(null)
+        if (disposed) return
         setError('')
         setStatus(draft && draft.content === snapshot ? 'Saved' : 'Saving…')
       } catch (cause: unknown) {
-        if (disposed) return
         hasSaveError = true
+        if (disposed) return
         setStatus('Not saved')
         setError(cause instanceof Error ? cause.message : String(cause))
       }
@@ -572,6 +574,10 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       setError('')
       void flush(true)
       return
+    }
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
     }
     draft.content = conflict.diskContent
     draft.savedContent = conflict.diskContent
@@ -641,7 +647,9 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
         `[data-mode="${nextMode}"]`
       )
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => nextBtn?.focus())
+        requestAnimationFrame(() => {
+          if (!disposed) nextBtn?.focus()
+        })
       } else {
         nextBtn?.focus()
       }
@@ -724,6 +732,11 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
             syncViewModeUi()
           }
         } else {
+          if (saveTimer) {
+            clearTimeout(saveTimer)
+            saveTimer = null
+          }
+          setStatus('Not saved')
           setConflict({
             diskContent: latest.content,
             diskHash: latest.hash,
@@ -739,11 +752,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
 
   const offVaultChange = ctx.onVaultChange?.((event) => {
     if (disposed || !initComplete || isParked()) return
-    if (
-      event.type !== 'file-changed' &&
-      event.type !== 'tree-changed' &&
-      event.type !== 'file-removed'
-    ) {
+    if (event.type !== 'file-changed' && event.type !== 'file-removed') {
       return
     }
     if (!isRelevantSiblingAssetChange(filePath, event.path)) return
@@ -827,7 +836,14 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       clearTimeout(siblingReloadTimer)
       siblingReloadTimer = null
     }
-    if (draft && !conflict && !hasSaveError && isDirty(draft)) {
+    const inFlightSave = savingPromise
+    if (inFlightSave) {
+      void inFlightSave.finally(() => {
+        if (draft && isDirty(draft) && !conflict && !hasSaveError) {
+          void ctx.files.writeText(draft.path, draft.content, draft.hash).catch(() => undefined)
+        }
+      })
+    } else if (draft && !conflict && !hasSaveError && isDirty(draft)) {
       const finalDraft = draft
       void ctx.files
         .writeText(finalDraft.path, finalDraft.content, finalDraft.hash)
