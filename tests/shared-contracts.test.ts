@@ -115,6 +115,17 @@ describe('shared contracts', () => {
     expect(css).toContain('prefers-reduced-motion: reduce')
   })
 
+  it('uses visible var(--err) token instead of white --err-fg for dictionary validation errors', () => {
+    const css = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    const match = css.match(/\.dictionary-feedback-error\s*\{[^}]*\}/)
+    expect(match).not.toBeNull()
+    expect(match![0]).toContain('var(--err)')
+    expect(match![0]).not.toContain('--err-fg')
+  })
+
   it('defines unified frosted-grain shell canvas and borderless rounded workspace card', () => {
     const stylesCss = readFileSync(
       path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),

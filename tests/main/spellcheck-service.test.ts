@@ -263,4 +263,79 @@ describe('SpellcheckService', () => {
     // Re-read from disk to confirm atomic persistence
     expect(new DictionaryStore(homeDir).read()).toEqual(['piframe'])
   })
+
+  it('hydrates existing dictionary.json immediately so early getState/addWord/removeWord before init() resolves never wipe words', async () => {
+    const homeDir = mkdtempSync(path.join(tmpdir(), 'piframe-spell-'))
+    dirs.push(homeDir)
+    new DictionaryStore(homeDir).write(['existingA', 'existingB'])
+
+    let resolveList!: (words: string[]) => void
+    const listPromise = new Promise<string[]>((resolve) => {
+      resolveList = resolve
+    })
+    const session: SpellcheckSessionAdapter = {
+      setSpellCheckerEnabled: vi.fn(),
+      addWordToSpellCheckerDictionary: vi.fn(() => true),
+      removeWordFromSpellCheckerDictionary: vi.fn(() => true),
+      listWordsInSpellCheckerDictionary: vi.fn(() => listPromise)
+    }
+
+    const service = new SpellcheckService({
+      session,
+      piframeHomeDir: homeDir,
+      getEnabled: () => true,
+      setEnabled: () => {}
+    })
+
+    // Before init() even resolves, existing words must already be loaded
+    const initPromise = service.init()
+    expect(service.getState().words).toEqual(['existingA', 'existingB'])
+
+    // Adding a word mid-init must NOT overwrite existingA/existingB
+    const res = service.addWord('earlyWord')
+    expect(res.ok).toBe(true)
+    expect(res.state.words).toEqual(['earlyWord', 'existingA', 'existingB'])
+
+    // Removing a word mid-init must also work
+    service.removeWord('existingA')
+    expect(service.getState().words).toEqual(['earlyWord', 'existingB'])
+
+    resolveList(['existingB'])
+    const finalState = await initPromise
+    expect(finalState.words).toEqual(['earlyWord', 'existingB'])
+    expect(new DictionaryStore(homeDir).read()).toEqual(['earlyWord', 'existingB'])
+  })
+
+  it('merges words added during first-run init() with seeded Electron words and emits onChanged', async () => {
+    const homeDir = mkdtempSync(path.join(tmpdir(), 'piframe-spell-'))
+    dirs.push(homeDir)
+
+    let resolveList!: (words: string[]) => void
+    const listPromise = new Promise<string[]>((resolve) => {
+      resolveList = resolve
+    })
+    const session: SpellcheckSessionAdapter = {
+      setSpellCheckerEnabled: vi.fn(),
+      addWordToSpellCheckerDictionary: vi.fn(() => true),
+      removeWordFromSpellCheckerDictionary: vi.fn(() => true),
+      listWordsInSpellCheckerDictionary: vi.fn(() => listPromise)
+    }
+    const changes: SpellcheckState[] = []
+    const service = new SpellcheckService({
+      session,
+      piframeHomeDir: homeDir,
+      getEnabled: () => true,
+      setEnabled: () => {},
+      onChanged: (next) => changes.push(next)
+    })
+
+    const initPromise = service.init()
+    service.addWord('addedEarly')
+    resolveList(['seededFromOs'])
+
+    const finalState = await initPromise
+    expect(finalState.words).toEqual(['addedEarly', 'seededFromOs'])
+    expect(new DictionaryStore(homeDir).read()).toEqual(['addedEarly', 'seededFromOs'])
+    expect(changes[changes.length - 1]?.words).toEqual(['addedEarly', 'seededFromOs'])
+  })
 })

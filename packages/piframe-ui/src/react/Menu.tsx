@@ -286,6 +286,10 @@ function MenuPortal({
   useEffect(() => {
     if (!open || isSubmenu || !preserveFocus) return
     const onCaptureKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.isComposing) {
+        closeRoot(false)
+        return
+      }
       const currentItems = itemsRef.current
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -340,10 +344,19 @@ function MenuPortal({
           event.preventDefault()
           event.stopPropagation()
           choose(item, idx, true)
+        } else {
+          closeRoot(false)
         }
         return
       }
-      if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (
+        event.key === 'Tab' ||
+        event.key === 'Backspace' ||
+        event.key === 'Delete' ||
+        event.key === 'ArrowLeft' ||
+        event.key === 'ArrowRight' ||
+        (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey)
+      ) {
         closeRoot(false)
       }
     }

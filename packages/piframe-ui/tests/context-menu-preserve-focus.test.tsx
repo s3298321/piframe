@@ -170,4 +170,39 @@ describe('ContextMenu preserveFocus mode', () => {
     })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('closes without blocking default on Tab, Backspace, Delete, ArrowLeft, ArrowRight, unhighlighted Enter, and IME composition', () => {
+    const onClose = vi.fn()
+    const { textarea, renderMenu } = setupHarness(
+      [{ id: 'copy', label: 'Copy', onSelect: vi.fn() }],
+      onClose,
+      true
+    )
+
+    for (const key of ['Tab', 'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Enter']) {
+      onClose.mockClear()
+      renderMenu({ x: 24, y: 24 })
+      const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      act(() => {
+        textarea.dispatchEvent(ev)
+      })
+      expect(ev.defaultPrevented, `key ${key} should not be prevented`).toBe(false)
+      expect(onClose, `key ${key} should close menu`).toHaveBeenCalledTimes(1)
+    }
+
+    // IME composition keydown
+    onClose.mockClear()
+    renderMenu({ x: 24, y: 24 })
+    const imeEvent = new KeyboardEvent('keydown', {
+      key: 'Process',
+      isComposing: true,
+      bubbles: true,
+      cancelable: true
+    })
+    act(() => {
+      textarea.dispatchEvent(imeEvent)
+    })
+    expect(imeEvent.defaultPrevented).toBe(false)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })

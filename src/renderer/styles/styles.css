@@ -3784,7 +3784,7 @@ select.settings-override-select:disabled {
 }
 
 .dictionary-feedback-error {
-  color: var(--err-fg, #e5534b);
+  color: var(--err);
 }
 
 .dictionary-feedback-notice {

@@ -28,6 +28,7 @@ export class SpellcheckService {
   private readonly getEnabledPref: () => boolean
   private readonly setEnabledPref: (enabled: boolean) => void
   private readonly onChanged?: (state: SpellcheckState) => void
+  private readonly existedAtBoot: boolean
   private words: string[] = []
 
   constructor(options: SpellcheckServiceOptions) {
@@ -36,6 +37,8 @@ export class SpellcheckService {
     this.getEnabledPref = options.getEnabled
     this.setEnabledPref = options.setEnabled
     this.onChanged = options.onChanged
+    this.existedAtBoot = this.store.exists()
+    this.words = this.existedAtBoot ? this.store.read() : []
   }
 
   async init(): Promise<SpellcheckState> {
@@ -56,21 +59,28 @@ export class SpellcheckService {
       sessionWords = []
     }
 
-    if (!this.store.exists()) {
-      this.words = sessionWords
-      if (this.words.length > 0) {
-        this.words = this.store.write(this.words)
+    const sessionSet = new Set(sessionWords)
+
+    if (!this.existedAtBoot) {
+      const merged = normalizeDictionaryWords([...sessionWords, ...this.words])
+      const changed =
+        merged.length !== this.words.length || merged.some((w, idx) => w !== this.words[idx])
+      if (merged.length > 0 && (!this.store.exists() || changed)) {
+        this.words = this.store.write(merged)
+      } else {
+        this.words = merged
       }
-    } else {
-      this.words = this.store.read()
-      const sessionSet = new Set(sessionWords)
-      for (const word of this.words) {
-        if (!sessionSet.has(word)) {
-          try {
-            this.session.addWordToSpellCheckerDictionary(word)
-          } catch {
-            // Best-effort sync for non-persistent sessions.
-          }
+      if (changed) {
+        this.onChanged?.(this.getState())
+      }
+    }
+
+    for (const word of this.words) {
+      if (!sessionSet.has(word)) {
+        try {
+          this.session.addWordToSpellCheckerDictionary(word)
+        } catch {
+          // Best-effort sync for non-persistent sessions.
         }
       }
     }

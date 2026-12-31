@@ -28,32 +28,36 @@ export default function DictionarySettingsTab(): JSX.Element {
 
   useEffect(() => {
     let active = true
+    let receivedLiveUpdate = false
     const api = window.piframe?.spellcheck
     if (!api || typeof api.getState !== 'function') {
       setLoading(false)
       return undefined
     }
 
+    const unsub =
+      typeof api.onChanged === 'function'
+        ? api.onChanged((next) => {
+            if (!active) return
+            receivedLiveUpdate = true
+            setState(next)
+            setLoading(false)
+          })
+        : undefined
+
     void api
       .getState()
       .then((next) => {
-        if (!active) return
+        if (!active || receivedLiveUpdate) return
         setState(next)
       })
       .catch((err: unknown) => {
-        if (!active) return
+        if (!active || receivedLiveUpdate) return
         setError((err as Error)?.message ?? 'Failed to load dictionary.')
       })
       .finally(() => {
         if (active) setLoading(false)
       })
-
-    const unsub =
-      typeof api.onChanged === 'function'
-        ? api.onChanged((next) => {
-            setState(next)
-          })
-        : undefined
 
     return () => {
       active = false

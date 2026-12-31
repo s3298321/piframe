@@ -196,4 +196,44 @@ describe('DictionarySettingsTab', () => {
     expect(host.textContent).toContain('Dictionary')
     expect(host.textContent).toContain('No custom words added yet')
   })
+
+  it('does not let a slow initial getState() overwrite a newer onChanged broadcast', async () => {
+    let resolveInitial!: (state: SpellcheckState) => void
+    const initialPromise = new Promise<SpellcheckState>((resolve) => {
+      resolveInitial = resolve
+    })
+    let onChangedCb: ((next: SpellcheckState) => void) | null = null
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      spellcheck: {
+        getState: vi.fn(() => initialPromise),
+        setEnabled: vi.fn(async () => ({ enabled: true, words: [] })),
+        addWord: vi.fn(),
+        removeWord: vi.fn(),
+        onChanged: (cb: (next: SpellcheckState) => void) => {
+          onChangedCb = cb
+          return () => {
+            onChangedCb = null
+          }
+        }
+      }
+    }
+
+    await act(async () => {
+      root.render(<DictionarySettingsTab />)
+    })
+
+    // A live right-click add arrives BEFORE the initial getState() resolves
+    await act(async () => {
+      onChangedCb?.({ enabled: true, words: ['liveWord'] })
+    })
+    expect(host.textContent).toContain('liveWord')
+
+    // Stale getState() resolves afterwards — must NOT overwrite liveWord
+    await act(async () => {
+      resolveInitial({ enabled: true, words: [] })
+      await flushReact()
+    })
+    expect(host.textContent).toContain('liveWord')
+  })
 })
