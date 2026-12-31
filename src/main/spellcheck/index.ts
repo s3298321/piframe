@@ -11,3 +11,10 @@ export {
   type SpellcheckServiceOptions,
   type SpellcheckSessionAdapter
 } from './service'
+export {
+  MAX_DICTIONARY_SUGGESTIONS,
+  buildEditorContextMenuPayload,
+  executeEditorContextMenuAction,
+  type ContextMenuParamsLike,
+  type EditorContextWebContentsLike
+} from './context-menu'
