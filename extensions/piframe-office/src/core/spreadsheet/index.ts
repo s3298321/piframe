@@ -24,8 +24,22 @@ export {
   renameSheetInFormula,
   type CellCoord,
   type CellRange,
-  type ShiftAxis
+  type ShiftAxis,
+  type ShiftFormulaOptions
 } from './refs'
+
+export {
+  validateDefinedName,
+  isBuiltInDefinedName,
+  isVisibleDefinedName,
+  findDefinedName,
+  resolveDefinedNameForSheet,
+  resolveDefinedNameTarget,
+  findMatchingDefinedNameForSelection,
+  formatDefinedNameFormulaForSelection,
+  renameDefinedNameInFormula,
+  type RenameDefinedNameOptions
+} from './defined-names'
 
 export {
   detectAutoFilterRange,
@@ -137,11 +151,17 @@ export {
   deleteConditionalFormat,
   reorderConditionalFormat,
   clearConditionalFormats,
+  defineName,
+  updateDefinedName,
+  deleteDefinedName,
   copyRangeWithFormulaShift,
   autoFitColumnWidths,
   serializeRangeToTsv,
   pasteTsvIntoRange,
   type CellBatchInput,
+  type DefineNameInput,
+  type UpdateDefinedNameTarget,
+  type UpdateDefinedNamePatch,
   type SortDirection,
   type WorkbookHistory,
   type WorkbookMutationOptions

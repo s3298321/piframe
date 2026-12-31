@@ -13,12 +13,20 @@ import type {
   SpreadsheetCfColorScaleStop,
   SpreadsheetCfValueObject,
   SpreadsheetConditionalFormatRule,
+  SpreadsheetDefinedName,
   SpreadsheetDifferentialStyle,
   SpreadsheetFreezePane,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
 } from '@shared/types'
+import {
+  isBuiltInDefinedName,
+  renameDefinedNameInFormula,
+  validateDefinedName,
+  type RenameDefinedNameOptions
+} from './defined-names'
+import { parseFormula } from './formula-parser'
 import { formatCellDisplay, recalculateWorkbook } from './formulas'
 import {
   type CellRange,
@@ -36,6 +44,7 @@ import {
 } from './refs'
 import {
   cloneDataValidations,
+  isLiteralListFormula,
   renameSheetInDataValidations,
   shiftDataValidationsForAxis,
   subtractRangeFromRanges
@@ -810,9 +819,17 @@ export function renameSheet(
     return nextSheet
   })
 
-  const updated = {
+  const updatedDefinedNames = wb.definedNames?.map((dn) => ({
+    ...dn,
+    formula: renameSheetInFormula(dn.formula, oldName, trimmed)
+  }))
+
+  const updated: SpreadsheetWorkbookData = {
     ...wb,
-    sheets: nextSheets
+    sheets: nextSheets,
+    ...(updatedDefinedNames && updatedDefinedNames.length > 0
+      ? { definedNames: updatedDefinedNames }
+      : {})
   }
   return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
@@ -834,10 +851,25 @@ export function deleteSheet(
   } else if (currentActive >= nextSheets.length) {
     nextActive = nextSheets.length - 1
   }
-  const updated = {
+  const nextDefinedNames = wb.definedNames
+    ? wb.definedNames
+        .filter((dn) => dn.localSheetId !== sheetIndex)
+        .map((dn) =>
+          dn.localSheetId !== undefined && dn.localSheetId > sheetIndex
+            ? { ...dn, localSheetId: dn.localSheetId - 1 }
+            : { ...dn }
+        )
+    : undefined
+
+  const updated: SpreadsheetWorkbookData = {
     ...wb,
     sheets: nextSheets,
     activeSheetIndex: nextActive
+  }
+  if (nextDefinedNames && nextDefinedNames.length > 0) {
+    updated.definedNames = nextDefinedNames
+  } else {
+    delete updated.definedNames
   }
   return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
@@ -898,15 +930,36 @@ export function duplicateSheet(
     copiedSheet,
     ...wb.sheets.slice(sheetIndex + 1)
   ]
-  const updated = {
+  let nextDefinedNames: SpreadsheetDefinedName[] | undefined
+  if (wb.definedNames && wb.definedNames.length > 0) {
+    nextDefinedNames = wb.definedNames.map((dn) =>
+      dn.localSheetId !== undefined && dn.localSheetId > sheetIndex
+        ? { ...dn, localSheetId: dn.localSheetId + 1 }
+        : { ...dn }
+    )
+    for (const dn of wb.definedNames) {
+      if (dn.localSheetId === sheetIndex && !isBuiltInDefinedName(dn) && !dn.hidden) {
+        nextDefinedNames.push({
+          ...dn,
+          ...(dn.ooxmlAttrs ? { ooxmlAttrs: { ...dn.ooxmlAttrs } } : {}),
+          localSheetId: sheetIndex + 1,
+          formula: renameSheetInFormula(dn.formula, source.name, copyName)
+        })
+      }
+    }
+  }
+  const updated: SpreadsheetWorkbookData = {
     ...wb,
     sheets: nextSheets,
-    activeSheetIndex: sheetIndex + 1
+    activeSheetIndex: sheetIndex + 1,
+    ...(nextDefinedNames && nextDefinedNames.length > 0
+      ? { definedNames: nextDefinedNames }
+      : {})
   }
   return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
-/** Reorder a sheet from `fromIndex` to `toIndex`, keeping `activeSheetIndex` tracking the active sheet. */
+/** Reorder a sheet from `fromIndex` to `toIndex`, keeping `activeSheetIndex` and `definedNames` tracking the moved sheet. */
 export function reorderSheet(
   wb: SpreadsheetWorkbookData,
   fromIndex: number,
@@ -920,19 +973,27 @@ export function reorderSheet(
   const [moved] = nextSheets.splice(fromIndex, 1)
   nextSheets.splice(toIndex, 0, moved!)
 
-  let nextActive = wb.activeSheetIndex ?? 0
-  if (nextActive === fromIndex) {
-    nextActive = toIndex
-  } else if (fromIndex < nextActive && nextActive <= toIndex) {
-    nextActive -= 1
-  } else if (toIndex <= nextActive && nextActive < fromIndex) {
-    nextActive += 1
+  const remapIndex = (idx: number): number => {
+    if (idx === fromIndex) return toIndex
+    if (fromIndex < idx && idx <= toIndex) return idx - 1
+    if (toIndex <= idx && idx < fromIndex) return idx + 1
+    return idx
   }
+
+  const nextActive = remapIndex(wb.activeSheetIndex ?? 0)
+  const nextDefinedNames = wb.definedNames?.map((dn) =>
+    dn.localSheetId !== undefined
+      ? { ...dn, localSheetId: remapIndex(dn.localSheetId) }
+      : { ...dn }
+  )
 
   return {
     ...wb,
     sheets: nextSheets,
-    activeSheetIndex: nextActive
+    activeSheetIndex: nextActive,
+    ...(nextDefinedNames && nextDefinedNames.length > 0
+      ? { definedNames: nextDefinedNames }
+      : {})
   }
 }
 
@@ -1476,9 +1537,22 @@ function shiftSheetAxis(
     return nextSheet
   })
 
-  const updated = {
+  const nextDefinedNames = wb.definedNames?.map((dn) => {
+    let formula = shiftSheetFormulaRefs(dn.formula, targetName, axis, atIndex, delta, {
+      shiftAbsolute: true
+    })
+    if (dn.localSheetId === sheetIndex) {
+      formula = shiftFormulaRefs(formula, axis, atIndex, delta, { shiftAbsolute: true })
+    }
+    return formula === dn.formula ? { ...dn } : { ...dn, formula }
+  })
+
+  const updated: SpreadsheetWorkbookData = {
     ...wb,
-    sheets: nextSheets
+    sheets: nextSheets,
+    ...(nextDefinedNames && nextDefinedNames.length > 0
+      ? { definedNames: nextDefinedNames }
+      : {})
   }
   return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
@@ -2581,4 +2655,349 @@ function renameSheetInConditionalFormats(
     }
     return cloned
   })
+}
+
+// ===========================================================================
+// Defined Names (`<definedNames>`) CRUD & Scope/LET-Aware Reference Rewriting
+// ===========================================================================
+
+export interface DefineNameInput {
+  name: string
+  formula: string
+  localSheetId?: number
+  comment?: string
+  overwrite?: boolean
+}
+
+export interface UpdateDefinedNameTarget {
+  name: string
+  localSheetId?: number
+}
+
+export interface UpdateDefinedNamePatch {
+  name?: string
+  formula?: string
+  /** Set to `null` to widen to workbook scope; set to a sheet index for sheet scope; omit to leave unchanged. */
+  localSheetId?: number | null
+  /** Set to `null` to clear comment; omit to leave unchanged. */
+  comment?: string | null
+}
+
+function normalizeAndValidateDefinedFormula(rawFormula: string): string {
+  if (typeof rawFormula !== 'string') {
+    throw new Error('Defined name formula must be a string.')
+  }
+  const stripped = rawFormula.trim().replace(/^=/, '').trim()
+  if (stripped.length === 0) {
+    throw new Error('Defined name formula cannot be empty.')
+  }
+  try {
+    parseFormula(stripped)
+  } catch {
+    throw new Error(`Invalid formula syntax: "${rawFormula}"`)
+  }
+  return stripped
+}
+
+function validateScopeSheetId(wb: SpreadsheetWorkbookData, localSheetId: number | undefined): void {
+  if (localSheetId === undefined) return
+  if (!Number.isInteger(localSheetId) || localSheetId < 0 || localSheetId >= wb.sheets.length) {
+    throw new Error(`Invalid sheet scope index: ${localSheetId}`)
+  }
+}
+
+function rewriteSheetDefinedNameRefs(
+  sheet: SpreadsheetSheetData,
+  oldName: string,
+  newName: string,
+  opts: RenameDefinedNameOptions
+): SpreadsheetSheetData {
+  const rewrite = (expr: string): string => renameDefinedNameInFormula(expr, oldName, newName, opts)
+
+  const nextCells: Record<string, SpreadsheetCellData> = {}
+  for (const [address, cell] of Object.entries(sheet.cells)) {
+    if (cell.formula && cell.formula.startsWith('=')) {
+      nextCells[address] = { ...cell, formula: rewrite(cell.formula) }
+    } else {
+      nextCells[address] = { ...cell }
+    }
+  }
+
+  const nextValidations = sheet.dataValidations?.map((rule) => ({
+    ...rule,
+    ranges: rule.ranges.map((r) => ({ ...r })),
+    ...(rule.formula1 !== undefined
+      ? {
+          formula1:
+            rule.type === 'list' && isLiteralListFormula(rule.formula1)
+              ? rule.formula1
+              : rewrite(rule.formula1)
+        }
+      : {}),
+    ...(rule.formula2 !== undefined ? { formula2: rewrite(rule.formula2) } : {})
+  }))
+
+  const nextCfs = sheet.conditionalFormats?.map((rule) => {
+    const cloned = cloneConditionalFormatRule(rule)
+    if (cloned.formula1 !== undefined) cloned.formula1 = rewrite(cloned.formula1)
+    if (cloned.formula2 !== undefined) cloned.formula2 = rewrite(cloned.formula2)
+    if (cloned.colorScale) {
+      cloned.colorScale = cloned.colorScale.map((stop) =>
+        stop.type === 'formula' && stop.value ? { ...stop, value: rewrite(stop.value) } : stop
+      )
+    }
+    if (cloned.dataBar) {
+      cloned.dataBar = {
+        ...cloned.dataBar,
+        ...(cloned.dataBar.min?.type === 'formula' && cloned.dataBar.min.value
+          ? { min: { ...cloned.dataBar.min, value: rewrite(cloned.dataBar.min.value) } }
+          : {}),
+        ...(cloned.dataBar.max?.type === 'formula' && cloned.dataBar.max.value
+          ? { max: { ...cloned.dataBar.max, value: rewrite(cloned.dataBar.max.value) } }
+          : {})
+      }
+    }
+    if (cloned.iconSet) {
+      cloned.iconSet = {
+        ...cloned.iconSet,
+        thresholds: cloned.iconSet.thresholds.map((t) =>
+          t.type === 'formula' && t.value ? { ...t, value: rewrite(t.value) } : t
+        )
+      }
+    }
+    return cloned
+  })
+
+  const out: SpreadsheetSheetData = { ...sheet, cells: nextCells }
+  if (nextValidations && nextValidations.length > 0) out.dataValidations = nextValidations
+  else delete out.dataValidations
+  if (nextCfs && nextCfs.length > 0) out.conditionalFormats = nextCfs
+  else delete out.conditionalFormats
+  return out
+}
+
+/** Add (or overwrite) a defined name on `wb` and recalculate formulas. */
+export function defineName(
+  wb: SpreadsheetWorkbookData,
+  input: DefineNameInput,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const name = input.name.trim()
+  const validation = validateDefinedName(name)
+  if (!validation.valid) {
+    throw new Error(validation.error)
+  }
+  validateScopeSheetId(wb, input.localSheetId)
+  const formula = normalizeAndValidateDefinedFormula(input.formula)
+  const comment = input.comment?.trim() ? input.comment.trim() : undefined
+
+  const existing = wb.definedNames ? [...wb.definedNames] : []
+  const lower = name.toLowerCase()
+  const dupIdx = existing.findIndex(
+    (dn) => dn.name.toLowerCase() === lower && dn.localSheetId === input.localSheetId
+  )
+  if (dupIdx !== -1) {
+    if (!input.overwrite) {
+      const scopeDesc =
+        input.localSheetId !== undefined
+          ? `sheet "${wb.sheets[input.localSheetId]!.name}"`
+          : 'workbook scope'
+      throw new Error(`Defined name "${name}" already exists in ${scopeDesc}.`)
+    }
+    if (isBuiltInDefinedName(existing[dupIdx]!)) {
+      throw new Error(`Cannot overwrite built-in name "${existing[dupIdx]!.name}".`)
+    }
+    existing[dupIdx] = {
+      name,
+      formula,
+      ...(input.localSheetId !== undefined ? { localSheetId: input.localSheetId } : {}),
+      ...(comment !== undefined ? { comment } : {})
+    }
+  } else {
+    existing.push({
+      name,
+      formula,
+      ...(input.localSheetId !== undefined ? { localSheetId: input.localSheetId } : {}),
+      ...(comment !== undefined ? { comment } : {})
+    })
+  }
+
+  const updated: SpreadsheetWorkbookData = { ...wb, definedNames: existing }
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
+}
+
+/**
+ * Update an existing defined name (name, formula, scope, and/or comment).
+ * Performs scope-aware and LET-aware formula reference rewriting across cells,
+ * data validations, conditional formats, and other defined names when renamed in
+ * the same scope or widened from sheet scope to workbook scope.
+ */
+export function updateDefinedName(
+  wb: SpreadsheetWorkbookData,
+  target: UpdateDefinedNameTarget,
+  patch: UpdateDefinedNamePatch,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const list = wb.definedNames ?? []
+  const targetLower = target.name.trim().toLowerCase()
+  const idx = list.findIndex(
+    (dn) => dn.name.toLowerCase() === targetLower && dn.localSheetId === target.localSheetId
+  )
+  if (idx === -1) {
+    throw new Error(`Defined name "${target.name}" was not found in the specified scope.`)
+  }
+  const current = list[idx]!
+  if (isBuiltInDefinedName(current)) {
+    throw new Error(`Built-in name "${current.name}" cannot be modified.`)
+  }
+
+  const nextName = patch.name !== undefined ? patch.name.trim() : current.name
+  const validation = validateDefinedName(nextName)
+  if (!validation.valid) {
+    throw new Error(validation.error)
+  }
+
+  const nextLocalSheetId =
+    patch.localSheetId === null
+      ? undefined
+      : patch.localSheetId !== undefined
+        ? patch.localSheetId
+        : current.localSheetId
+  validateScopeSheetId(wb, nextLocalSheetId)
+
+  const nextFormula =
+    patch.formula !== undefined ? normalizeAndValidateDefinedFormula(patch.formula) : current.formula
+  const nextComment =
+    patch.comment === null
+      ? undefined
+      : patch.comment !== undefined
+        ? patch.comment.trim() || undefined
+        : current.comment
+
+  const nextLower = nextName.toLowerCase()
+  const collision = list.some(
+    (dn, i) =>
+      i !== idx && dn.name.toLowerCase() === nextLower && dn.localSheetId === nextLocalSheetId
+  )
+  if (collision) {
+    const scopeDesc =
+      nextLocalSheetId !== undefined
+        ? `sheet "${wb.sheets[nextLocalSheetId]!.name}"`
+        : 'workbook scope'
+    throw new Error(`Defined name "${nextName}" already exists in ${scopeDesc}.`)
+  }
+
+  const nextEntry: SpreadsheetDefinedName = {
+    ...(current.hidden ? { hidden: true } : {}),
+    ...(current.ooxmlAttrs ? { ooxmlAttrs: { ...current.ooxmlAttrs } } : {}),
+    name: nextName,
+    formula: nextFormula,
+    ...(nextLocalSheetId !== undefined ? { localSheetId: nextLocalSheetId } : {}),
+    ...(nextComment !== undefined ? { comment: nextComment } : {})
+  }
+
+  let nextDefinedNames = list.map((dn, i) => (i === idx ? nextEntry : { ...dn }))
+  let nextSheets = wb.sheets
+
+  const oldName = current.name
+  const oldScope = current.localSheetId
+  const nameChanged = oldName.toLowerCase() !== nextLower
+  const isSameScope = oldScope === nextLocalSheetId
+  const isWideningToWorkbook = oldScope !== undefined && nextLocalSheetId === undefined
+
+  if ((isSameScope && nameChanged) || isWideningToWorkbook) {
+    const sheetsWithLocalOld = new Set<number>()
+    const sheetsWithLocalNew = new Set<number>()
+    for (let i = 0; i < list.length; i++) {
+      if (i === idx) continue
+      const dn = list[i]!
+      if (dn.localSheetId !== undefined) {
+        if (dn.name.toLowerCase() === oldName.toLowerCase()) sheetsWithLocalOld.add(dn.localSheetId)
+        if (dn.name.toLowerCase() === nextLower) sheetsWithLocalNew.add(dn.localSheetId)
+      }
+    }
+
+    const oldScopeSheetName = oldScope !== undefined ? wb.sheets[oldScope]?.name : undefined
+
+    const optionsForContext = (contextSheetIdx: number | undefined): RenameDefinedNameOptions | null => {
+      if (oldScope === undefined && nextLocalSheetId === undefined) {
+        const shadowed =
+          contextSheetIdx !== undefined && sheetsWithLocalOld.has(contextSheetIdx)
+        return shadowed ? null : { rewriteBare: true }
+      }
+      if (oldScope !== undefined && nextLocalSheetId === oldScope && oldScopeSheetName) {
+        return {
+          rewriteBare: contextSheetIdx === oldScope,
+          rewriteSheetPrefix: oldScopeSheetName
+        }
+      }
+      if (isWideningToWorkbook && oldScopeSheetName) {
+        if (contextSheetIdx === oldScope) {
+          return {
+            rewriteBare: true,
+            stripSheetPrefix: oldScopeSheetName
+          }
+        }
+        const shadowedByNew =
+          contextSheetIdx !== undefined && sheetsWithLocalNew.has(contextSheetIdx)
+        if (shadowedByNew) {
+          return null
+        }
+        return {
+          rewriteBare: false,
+          stripSheetPrefix: oldScopeSheetName
+        }
+      }
+      return null
+    }
+
+    nextSheets = wb.sheets.map((sheet, sIdx) => {
+      const opts = optionsForContext(sIdx)
+      return opts ? rewriteSheetDefinedNameRefs(sheet, oldName, nextName, opts) : sheet
+    })
+
+    nextDefinedNames = nextDefinedNames.map((dn, i) => {
+      if (i === idx) return dn
+      const opts = optionsForContext(dn.localSheetId)
+      if (!opts) return dn
+      const rewritten = renameDefinedNameInFormula(dn.formula, oldName, nextName, opts)
+      return rewritten === dn.formula ? dn : { ...dn, formula: rewritten }
+    })
+  }
+
+  const updated: SpreadsheetWorkbookData = {
+    ...wb,
+    sheets: nextSheets,
+    definedNames: nextDefinedNames
+  }
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
+}
+
+/** Delete an existing defined name (rejecting built-in `_xlnm.*` names) and recalculate. */
+export function deleteDefinedName(
+  wb: SpreadsheetWorkbookData,
+  name: string,
+  localSheetId?: number,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const list = wb.definedNames ?? []
+  const targetLower = name.trim().toLowerCase()
+  const idx = list.findIndex(
+    (dn) => dn.name.toLowerCase() === targetLower && dn.localSheetId === localSheetId
+  )
+  if (idx === -1) {
+    throw new Error(`Defined name "${name}" was not found in the specified scope.`)
+  }
+  if (isBuiltInDefinedName(list[idx]!)) {
+    throw new Error(`Built-in name "${list[idx]!.name}" cannot be deleted.`)
+  }
+
+  const remaining = list.filter((_, i) => i !== idx)
+  const updated: SpreadsheetWorkbookData = { ...wb }
+  if (remaining.length > 0) {
+    updated.definedNames = remaining
+  } else {
+    delete updated.definedNames
+  }
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }

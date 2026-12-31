@@ -8,6 +8,19 @@ import {
   validateDefinedName
 } from '../../src/core/spreadsheet/defined-names'
 import { parseFormula } from '../../src/core/spreadsheet/formula-parser'
+import {
+  defineName,
+  deleteCols,
+  deleteDefinedName,
+  deleteRows,
+  deleteSheet,
+  duplicateSheet,
+  insertCols,
+  insertRows,
+  renameSheet,
+  reorderSheet,
+  updateDefinedName
+} from '../../src/core/spreadsheet/operations'
 import { recalculateWorkbook } from '../../src/core/spreadsheet/formulas'
 import { resolveValidationListOptions } from '../../src/core/spreadsheet/validation'
 import type { SpreadsheetSheetData, SpreadsheetWorkbookData } from '../../src/shared/types'
@@ -235,5 +248,202 @@ describe('Task 1: Defined Names, Grammar Upgrades & Unified Evaluation', () => {
         endCol: 1
       })
     ).toBe('Sheet2!$B$5')
+  })
+})
+
+describe('Task 2: Defined-Name CRUD & Structural Lifecycle Sync', () => {
+  it('supports defineName, updateDefinedName, deleteDefinedName with validation and built-in protection', () => {
+    let wb: SpreadsheetWorkbookData = {
+      sheets: [
+        makeSheet('Sheet1', {
+          A1: { value: 100 },
+          B1: { formula: '=A1*Rate' }
+        }),
+        makeSheet('Sheet2', {
+          A1: { formula: '=Rate' }
+        })
+      ],
+      definedNames: [{ name: '_xlnm.Print_Area', formula: 'Sheet1!$A$1:$B$5', localSheetId: 0, hidden: true }]
+    }
+
+    // Invalid name / empty formula / unparseable formula rejected
+    expect(() => defineName(wb, { name: 'A1', formula: '10' })).toThrow()
+    expect(() => defineName(wb, { name: 'BadForm', formula: '' })).toThrow()
+    expect(() => defineName(wb, { name: 'BadForm', formula: 'SUM(1,' })).toThrow()
+
+    // Define workbook Rate and sheet-scoped Rate on Sheet2
+    wb = defineName(wb, { name: 'Rate', formula: '=0.1', comment: 'Default rate' })
+    expect(wb.definedNames?.find((d) => d.name === 'Rate')?.formula).toBe('0.1')
+    expect(wb.sheets[0]!.cells.B1?.value).toBeCloseTo(10, 10)
+    expect(wb.sheets[1]!.cells.A1?.value).toBe(0.1)
+
+    // Duplicate in same scope rejected unless overwrite: true
+    expect(() => defineName(wb, { name: 'rate', formula: '0.2' })).toThrow()
+    wb = defineName(wb, { name: 'Rate', formula: '0.2', overwrite: true })
+    expect(wb.sheets[0]!.cells.B1?.value).toBeCloseTo(20, 10)
+
+    // Same name in different scope allowed
+    wb = defineName(wb, { name: 'Rate', formula: '0.5', localSheetId: 1 })
+    expect(wb.sheets[1]!.cells.A1?.value).toBe(0.5)
+    expect(wb.sheets[0]!.cells.B1?.value).toBeCloseTo(20, 10)
+
+    // Cannot edit or delete _xlnm.* built-in
+    expect(() =>
+      updateDefinedName(wb, { name: '_xlnm.Print_Area', localSheetId: 0 }, { formula: 'Sheet1!$A$1' })
+    ).toThrow()
+    expect(() => deleteDefinedName(wb, '_xlnm.Print_Area', 0)).toThrow()
+
+    // Delete workbook Rate -> Sheet1 B1 becomes #NAME?, Sheet2 local Rate stays 0.5
+    wb = deleteDefinedName(wb, 'Rate')
+    expect(wb.sheets[0]!.cells.B1?.value).toBe('#NAME?')
+    expect(wb.sheets[1]!.cells.A1?.value).toBe(0.5)
+  })
+
+  it('performs scope-aware and LET-aware formula rewrites on rename and scope widening across cells, DV, CF, and definedNames', () => {
+    let wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          ...makeSheet('Sheet1', {
+            A1: { value: 100 },
+            B1: { formula: '=A1*Rate' },
+            C1: { formula: '=LET(Rate, 10, Rate*2) + Rate' },
+            D1: { formula: '=Sheet2!Rate' },
+            E1: { formula: '=Foo' }
+          }),
+          dataValidations: [
+            {
+              ranges: [{ startRow: 0, startCol: 0, endRow: 0, endCol: 0 }],
+              type: 'decimal',
+              operator: 'greaterThan',
+              formula1: 'Rate',
+              allowBlank: true,
+              showDropDown: true,
+              showInputMessage: false,
+              showErrorMessage: true,
+              errorStyle: 'stop'
+            }
+          ],
+          conditionalFormats: [
+            {
+              id: 'cf-rate',
+              type: 'expression',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 0, endCol: 0 }],
+              priority: 1,
+              formula1: 'A1>Rate',
+              style: { bold: true }
+            }
+          ]
+        },
+        makeSheet('Sheet2', {
+          A1: { formula: '=Rate' },
+          B1: { formula: '=Sheet1!Foo' }
+        }),
+        makeSheet('Sheet3', {
+          A1: { formula: '=Sheet1!Foo' },
+          B1: { formula: '=Bar' }
+        })
+      ],
+      definedNames: [
+        { name: 'Rate', formula: '0.1' },
+        { name: 'DoubleRate', formula: 'Rate*2' },
+        { name: 'Rate', formula: '0.5', localSheetId: 1 },
+        { name: 'Foo', formula: 'Sheet1!$A$1', localSheetId: 0 },
+        { name: 'Bar', formula: '999', localSheetId: 2 }
+      ]
+    }
+
+    // Rename workbook Rate -> TaxRate
+    wb = updateDefinedName(wb, { name: 'Rate' }, { name: 'TaxRate' })
+    expect(wb.sheets[0]!.cells.B1?.formula).toBe('=A1*TaxRate')
+    // LET(Rate, 10, Rate*2) stays untouched while trailing + Rate becomes + TaxRate!
+    expect(wb.sheets[0]!.cells.C1?.formula).toBe('=LET(Rate, 10, Rate*2) + TaxRate')
+    // Explicit Sheet2!Rate stays untouched!
+    expect(wb.sheets[0]!.cells.D1?.formula).toBe('=Sheet2!Rate')
+    // Sheet2 bare Rate is shadowed by Sheet2's local Rate -> untouched!
+    expect(wb.sheets[1]!.cells.A1?.formula).toBe('=Rate')
+    // DV, CF, and other definedNames updated
+    expect(wb.sheets[0]!.dataValidations?.[0]?.formula1).toBe('TaxRate')
+    expect(wb.sheets[0]!.conditionalFormats?.[0]?.formula1).toBe('A1>TaxRate')
+    expect(wb.definedNames?.find((d) => d.name === 'DoubleRate')?.formula).toBe('TaxRate*2')
+
+    // Widen Sheet1!Foo -> workbook Bar
+    wb = updateDefinedName(wb, { name: 'Foo', localSheetId: 0 }, { name: 'Bar', localSheetId: null })
+    expect(wb.sheets[0]!.cells.E1?.formula).toBe('=Bar')
+    // Sheet2 had =Sheet1!Foo and no local Bar -> stripped to =Bar!
+    expect(wb.sheets[1]!.cells.B1?.formula).toBe('=Bar')
+    // Sheet3 has a local Bar shadowing workbook Bar -> Sheet3!A1 must NOT be rewritten to bare =Bar (would bind wrong name)!
+    expect(wb.sheets[2]!.cells.A1?.formula).toBe('=Sheet1!Foo')
+    expect(wb.sheets[2]!.cells.B1?.formula).toBe('=Bar')
+  })
+
+  it('synchronizes definedNames across row/col insert/delete (including full-col/row refs) and sheet rename/reorder/duplicate/delete', () => {
+    let wb: SpreadsheetWorkbookData = {
+      sheets: [
+        makeSheet('Sheet1', {
+          A1: { value: 1 },
+          A2: { value: 2 },
+          A3: { value: 3 }
+        }),
+        makeSheet('Sheet2', { B2: { value: 10 } }),
+        makeSheet('Sheet3', {
+          B2: { value: 20 },
+          C1: { formula: '=SUM(Sheet1:Sheet2!B2)' }
+        })
+      ],
+      definedNames: [
+        { name: 'AbsRange', formula: 'Sheet1!$A$2:$A$5' },
+        { name: 'FullRows', formula: 'Sheet1!$2:$5' },
+        { name: 'DynCol', formula: 'OFFSET(Sheet1!$A$1, 0, 0, COUNTA(Sheet1!$A:$A), 1)' },
+        { name: 'LocalS1', formula: 'Sheet1!$A$1', localSheetId: 0 },
+        { name: 'LocalS2', formula: 'Sheet2!$B$2', localSheetId: 1 },
+        { name: 'LocalS3', formula: 'Sheet3!$B$2', localSheetId: 2 },
+        { name: '_xlnm.Print_Area', formula: 'Sheet1!$A$1:$C$5', localSheetId: 0, hidden: true }
+      ]
+    }
+
+    // Insert 2 rows at row 0 on Sheet1 -> absolute refs & full-row refs shift
+    wb = insertRows(wb, 0, 0, 2)
+    expect(wb.definedNames?.find((d) => d.name === 'AbsRange')?.formula).toBe('Sheet1!$A$4:$A$7')
+    expect(wb.definedNames?.find((d) => d.name === 'FullRows')?.formula).toBe('Sheet1!$4:$7')
+
+    // Insert 1 col at col 0 on Sheet1 -> both $A$1 and full-col $A:$A shift to $B
+    wb = insertCols(wb, 0, 0, 1)
+    expect(wb.definedNames?.find((d) => d.name === 'DynCol')?.formula).toBe(
+      'OFFSET(Sheet1!$B$3, 0, 0, COUNTA(Sheet1!$B:$B), 1)'
+    )
+
+    // Delete 1 col at col 0 -> shifts back to $A
+    wb = deleteCols(wb, 0, 0, 1)
+    expect(wb.definedNames?.find((d) => d.name === 'DynCol')?.formula).toBe(
+      'OFFSET(Sheet1!$A$3, 0, 0, COUNTA(Sheet1!$A:$A), 1)'
+    )
+
+    // Delete 2 rows at row 0 -> shifts back
+    wb = deleteRows(wb, 0, 0, 2)
+    expect(wb.definedNames?.find((d) => d.name === 'AbsRange')?.formula).toBe('Sheet1!$A$2:$A$5')
+
+    // Rename Sheet1 -> Q1 Data (updates both definedNames and 3D Sheet1:Sheet2! prefix)
+    wb = renameSheet(wb, 0, 'Q1 Data')
+    expect(wb.definedNames?.find((d) => d.name === 'AbsRange')?.formula).toBe("'Q1 Data'!$A$2:$A$5")
+    expect(wb.sheets[2]!.cells.C1?.formula).toBe("=SUM('Q1 Data:Sheet2'!B2)")
+
+    // Reorder Sheet3 (idx 2) -> idx 0: LocalS3 -> 0, LocalS1 -> 1, LocalS2 -> 2
+    wb = reorderSheet(wb, 2, 0)
+    expect(wb.definedNames?.find((d) => d.name === 'LocalS3')?.localSheetId).toBe(0)
+    expect(wb.definedNames?.find((d) => d.name === 'LocalS1')?.localSheetId).toBe(1)
+    expect(wb.definedNames?.find((d) => d.name === 'LocalS2')?.localSheetId).toBe(2)
+
+    // Duplicate Q1 Data (now idx 1) -> copy at idx 2, LocalS2 shifts to 3, LocalS1 cloned to idx 2, _xlnm NOT cloned
+    wb = duplicateSheet(wb, 1)
+    const copyName = wb.sheets[2]!.name
+    expect(wb.definedNames?.find((d) => d.name === 'LocalS2')?.localSheetId).toBe(3)
+    const clonedLocal = wb.definedNames?.find((d) => d.name === 'LocalS1' && d.localSheetId === 2)
+    expect(clonedLocal?.formula).toBe(`'${copyName}'!$A$1`)
+    expect(wb.definedNames?.filter((d) => d.name === '_xlnm.Print_Area')).toHaveLength(1)
+
+    // Delete duplicated sheet (idx 2) -> removes cloned LocalS1, LocalS2 shifts back to 2
+    wb = deleteSheet(wb, 2)
+    expect(wb.definedNames?.find((d) => d.name === 'LocalS1' && d.localSheetId === 2)).toBeUndefined()
+    expect(wb.definedNames?.find((d) => d.name === 'LocalS2')?.localSheetId).toBe(2)
   })
 })

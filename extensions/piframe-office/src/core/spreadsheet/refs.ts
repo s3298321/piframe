@@ -35,7 +35,15 @@ const FULL_ROW_RANGE_RE = /^\s*\$?([1-9]\d*)\s*:\s*\$?([1-9]\d*)\s*$/
 const SIMPLE_SHEET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.]*$/
 const CELL_OR_RANGE_TOKEN_RE =
   /(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*)(?::(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*))?/y
-const SHEET_PREFIX_RE = /(?:'((?:[^']|'')+)'|([A-Za-z_][A-Za-z0-9_.]*))!/y
+const FULL_COL_RANGE_TOKEN_RE = /(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})/y
+const FULL_ROW_RANGE_TOKEN_RE = /(\$?)([1-9]\d*):(\$?)([1-9]\d*)/y
+const SHEET_PREFIX_RE = /(?:'((?:[^']|'')+)'|([\p{L}_\\][\p{L}\p{N}_.?\\]*(?::[\p{L}_\\][\p{L}\p{N}_.?\\]*)?))!/uy
+const UNICODE_IDENT_CHAR_RE = /^[\p{L}\p{N}_$.?\\!]$/u
+
+export interface ShiftFormulaOptions {
+  /** Also shift `$`-anchored absolute references and full-column/full-row refs (used for defined names). */
+  shiftAbsolute?: boolean
+}
 
 const COL_LETTERS_CACHE: string[] = []
 
@@ -215,31 +223,44 @@ export function formatSqref(ranges: readonly CellRange[]): string {
   return ranges.map((r) => formatSqrefRange(r)).join(' ')
 }
 
-/** Format a sheet name prefix for formulas, quoting names with spaces or special characters. */
-export function formatSheetPrefix(sheetName: string): string {
+function isSimpleSheetName(sheetName: string): boolean {
   const parsedAsCell = parseCellRef(sheetName)
   const collidesWithCellRef =
     parsedAsCell !== null &&
     parsedAsCell.col <= EXCEL_MAX_COL &&
     parsedAsCell.row <= EXCEL_MAX_ROW
-  if (SIMPLE_SHEET_NAME_RE.test(sheetName) && !collidesWithCellRef) {
+  return SIMPLE_SHEET_NAME_RE.test(sheetName) && !collidesWithCellRef
+}
+
+/** Format a sheet name prefix for formulas, quoting names with spaces or special characters. */
+export function formatSheetPrefix(sheetName: string): string {
+  if (isSimpleSheetName(sheetName)) {
     return `${sheetName}!`
   }
   return `'${sheetName.replace(/'/g, "''")}'!`
 }
 
+function formatSheetRangePrefix(startSheet: string, endSheet: string): string {
+  if (isSimpleSheetName(startSheet) && isSimpleSheetName(endSheet)) {
+    return `${startSheet}:${endSheet}!`
+  }
+  const escaped = `${startSheet}:${endSheet}`.replace(/'/g, "''")
+  return `'${escaped}'!`
+}
+
 /**
  * Shift unqualified A1 references in a formula for row/column insert (`delta > 0`) or delete (`delta < 0`).
- * Respects `$` absolute anchors, ignores string literals, function names, and other-sheet references.
+ * Respects `$` absolute anchors by default (pass `{ shiftAbsolute: true }` for defined names).
  */
 export function shiftFormulaRefs(
   formula: string,
   axis: ShiftAxis,
   atIndex: number,
-  delta: number
+  delta: number,
+  options?: ShiftFormulaOptions
 ): string {
   if (delta === 0 || !formula) return formula
-  return rewriteFormulaRefs(formula, { kind: 'local' }, axis, atIndex, delta)
+  return rewriteFormulaRefs(formula, { kind: 'local' }, axis, atIndex, delta, options)
 }
 
 /**
@@ -250,7 +271,8 @@ export function shiftSheetFormulaRefs(
   sheetName: string,
   axis: ShiftAxis,
   atIndex: number,
-  delta: number
+  delta: number,
+  options?: ShiftFormulaOptions
 ): string {
   if (delta === 0 || !formula) return formula
   return rewriteFormulaRefs(
@@ -258,7 +280,8 @@ export function shiftSheetFormulaRefs(
     { kind: 'sheet', sheetNameLower: sheetName.toLowerCase() },
     axis,
     atIndex,
-    delta
+    delta,
+    options
   )
 }
 
@@ -337,7 +360,7 @@ export function shiftRelativeRowRefs(formula: string, rowDelta: number): string 
   return shiftRelativeCellRefs(formula, rowDelta, 0)
 }
 
-/** Update explicit sheet prefixes in a formula when a sheet is renamed. */
+/** Update explicit sheet prefixes (including 3D `Sheet1:Sheet3!` prefixes) in a formula when a sheet is renamed. */
 export function renameSheetInFormula(formula: string, oldName: string, newName: string): string {
   if (!formula || oldName.toLowerCase() === newName.toLowerCase()) return formula
   const oldLower = oldName.toLowerCase()
@@ -359,6 +382,20 @@ export function renameSheetInFormula(formula: string, oldName: string, newName: 
           sheetMatch[1] !== undefined ? sheetMatch[1].replace(/''/g, "'") : sheetMatch[2]!
         if (rawSheet.toLowerCase() === oldLower) {
           out += replacementPrefix
+        } else if (rawSheet.includes(':')) {
+          const colonIdx = rawSheet.indexOf(':')
+          const leftPart = rawSheet.slice(0, colonIdx)
+          const rightPart = rawSheet.slice(colonIdx + 1)
+          const leftMatches = leftPart.toLowerCase() === oldLower
+          const rightMatches = rightPart.toLowerCase() === oldLower
+          if (leftMatches || rightMatches) {
+            out += formatSheetRangePrefix(
+              leftMatches ? newName : leftPart,
+              rightMatches ? newName : rightPart
+            )
+          } else {
+            out += sheetMatch[0]
+          }
         } else {
           out += sheetMatch[0]
         }
@@ -379,8 +416,10 @@ function rewriteFormulaRefs(
   target: ShiftTarget,
   axis: ShiftAxis,
   atIndex: number,
-  delta: number
+  delta: number,
+  options?: ShiftFormulaOptions
 ): string {
+  const shiftAbsolute = options?.shiftAbsolute === true
   let out = ''
   let i = 0
   while (i < formula.length) {
@@ -403,13 +442,26 @@ function rewriteFormulaRefs(
         const token = matchCellOrRange(formula, afterPrefix)
         if (token) {
           if (target.kind === 'sheet' && rawSheet.toLowerCase() === target.sheetNameLower) {
-            const shifted = shiftToken(token.start, token.end, axis, atIndex, delta)
+            const shifted = shiftToken(token.start, token.end, axis, atIndex, delta, shiftAbsolute)
             out += shifted === '#REF!' ? '#REF!' : `${prefix}${shifted}`
           } else {
             out += prefix + formula.slice(afterPrefix, token.nextIndex)
           }
           i = token.nextIndex
           continue
+        }
+        if (shiftAbsolute) {
+          const fullToken = matchFullAxisRange(formula, afterPrefix, axis)
+          if (fullToken) {
+            if (target.kind === 'sheet' && rawSheet.toLowerCase() === target.sheetNameLower) {
+              const shifted = shiftFullAxisToken(fullToken, axis, atIndex, delta)
+              out += shifted === '#REF!' ? '#REF!' : `${prefix}${shifted}`
+            } else {
+              out += prefix + formula.slice(afterPrefix, fullToken.nextIndex)
+            }
+            i = fullToken.nextIndex
+            continue
+          }
         }
         out += prefix
         i = afterPrefix
@@ -419,12 +471,25 @@ function rewriteFormulaRefs(
       const token = matchCellOrRange(formula, i)
       if (token) {
         if (target.kind === 'local') {
-          out += shiftToken(token.start, token.end, axis, atIndex, delta)
+          out += shiftToken(token.start, token.end, axis, atIndex, delta, shiftAbsolute)
         } else {
           out += formula.slice(i, token.nextIndex)
         }
         i = token.nextIndex
         continue
+      }
+
+      if (shiftAbsolute) {
+        const fullToken = matchFullAxisRange(formula, i, axis)
+        if (fullToken) {
+          if (target.kind === 'local') {
+            out += shiftFullAxisToken(fullToken, axis, atIndex, delta)
+          } else {
+            out += formula.slice(i, fullToken.nextIndex)
+          }
+          i = fullToken.nextIndex
+          continue
+        }
       }
     }
 
@@ -451,7 +516,103 @@ function scanStringLiteral(text: string, start: number): number {
 
 function isIdentChar(ch: string | undefined): boolean {
   if (!ch) return false
-  return /[A-Za-z0-9_$.!]/.test(ch)
+  return UNICODE_IDENT_CHAR_RE.test(ch)
+}
+
+interface MatchedFullAxisToken {
+  startAbs: boolean
+  startVal: number
+  endAbs: boolean
+  endVal: number
+  nextIndex: number
+}
+
+function matchFullAxisRange(
+  formula: string,
+  startIndex: number,
+  axis: ShiftAxis
+): MatchedFullAxisToken | null {
+  const re = axis === 'col' ? FULL_COL_RANGE_TOKEN_RE : FULL_ROW_RANGE_TOKEN_RE
+  re.lastIndex = startIndex
+  const match = re.exec(formula)
+  if (!match) return null
+  const nextIndex = re.lastIndex
+  const after = formula[nextIndex]
+  if (after === '(' || after === '!' || isIdentChar(after)) {
+    return null
+  }
+  if (axis === 'col') {
+    const startCol = colLettersToIndex(match[2]!)
+    const endCol = colLettersToIndex(match[4]!)
+    if (startCol < 0 || endCol < 0 || startCol > EXCEL_MAX_COL || endCol > EXCEL_MAX_COL) {
+      return null
+    }
+    return {
+      startAbs: match[1] === '$',
+      startVal: startCol,
+      endAbs: match[3] === '$',
+      endVal: endCol,
+      nextIndex
+    }
+  }
+  const startRow = Number(match[2]!) - 1
+  const endRow = Number(match[4]!) - 1
+  if (
+    !Number.isSafeInteger(startRow) ||
+    !Number.isSafeInteger(endRow) ||
+    startRow < 0 ||
+    endRow < 0 ||
+    startRow > EXCEL_MAX_ROW ||
+    endRow > EXCEL_MAX_ROW
+  ) {
+    return null
+  }
+  return {
+    startAbs: match[1] === '$',
+    startVal: startRow,
+    endAbs: match[3] === '$',
+    endVal: endRow,
+    nextIndex
+  }
+}
+
+function shiftFullAxisToken(
+  token: MatchedFullAxisToken,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number
+): string {
+  const fmt = (val: number, abs: boolean): string =>
+    axis === 'col' ? `${abs ? '$' : ''}${colIndexToLetters(val)}` : `${abs ? '$' : ''}${val + 1}`
+
+  if (delta > 0) {
+    const nextStart = token.startVal < atIndex ? token.startVal : token.startVal + delta
+    const nextEnd = token.endVal < atIndex ? token.endVal : token.endVal + delta
+    return `${fmt(nextStart, token.startAbs)}:${fmt(nextEnd, token.endAbs)}`
+  }
+
+  const delEnd = atIndex - delta - 1
+  const lo = Math.min(token.startVal, token.endVal)
+  const hi = Math.max(token.startVal, token.endVal)
+  if (lo >= atIndex && hi <= delEnd) {
+    return '#REF!'
+  }
+  const nextStart = shiftRangeEndpointDelete(
+    token.startVal,
+    false,
+    token.startVal <= token.endVal,
+    atIndex,
+    delta
+  )
+  const nextEnd = shiftRangeEndpointDelete(
+    token.endVal,
+    false,
+    token.endVal < token.startVal,
+    atIndex,
+    delta
+  )
+  if (nextStart === null || nextEnd === null) return '#REF!'
+  return `${fmt(nextStart, token.startAbs)}:${fmt(nextEnd, token.endAbs)}`
 }
 
 interface MatchedRefToken {
@@ -502,17 +663,18 @@ function shiftToken(
   end: ParsedTokenRef | null,
   axis: ShiftAxis,
   atIndex: number,
-  delta: number
+  delta: number,
+  shiftAbsolute = false
 ): string {
   if (!end) {
-    const shifted = shiftSingleRef(start, axis, atIndex, delta)
+    const shifted = shiftSingleRef(start, axis, atIndex, delta, shiftAbsolute)
     return shifted ? formatTokenRef(shifted) : '#REF!'
   }
 
   const startVal = axis === 'row' ? start.row : start.col
   const endVal = axis === 'row' ? end.row : end.col
-  const startAbs = axis === 'row' ? start.rowAbs : start.colAbs
-  const endAbs = axis === 'row' ? end.rowAbs : end.colAbs
+  const startAbs = shiftAbsolute ? false : axis === 'row' ? start.rowAbs : start.colAbs
+  const endAbs = shiftAbsolute ? false : axis === 'row' ? end.rowAbs : end.colAbs
 
   if (delta > 0) {
     const nextStart = startAbs || startVal < atIndex ? startVal : startVal + delta
@@ -525,7 +687,7 @@ function shiftToken(
   const delEnd = atIndex - delta - 1
   const lo = Math.min(startVal, endVal)
   const hi = Math.max(startVal, endVal)
-  // If both endpoints are relative and the entire span is deleted, the range is invalidated.
+  // If both endpoints are shiftable and the entire span is deleted, the range is invalidated.
   if (!startAbs && !endAbs && lo >= atIndex && hi <= delEnd) {
     return '#REF!'
   }
@@ -542,9 +704,10 @@ function shiftSingleRef(
   ref: ParsedTokenRef,
   axis: ShiftAxis,
   atIndex: number,
-  delta: number
+  delta: number,
+  shiftAbsolute = false
 ): ParsedTokenRef | null {
-  const isAbs = axis === 'row' ? ref.rowAbs : ref.colAbs
+  const isAbs = shiftAbsolute ? false : axis === 'row' ? ref.rowAbs : ref.colAbs
   if (isAbs) return ref
   const value = axis === 'row' ? ref.row : ref.col
   if (delta > 0) {
