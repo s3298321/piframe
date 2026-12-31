@@ -77,6 +77,8 @@ export interface VaultSettings {
   dictationModel: string | null
   /** Global-only flag tracking whether the user has completed or dismissed first-run onboarding. */
   onboardingCompleted: boolean
+  /** Global-only flag controlling Electron's built-in spellchecker across all windows. */
+  spellcheckEnabled: boolean
 }
 
 export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
@@ -101,7 +103,8 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   voiceId: null,
   dictationProvider: null,
   dictationModel: null,
-  onboardingCompleted: false
+  onboardingCompleted: false,
+  spellcheckEnabled: true
 }
 
 // Persistence and window broadcasts are different policies. Folder provider
@@ -123,6 +126,7 @@ export const PIFRAME_SETTING_KEYS = [
   'showHiddenFiles',
   'fileHandlerOverrides',
   'onboardingCompleted',
+  'spellcheckEnabled',
   ...PROVIDER_SETTING_KEYS
 ] as const satisfies ReadonlyArray<keyof VaultSettings>
 
@@ -132,7 +136,7 @@ export const PIFRAME_SETTING_KEYS = [
  * `chatWidth`, `sidebarWidth`, `expandedFolders`) remain independent per open window.
  */
 export const SHARED_VAULT_SETTING_KEYS = [
-  'theme', 'textScale', 'showHiddenFiles', 'hiddenRibbonWorkspaces', 'ribbonWorkspaceOrder', 'fileHandlerOverrides',
+  'theme', 'textScale', 'showHiddenFiles', 'hiddenRibbonWorkspaces', 'ribbonWorkspaceOrder', 'fileHandlerOverrides', 'spellcheckEnabled',
   ...PROVIDER_SETTING_KEYS
 ] as const satisfies ReadonlyArray<keyof VaultSettings>
 
@@ -732,6 +736,7 @@ export const BUILTIN_SETTINGS_TAB_IDS = [
   'providers',
   'chat',
   'appearance',
+  'dictionary',
   'extensions',
   'mcp',
   'codemode',
@@ -1289,3 +1294,45 @@ export interface AppRuntimeInfo {
   license: string
   repositoryUrl: string
 }
+
+// =============================================================================
+// Spellcheck & Custom Dictionary
+// =============================================================================
+
+export interface SpellcheckState {
+  enabled: boolean
+  words: string[]
+}
+
+export interface SpellcheckAddWordResult {
+  ok: boolean
+  added: boolean
+  word?: string
+  error?: string
+  state: SpellcheckState
+}
+
+export interface EditorContextMenuEditFlags {
+  canCut: boolean
+  canCopy: boolean
+  canPaste: boolean
+  canSelectAll: boolean
+}
+
+export interface EditorContextMenuPayload {
+  x: number
+  y: number
+  isEditable: boolean
+  misspelledWord: string
+  dictionarySuggestions: string[]
+  selectionText: string
+  editFlags: EditorContextMenuEditFlags
+}
+
+export type EditorContextMenuAction =
+  | { type: 'replaceMisspelling'; suggestion: string }
+  | { type: 'addWord'; word: string }
+  | { type: 'cut' }
+  | { type: 'copy' }
+  | { type: 'paste' }
+  | { type: 'selectAll' }
