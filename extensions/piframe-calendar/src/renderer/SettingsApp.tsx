@@ -474,6 +474,9 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
   const vaultOnlyHint = getVaultOnlyHint(ctx.vaultPath, ctx.projectTrusted)
   const remoteCalendarRows = probeResult?.calendars ?? []
+  const hasEnabledLinks = linkedCalendars.some((item) => item.enabled)
+  const noLinkedCalendarsActive =
+    isVaultScopeActive && syncEnabled && !hasEnabledLinks
 
   return (
     <div className="cal-settings">
@@ -693,7 +696,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
               variant="primary"
               size="sm"
               icon="refresh"
-              disabled={syncingNow || !isVaultScopeActive || !syncEnabled}
+              disabled={syncingNow || !isVaultScopeActive || !syncEnabled || !hasEnabledLinks}
               onClick={() => void handleSyncNow()}
             >
               {syncingNow ? 'Syncing…' : 'Sync Now'}
@@ -701,19 +704,32 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
             {syncStatus && (
               <Badge
                 tone={
-                  syncStatus.state === 'idle'
-                    ? 'ok'
-                    : syncStatus.state === 'auth_required'
-                      ? 'warn'
-                      : syncStatus.state === 'error'
-                        ? 'err'
-                        : 'neutral'
+                  syncStatus.state === 'idle' &&
+                  (syncStatus.linkedCalendarCount === 0 || noLinkedCalendarsActive)
+                    ? 'warn'
+                    : syncStatus.state === 'idle'
+                      ? 'ok'
+                      : syncStatus.state === 'auth_required'
+                        ? 'warn'
+                        : syncStatus.state === 'error'
+                          ? 'err'
+                          : 'neutral'
                 }
               >
-                {syncStatus.state} · {formatRelativeTimestamp(syncStatus.lastSyncedAt)}
+                {syncStatus.state === 'idle' &&
+                (syncStatus.linkedCalendarCount === 0 || noLinkedCalendarsActive)
+                  ? 'No calendars linked'
+                  : `${syncStatus.state} · ${formatRelativeTimestamp(syncStatus.lastSyncedAt)}`}
               </Badge>
             )}
           </div>
+
+          {noLinkedCalendarsActive && (
+            <Banner tone="warn">
+              No calendars linked yet. Click <strong>Test &amp; Discover</strong> and link at least
+              one calendar below to start syncing.
+            </Banner>
+          )}
 
           {probeResult && (
             <Banner tone={probeResult.ok ? 'ok' : probeResult.needsAuth ? 'warn' : 'err'}>
@@ -910,21 +926,35 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                       <option value="pull-only">Pull only</option>
                       <option value="push-only">Push only</option>
                     </Select>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!isVaultScopeActive}
-                      onClick={() => {
-                        const next = linkedCalendarsRef.current.filter(
-                          (entry) => entry.remoteCalendarId !== item.remoteCalendarId
-                        )
-                        linkedCalendarsRef.current = next
-                        setLinkedCalendars(next)
-                        void writeVaultOnly('sync.linkedCalendars', next)
-                      }}
-                    >
-                      Unlink
-                    </Button>
+                    <div className="cal-settings-actions">
+                      {!item.enabled && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={!isVaultScopeActive || saving}
+                          onClick={() =>
+                            void upsertLinkedCalendar(remoteStub, { enabled: true })
+                          }
+                        >
+                          Link
+                        </Button>
+                      )}
+                      <Button
+                        variant={item.enabled ? 'secondary' : 'ghost'}
+                        size="sm"
+                        disabled={!isVaultScopeActive}
+                        onClick={() => {
+                          const next = linkedCalendarsRef.current.filter(
+                            (entry) => entry.remoteCalendarId !== item.remoteCalendarId
+                          )
+                          linkedCalendarsRef.current = next
+                          setLinkedCalendars(next)
+                          void writeVaultOnly('sync.linkedCalendars', next)
+                        }}
+                      >
+                        Unlink
+                      </Button>
+                    </div>
                   </div>
                 )
               })}

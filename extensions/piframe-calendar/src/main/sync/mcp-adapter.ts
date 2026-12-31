@@ -24,6 +24,7 @@ import type {
 } from '../../shared/types'
 import {
   DEFAULT_META_EXECUTE_TOOL,
+  DEFAULT_META_MANAGE_CONNECTIONS_TOOL,
   DEFAULT_META_SEARCH_TOOL,
   buildSchemaMappedArgs,
   detectMcpPreset,
@@ -114,11 +115,18 @@ function hasExplicitConnectUrl(value: unknown, depth = 0): string | undefined {
 }
 
 function findConnectUrl(value: unknown, depth = 0): string | undefined {
-  if (depth > 5 || value === null || value === undefined) return undefined
+  if (depth > 6 || value === null || value === undefined) return undefined
   if (typeof value === 'string') {
     const match = URL_IN_TEXT_RE.exec(value)
     if (match && /composio|connect|oauth|auth/i.test(value)) {
       return cleanExtractedUrl(match[0])
+    }
+    return undefined
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findConnectUrl(item, depth + 1)
+      if (found) return found
     }
     return undefined
   }
@@ -129,7 +137,17 @@ function findConnectUrl(value: unknown, depth = 0): string | undefined {
       return candidate.trim()
     }
   }
-  for (const nestedKey of ['data', 'response', 'response_data', 'result', 'error', 'details']) {
+  for (const nestedKey of [
+    'data',
+    'response',
+    'response_data',
+    'result',
+    'results',
+    'connections',
+    'googlecalendar',
+    'error',
+    'details'
+  ]) {
     if (nestedKey in value) {
       const found = findConnectUrl(value[nestedKey], depth + 1)
       if (found) return found
@@ -841,6 +859,41 @@ export function createMcpCalendarSyncAdapter(
     throw err
   }
 
+  async function tryFetchComposioConnectUrl(
+    toolMap: Map<string, ExtensionMcpToolDescriptor>,
+    sessionId: string | null
+  ): Promise<string | undefined> {
+    const manageDescriptor = toolMap.get(DEFAULT_META_MANAGE_CONNECTIONS_TOOL)
+    if (!manageDescriptor) return undefined
+
+    const schemaProps = isPlainObject(manageDescriptor.inputSchema?.properties)
+      ? manageDescriptor.inputSchema.properties
+      : {}
+    const manageArgs: Record<string, unknown> =
+      'toolkit' in schemaProps && !('toolkits' in schemaProps)
+        ? {
+            toolkit: 'googlecalendar',
+            ...(sessionId ? { session_id: sessionId } : {})
+          }
+        : {
+            toolkits: ['googlecalendar'],
+            ...(sessionId ? { session_id: sessionId } : {})
+          }
+
+    try {
+      const result = await mcp.callTool(
+        serverName,
+        DEFAULT_META_MANAGE_CONNECTIONS_TOOL,
+        manageArgs,
+        callOptions
+      )
+      const raw = extractRawPayload(result)
+      return findConnectUrl(raw)
+    } catch {
+      return undefined
+    }
+  }
+
   async function runToolRouterSearch(
     toolMap: Map<string, ExtensionMcpToolDescriptor>
   ): Promise<{ sessionId: string | null; innerToolMap: Map<string, ExtensionMcpToolDescriptor> }> {
@@ -872,8 +925,20 @@ export function createMcpCalendarSyncAdapter(
     }
 
     const raw = extractRawPayload(result)
+    const sessionId = extractSessionId(raw)
     const authErr = detectToolkitAuthError(raw, result.isError === true)
-    if (authErr) throw authErr
+    if (authErr) {
+      if (!authErr.connectUrl) {
+        const fetchedUrl = await tryFetchComposioConnectUrl(toolMap, sessionId)
+        if (fetchedUrl) {
+          throw new CalendarSyncAuthRequiredError(authErr.message, {
+            layer: 'toolkit',
+            connectUrl: fetchedUrl
+          })
+        }
+      }
+      throw authErr
+    }
 
     if (result.isError) {
       const msg =
@@ -886,7 +951,6 @@ export function createMcpCalendarSyncAdapter(
     }
 
     const innerToolMap = extractInnerToolSchemas(raw)
-    const sessionId = extractSessionId(raw)
     return { sessionId, innerToolMap }
   }
 
@@ -1113,11 +1177,75 @@ export function createMcpCalendarSyncAdapter(
           detectedPreset = info.preset
           toolsFound = info.toolsFound
         })
+        const matchedRecord = toMatchedToolsRecord(session.matchedTools)
+        const discoveredNames = session.tools.map((t) => t.name)
+        const suggestedPreset = detectMcpPreset(session.tools)
+
+        if (session.preset === 'composio-tool-router' && !session.matchedTools.metaExecuteTool) {
+          const hint =
+            suggestedPreset && suggestedPreset !== session.preset
+              ? ` This server looks like "${suggestedPreset}" — switch Preset to "Auto-detect" or "${suggestedPreset}".`
+              : ''
+          return {
+            ok: false,
+            detectedPreset: session.preset,
+            toolsFound: discoveredNames,
+            matchedTools: matchedRecord,
+            error: `Composio Tool Router execution tool not found on "${serverName}".${hint}`
+          }
+        }
+
+        if (session.preset === 'composio-google-calendar') {
+          const hasAnyDirectTool = Boolean(
+            session.matchedTools.listCalendars ||
+              session.matchedTools.listEvents ||
+              session.matchedTools.createEvent ||
+              session.matchedTools.updateEvent ||
+              session.matchedTools.deleteEvent
+          )
+          if (!hasAnyDirectTool) {
+            const hint =
+              suggestedPreset && suggestedPreset !== session.preset
+                ? ` This server looks like "${suggestedPreset}" — switch Preset to "Auto-detect" or "${suggestedPreset}".`
+                : ''
+            return {
+              ok: false,
+              detectedPreset: session.preset,
+              toolsFound: discoveredNames,
+              matchedTools: matchedRecord,
+              error: `No direct Google Calendar tools found on "${serverName}".${hint}`
+            }
+          }
+        }
+
+        if (session.preset === 'custom') {
+          const configuredNames = [
+            session.matchedTools.listCalendars,
+            session.matchedTools.listEvents,
+            session.matchedTools.createEvent,
+            session.matchedTools.updateEvent,
+            session.matchedTools.deleteEvent
+          ].filter((name): name is string => Boolean(name))
+          const matchedAnyCustom = configuredNames.some((name) => session.toolMap.has(name))
+          if (!matchedAnyCustom) {
+            return {
+              ok: false,
+              detectedPreset: session.preset,
+              toolsFound: discoveredNames,
+              matchedTools: matchedRecord,
+              error:
+                configuredNames.length === 0
+                  ? 'No custom MCP tool names configured. Fill in at least one tool under Custom MCP tool mapping.'
+                  : `None of the configured custom MCP tools were found on "${serverName}".`
+            }
+          }
+        }
+
         return {
           ok: true,
           detectedPreset: session.preset,
-          toolsFound: session.tools.map((t) => t.name),
-          matchedTools: toMatchedToolsRecord(session.matchedTools)
+          toolsFound: discoveredNames,
+          matchedTools: matchedRecord
         }
       } catch (err) {
         if (err instanceof CalendarSyncAuthRequiredError) {
