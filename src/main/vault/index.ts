@@ -45,6 +45,18 @@ export {
   type VaultFileLayerStatusSnapshot
 } from './file-layer'
 export {
+  getVaultSubframeOriginUrl,
+  isAllowedVaultFrameUrl,
+  isVaultSubframe,
+  shouldBlockVaultFrameNavigation,
+  shouldBlockVaultFrameRequest,
+  VAULT_ASSET_ORIGIN,
+  type FrameLike,
+  type VaultFrameIsolationOptions,
+  type VaultFrameNavigationDetails,
+  type VaultFrameRequestDetails
+} from './frame-isolation'
+export {
   VaultManager,
   type FileTreeContextActionProvider,
   type VaultManagerOptions
