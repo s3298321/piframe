@@ -19,6 +19,7 @@ import type {
   SpreadsheetBorderStyle,
   SpreadsheetCellData,
   SpreadsheetCellStyle,
+  SpreadsheetChart,
   SpreadsheetColumnFilter,
   SpreadsheetFileContentResult,
   SpreadsheetMergeRange,
@@ -31,6 +32,7 @@ import type {
 } from '@shared/types'
 import { SPREADSHEET_SELECT_SHEET_EVENT } from '@shared/types'
 import {
+  addChart,
   addConditionalFormat,
   addSheet,
   applyRangeBorders,
@@ -56,6 +58,7 @@ import {
   EXCEL_MAX_COL,
   EXCEL_MAX_ROW,
   defineName,
+  deleteChart,
   deleteCol,
   deleteConditionalFormat,
   deleteDefinedName,
@@ -93,6 +96,7 @@ import {
   insertRow,
   isFormulaRefInsertPosition,
   isVisibleDefinedName,
+  moveResizeChart,
   normalizeRange,
   parseCellRef,
   parseRangeRef,
@@ -108,6 +112,7 @@ import {
   replaceInSheet,
   resolveDefinedNameForSheet,
   resolveDefinedNameTarget,
+  resolveChartData,
   resolveTableCellStyle,
   resolveValidationListOptions,
   serializeRangeToTsv,
@@ -129,6 +134,7 @@ import {
   undoHistory,
   unhideCols,
   unhideRows,
+  updateChart,
   updateConditionalFormat,
   updateDefinedName,
   updateTable,
@@ -166,6 +172,8 @@ import { CfIconSvg, ConditionalFormatDialog } from './ConditionalFormatDialog'
 import { NameManagerDialog } from './NameManagerDialog'
 import { SpreadsheetFindReplaceBar } from './SpreadsheetFindReplaceBar'
 import { TableDialog } from './TableDialog'
+import { ChartOverlay } from './ChartOverlay'
+import { ChartDialog } from './ChartDialog'
 import { resolveSpreadsheetSheetIndex, saveSpreadsheetSheetState } from '../view-state'
 
 const TABLE_TOTALS_MENU_OPTIONS: ReadonlyArray<{
@@ -806,6 +814,12 @@ export function SpreadsheetEditor({
     initialRange: CellRange
     tableId?: number
   } | null>(null)
+  const [selectedChartId, setSelectedChartId] = useState<string | null>(null)
+  const [chartDialog, setChartDialog] = useState<{
+    mode: 'create' | 'edit'
+    initialRange: CellRange
+    chartId?: string
+  } | null>(null)
   const [totalsMenu, setTotalsMenu] = useState<{
     tableId: number
     colIndex: number
@@ -1073,6 +1087,8 @@ export function SpreadsheetEditor({
     setNameBoxError(null)
     setViewBounds({ rows: MIN_ROWS, cols: MIN_COLS })
     setFreezeMenuOpen(false)
+    setSelectedChartId(null)
+    setTotalsMenu(null)
     setRenamingSheetIdx(null)
     draggingSheetIdxRef.current = null
     dropSheetSlotRef.current = null
@@ -2101,6 +2117,35 @@ export function SpreadsheetEditor({
     setTableDialog({ mode: 'create', initialRange })
   }, [file.format, anchor.row, anchor.col, totalRows, totalCols, commitInlineEdit])
 
+  const openChartDialog = useCallback(
+    (editChartId?: string): void => {
+      if (file.format === 'xls') return
+      if (editingRef.current) commitInlineEdit()
+      setContextMenu(null)
+      setColorMenu(null)
+      setBordersMenuOpen(false)
+      setFormatMenuOpen(false)
+      setAutoFilterMenu(null)
+      setDvDropdown(null)
+      setFreezeMenuOpen(false)
+      setNameBoxMenuOpen(false)
+      setTotalsMenu(null)
+
+      const currentSheet = activeSheetRef.current
+      if (editChartId) {
+        setChartDialog({ mode: 'edit', initialRange: selectionRef.current, chartId: editChartId })
+        return
+      }
+      const sel = selectionRef.current
+      const isSingle = sel.startRow === sel.endRow && sel.startCol === sel.endCol
+      const initialRange = isSingle
+        ? findSmartSelectRegion(currentSheet, anchor.row, anchor.col, totalRows, totalCols)
+        : sel
+      setChartDialog({ mode: 'create', initialRange })
+    },
+    [file.format, anchor.row, anchor.col, totalRows, totalCols, commitInlineEdit]
+  )
+
   const handleClearSelection = useCallback((): void => {
     const next = clearRange(workbook, safeSheetIndex, selectionRef.current)
     commitWorkbook(next)
@@ -2549,6 +2594,7 @@ export function SpreadsheetEditor({
         setAutoFilterMenu(null)
         setDvDropdown(null)
         setTotalsMenu(null)
+        setSelectedChartId(null)
         setFindOpen(false)
         if (formatPainterRef.current) {
           formatPainterRef.current = null
@@ -2591,6 +2637,13 @@ export function SpreadsheetEditor({
 
       if (key === 'Delete' || key === 'Backspace') {
         event.preventDefault()
+        if (selectedChartId) {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(deleteChart(currentWb, sheetIdx, selectedChartId))
+          setSelectedChartId(null)
+          return
+        }
         handleClearSelection()
         return
       }
@@ -2838,6 +2891,8 @@ export function SpreadsheetEditor({
     setNameBoxError(null)
     setViewBounds({ rows: MIN_ROWS, cols: MIN_COLS })
     setFreezeMenuOpen(false)
+    setSelectedChartId(null)
+    setTotalsMenu(null)
     setRenamingSheetIdx(null)
     if (viewportRef.current) {
       viewportRef.current.scrollLeft = 0
@@ -3663,6 +3718,7 @@ export function SpreadsheetEditor({
           setAutoFilterMenu(null)
           setDvDropdown(null)
           setTotalsMenu(null)
+          setSelectedChartId(null)
           if (editingRef.current) {
             if (canFormulaPick(editingRef.current)) {
               formulaPickAnchorRef.current = { row: item.row, col: item.col }
@@ -4945,6 +5001,23 @@ export function SpreadsheetEditor({
             >
               Table
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              active={Boolean(selectedChartId)}
+              disabled={file.format === 'xls'}
+              aria-label="Chart"
+              tooltip={
+                file.format === 'xls'
+                  ? 'Embedded charts require .xlsx format'
+                  : selectedChartId
+                    ? 'Edit selected chart'
+                    : 'Insert Chart from selection'
+              }
+              onClick={() => openChartDialog(selectedChartId ?? undefined)}
+            >
+              Chart
+            </Button>
             <div className="sheet-toolbar-popover-wrap">
               <Button
                 variant="ghost"
@@ -5464,6 +5537,55 @@ export function SpreadsheetEditor({
           >
             {bodyCells.map(renderCellItem)}
             {renderQuadrantOverlays('body')}
+            {(activeSheet.charts?.length ?? 0) > 0 && (
+              <ChartOverlay
+                workbook={workbook}
+                sheetIndex={safeSheetIndex}
+                charts={activeSheet.charts ?? []}
+                colOffsets={colOffsets}
+                rowOffsets={rowOffsets}
+                defaultColWidth={DEFAULT_COL_WIDTH}
+                defaultRowHeight={DEFAULT_ROW_HEIGHT}
+                theme={effectiveTheme}
+                selectedChartId={selectedChartId}
+                editorRootRef={editorRootRef}
+                onSelectChart={(id) => {
+                  setSelectedChartId(id)
+                  viewportRef.current?.focus()
+                }}
+                onEditChart={(id) => openChartDialog(id)}
+                onDeleteChart={(id) => {
+                  const currentWb = historyRef.current.present
+                  const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+                  commitWorkbook(deleteChart(currentWb, sheetIdx, id))
+                  setSelectedChartId(null)
+                }}
+                onMoveResizeChart={(id, nextAnchor) => {
+                  const currentWb = historyRef.current.present
+                  const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+                  commitWorkbook(moveResizeChart(currentWb, sheetIdx, id, nextAnchor))
+                }}
+                onAskAboutChart={
+                  onAskAbout
+                    ? (ch: SpreadsheetChart) => {
+                        const resolved = resolveChartData(workbook, safeSheetIndex, ch, effectiveTheme)
+                        const summary = resolved.series
+                          .map((s) => `${s.name}: [${s.values.slice(0, 8).join(', ')}]`)
+                          .join('\n')
+                        onAskAbout({
+                          text: `Chart "${ch.title || ch.id}" (${ch.type}) on Sheet "${activeSheet.name}":\n${summary || '(no numeric data)'}`,
+                          source: 'spreadsheet',
+                          filePath: file.path,
+                          meta: {
+                            label: `Chart: ${ch.title || ch.id}`,
+                            sheet: activeSheet.name
+                          }
+                        })
+                      }
+                    : undefined
+                }
+              />
+            )}
           </div>
 
           {activeCellValidation?.showInputMessage &&
@@ -5955,6 +6077,40 @@ export function SpreadsheetEditor({
         }}
       />
 
+      <ChartDialog
+        open={chartDialog !== null}
+        mode={chartDialog?.mode ?? 'create'}
+        workbook={workbook}
+        activeSheetIndex={safeSheetIndex}
+        initialRange={chartDialog?.initialRange ?? selection}
+        chart={
+          chartDialog?.chartId !== undefined
+            ? (activeSheet.charts ?? []).find((c) => c.id === chartDialog.chartId) ?? null
+            : null
+        }
+        theme={effectiveTheme}
+        onCreate={(input) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(addChart(currentWb, sheetIdx, input))
+        }}
+        onUpdate={(chartId, patch) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(updateChart(currentWb, sheetIdx, chartId, patch))
+        }}
+        onDelete={(chartId) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(deleteChart(currentWb, sheetIdx, chartId))
+          setSelectedChartId(null)
+        }}
+        onClose={() => {
+          setChartDialog(null)
+          requestAnimationFrame(() => viewportRef.current?.focus())
+        }}
+      />
+
       {contextMenu && (
         <div
           ref={contextMenuRef}
@@ -6248,6 +6404,18 @@ export function SpreadsheetEditor({
                   </button>
                 )
               })()}
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                disabled={file.format === 'xls'}
+                onClick={() => {
+                  setContextMenu(null)
+                  openChartDialog()
+                }}
+              >
+                <span>Insert Chart…</span>
+              </button>
               <button
                 type="button"
                 role="menuitem"
