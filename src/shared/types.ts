@@ -205,7 +205,7 @@ export interface FileTreeContextAction {
 }
 
 export type FileLayerActionResult =
-  | { status: 'ok' }
+  | { status: 'ok'; openPath?: string; renamePath?: string }
   | { status: 'needs_auth'; mode: 'setup' | 'unlock'; reason?: string }
   | { status: 'error'; message: string }
 

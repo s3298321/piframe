@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import piframeOfficeExtension from '../../index'
 import activate from '../../src/main/index'
 import { createEmptyDocxBuffer, writeDocxBuffer } from '../../src/main/vault/office/docx-writer'
+import { readOfficeFile } from '../../src/main/vault/office/index'
 import { buildPrintableSpreadsheetHtml } from '../../src/main/vault/office/pdf-export'
 import { createEmptyXlsBuffer, writeXlsxBuffer } from '../../src/main/vault/office/spreadsheet-io'
 import {
@@ -702,5 +703,133 @@ describe('piframe-office backend RPC & path security', () => {
     // C1: iconSet renders inline SVG alongside "100"
     expect(html).toContain('<svg')
     expect(html).toContain('100')
+  })
+
+  it('registers folder and root context actions that create valid .xlsx and .docx files (blocking .pi/.piframe and respecting locked file layers)', async () => {
+    const vault = makeTempDir('piframe-office-ctx-actions-')
+    mkdirSync(path.join(vault, 'reports'), { recursive: true })
+
+    const providers: any[] = []
+    let disposedCount = 0
+    const ctx: PiframeMainContext = {
+      extensionId: 'piframe-office',
+      extensionDir: process.cwd(),
+      vaultPath: vault,
+      registerRpc: () => {},
+      emit: () => {},
+      registerFileTreeContextActions: (provider) => {
+        providers.push(provider)
+        return () => {
+          disposedCount++
+        }
+      }
+    }
+    const dispose = activate(ctx)
+    expect(providers).toHaveLength(1)
+    const provider = providers[0]!
+
+    // Folder node gets "New Excel document here" and "New Word document here"
+    const folderActions = await provider.getContextActions(vault, {
+      path: 'reports',
+      name: 'reports',
+      kind: 'folder',
+      extension: ''
+    })
+    expect(folderActions).toEqual([
+      { id: 'new-excel', label: 'New Excel document here', icon: 'table' },
+      { id: 'new-word', label: 'New Word document here', icon: 'fileText' }
+    ])
+
+    // Root gets "New Excel document" and "New Word document"
+    const rootActions = await provider.getRootContextActions!(vault)
+    expect(rootActions).toEqual([
+      { id: 'new-excel', label: 'New Excel document', icon: 'table' },
+      { id: 'new-word', label: 'New Word document', icon: 'fileText' }
+    ])
+
+    // Files and reserved .pi / .piframe folders get no actions
+    expect(
+      await provider.getContextActions(vault, { path: 'reports/a.xlsx', name: 'a.xlsx', kind: 'file', extension: 'xlsx' })
+    ).toEqual([])
+    expect(
+      await provider.getContextActions(vault, { path: '.pi', name: '.pi', kind: 'folder', extension: '' })
+    ).toEqual([])
+    expect(
+      await provider.getContextActions(vault, { path: '.piframe', name: '.piframe', kind: 'folder', extension: '' })
+    ).toEqual([])
+
+    // Running new-excel in 'reports' creates a valid OOXML Untitled.xlsx and returns openPath/renamePath
+    const res1 = await provider.runContextAction(vault, 'new-excel', 'reports')
+    expect(res1).toEqual({
+      status: 'ok',
+      openPath: 'reports/Untitled.xlsx',
+      renamePath: 'reports/Untitled.xlsx'
+    })
+    // Running again picks non-colliding Untitled-2.xlsx
+    const res2 = await provider.runContextAction(vault, 'new-excel', 'reports')
+    expect(res2).toEqual({
+      status: 'ok',
+      openPath: 'reports/Untitled-2.xlsx',
+      renamePath: 'reports/Untitled-2.xlsx'
+    })
+    // Running new-word at vault root '' creates a valid OOXML Untitled.docx
+    const res3 = await provider.runContextAction(vault, 'new-word', '')
+    expect(res3).toEqual({
+      status: 'ok',
+      openPath: 'Untitled.docx',
+      renamePath: 'Untitled.docx'
+    })
+
+    // Verify both created files are real, readable OOXML documents (not empty 0-byte files!)
+    const readXlsx = await readOfficeFile(vault, 'reports/Untitled.xlsx')
+    expect(readXlsx.kind).toBe('spreadsheet')
+    if (readXlsx.kind === 'spreadsheet') {
+      expect(readXlsx.format).toBe('xlsx')
+      expect(readXlsx.workbook.sheets).toHaveLength(1)
+    }
+    const readDocx = await readOfficeFile(vault, 'Untitled.docx')
+    expect(readDocx.kind).toBe('document')
+    if (readDocx.kind === 'document') {
+      expect(readDocx.format).toBe('docx')
+    }
+
+    // Reserved folder target is rejected even if invoked directly
+    const badRes = await provider.runContextAction(vault, 'new-excel', '.piframe')
+    expect(badRes.status).toBe('error')
+
+    // Locked file layer error maps cleanly to needs_auth
+    const lockedProviders: any[] = []
+    const lockedDispose = activate({
+      extensionId: 'piframe-office',
+      extensionDir: process.cwd(),
+      vaultPath: vault,
+      registerRpc: () => {},
+      emit: () => {},
+      files: {
+        stat: () => {
+          throw new Error('ENOENT')
+        },
+        readBytes: () => {
+          throw new Error('ENOENT')
+        },
+        writeBytes: () => {
+          throw new Error('PIFRAME_FILE_LAYER_LOCKED: Unlock private files first.')
+        }
+      },
+      registerFileTreeContextActions: (p) => {
+        lockedProviders.push(p)
+        return () => {}
+      }
+    })
+    const lockedRes = await lockedProviders[0]!.runContextAction(vault, 'new-excel', 'reports')
+    expect(lockedRes).toEqual({
+      status: 'needs_auth',
+      mode: 'unlock',
+      reason: 'PIFRAME_FILE_LAYER_LOCKED: Unlock private files first.'
+    })
+
+    lockedDispose()
+    dispose()
+    expect(disposedCount).toBe(1)
   })
 })

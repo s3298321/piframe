@@ -876,6 +876,43 @@ export default function FileTreeSidebar({
     }
   ]
 
+  const rootTreeNode: VaultTreeNode = { path: '', name: '', kind: 'folder', extension: '' }
+
+  const mapContextActionToMenuItem = (
+    action: FileTreeContextAction,
+    targetNode: VaultTreeNode
+  ): MenuItem => {
+    const hasChildren = Array.isArray(action.children) && action.children.length > 0
+    return {
+      id: `layer:${action.id}`,
+      label: action.label,
+      ...(isActionIcon(action.icon) ? { icon: <Icon name={action.icon} /> } : {}),
+      ...(action.separatorBefore ? { separatorBefore: true } : {}),
+      ...(action.checked !== undefined
+        ? { checked: action.checked, checkType: 'checkbox' as const }
+        : {}),
+      ...(action.disabled ? { disabled: true } : {}),
+      ...(hasChildren
+        ? {
+            children: action.children!.map((child) =>
+              mapContextActionToMenuItem(child, targetNode)
+            )
+          }
+        : {
+            onSelect: () => onRunNodeContextAction?.(action.id, targetNode)
+          })
+    }
+  }
+
+  const rootDynamicItems: MenuItem[] =
+    onRunNodeContextAction &&
+    dynamicContextActions?.path === '' &&
+    dynamicContextActions.actions.length > 0
+      ? dynamicContextActions.actions.map((action) =>
+          mapContextActionToMenuItem(action, rootTreeNode)
+        )
+      : []
+
   const rootContextItems: MenuItem[] = [
     {
       id: 'new-file',
@@ -889,6 +926,7 @@ export default function FileTreeSidebar({
       icon: <Icon name="folderPlus" />,
       onSelect: () => startNewFolder('')
     },
+    ...rootDynamicItems,
     ...(onCopyEntries
       ? [
           {
@@ -1028,32 +1066,6 @@ export default function FileTreeSidebar({
           onSelect: () => handleDeleteNodes(targetNodes)
         }
       ]
-    }
-
-    const mapContextActionToMenuItem = (
-      action: FileTreeContextAction,
-      targetNode: VaultTreeNode
-    ): MenuItem => {
-      const hasChildren = Array.isArray(action.children) && action.children.length > 0
-      return {
-        id: `layer:${action.id}`,
-        label: action.label,
-        ...(isActionIcon(action.icon) ? { icon: <Icon name={action.icon} /> } : {}),
-        ...(action.separatorBefore ? { separatorBefore: true } : {}),
-        ...(action.checked !== undefined
-          ? { checked: action.checked, checkType: 'checkbox' as const }
-          : {}),
-        ...(action.disabled ? { disabled: true } : {}),
-        ...(hasChildren
-          ? {
-              children: action.children!.map((child) =>
-                mapContextActionToMenuItem(child, targetNode)
-              )
-            }
-          : {
-              onSelect: () => onRunNodeContextAction?.(action.id, targetNode)
-            })
-      }
     }
 
     const mergedActions = mergeContextActions(
@@ -1422,6 +1434,21 @@ export default function FileTreeSidebar({
         }
         event.preventDefault()
         setRootMenuPoint({ x: event.clientX, y: event.clientY })
+        if (onLoadNodeContextActions) {
+          const reqId = ++dynamicActionsReqIdRef.current
+          setDynamicContextActions((prev) => (prev && prev.path === '' ? prev : null))
+          void onLoadNodeContextActions(rootTreeNode)
+            .then((actions) => {
+              if (dynamicActionsReqIdRef.current !== reqId) return
+              setDynamicContextActions({
+                path: '',
+                actions: Array.isArray(actions) ? actions : []
+              })
+            })
+            .catch(() => {
+              // Keep static root menu items if dynamic fetch fails.
+            })
+        }
       }}
     >
       <div className="sidebar-header">

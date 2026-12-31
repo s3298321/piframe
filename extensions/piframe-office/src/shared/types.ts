@@ -479,6 +479,49 @@ export interface ExtensionBackendFilesApi {
   ) => OfficeWriteResult
 }
 
+export interface VaultTreeNode {
+  path: string
+  name: string
+  kind: 'file' | 'folder'
+  extension: string
+  size?: number
+  mtimeMs?: number
+  badge?: string
+  protected?: boolean
+  contextActions?: FileTreeContextAction[]
+  children?: VaultTreeNode[]
+}
+
+export interface FileTreeContextAction {
+  id: string
+  label: string
+  icon?: string
+  separatorBefore?: boolean
+  checked?: boolean
+  disabled?: boolean
+  children?: FileTreeContextAction[]
+}
+
+export type FileLayerActionResult =
+  | { status: 'ok'; openPath?: string; renamePath?: string }
+  | { status: 'needs_auth'; mode: 'setup' | 'unlock'; reason?: string }
+  | { status: 'error'; message: string }
+
+export interface FileTreeContextActionProvider {
+  getContextActions: (
+    vaultPath: string,
+    node: VaultTreeNode
+  ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
+  getRootContextActions?: (
+    vaultPath: string
+  ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
+  runContextAction: (
+    vaultPath: string,
+    actionId: string,
+    logicalRelPath: string
+  ) => Promise<FileLayerActionResult> | FileLayerActionResult
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
@@ -486,6 +529,7 @@ export interface PiframeMainContext {
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
   files?: ExtensionBackendFilesApi
+  registerFileTreeContextActions?: (provider: FileTreeContextActionProvider) => () => void
 }
 
 export interface PiframeExtensionEvent {

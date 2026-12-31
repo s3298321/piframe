@@ -22,6 +22,7 @@ import {
 } from '../shared/spreadsheet-view-state'
 import type {
   DocumentWritePayload,
+  FileTreeContextAction,
   OfficeExportPdfResult,
   OfficeSaveCopyPayload,
   PiframeMainContext,
@@ -31,6 +32,7 @@ import { getFileExtension } from './vault/files'
 import {
   buildPrintableDocumentHtml,
   convertOfficeToModern,
+  createOfficeFileInFolder,
   defaultPdfExportPath,
   extractOfficePlainText,
   readOfficeFile,
@@ -44,7 +46,24 @@ import {
   buildPrintableSpreadsheetHtml,
   loadElectronModule
 } from './vault/office/pdf-export'
-import { normalizeRelPath, resolveVaultPath, VaultPathError } from './vault/paths'
+import {
+  isInsideReservedDir,
+  normalizeRelPath,
+  resolveVaultPath,
+  VaultPathError
+} from './vault/paths'
+
+const FILE_LAYER_LOCKED_MARKER = 'PIFRAME_FILE_LAYER_LOCKED:'
+
+const FOLDER_CREATE_CONTEXT_ACTIONS: FileTreeContextAction[] = [
+  { id: 'new-excel', label: 'New Excel document here', icon: 'table' },
+  { id: 'new-word', label: 'New Word document here', icon: 'fileText' }
+]
+
+const ROOT_CREATE_CONTEXT_ACTIONS: FileTreeContextAction[] = [
+  { id: 'new-excel', label: 'New Excel document', icon: 'table' },
+  { id: 'new-word', label: 'New Word document', icon: 'fileText' }
+]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -456,7 +475,54 @@ export function activate(ctx: PiframeMainContext): () => void {
     return { relPath: normalized, requestId, resolved }
   })
 
+  const unregisterContextActions = ctx.registerFileTreeContextActions?.({
+    getContextActions: (_vaultPath, node) => {
+      if (node.kind !== 'folder') return []
+      try {
+        const normalized = normalizeRelPath(node.path, { allowEmpty: true })
+        if (!normalized || isInsideReservedDir(normalized)) {
+          return []
+        }
+      } catch {
+        return []
+      }
+      return FOLDER_CREATE_CONTEXT_ACTIONS
+    },
+    getRootContextActions: () => ROOT_CREATE_CONTEXT_ACTIONS,
+    runContextAction: async (vaultPath, actionId, logicalRelPath) => {
+      const format =
+        actionId === 'new-excel' ? 'xlsx' : actionId === 'new-word' ? 'docx' : null
+      if (!format) {
+        return { status: 'error', message: `Unknown Office context action: ${actionId}` }
+      }
+      try {
+        const created = await createOfficeFileInFolder(
+          vaultPath,
+          logicalRelPath,
+          format,
+          ctx.files
+        )
+        return {
+          status: 'ok',
+          openPath: created.relPath,
+          renamePath: created.relPath
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (message.includes(FILE_LAYER_LOCKED_MARKER)) {
+          return {
+            status: 'needs_auth',
+            mode: 'unlock',
+            reason: message
+          }
+        }
+        return { status: 'error', message }
+      }
+    }
+  })
+
   return () => {
+    unregisterContextActions?.()
     // RPC handlers are cleaned up by PiframeExtensionManager on reload/dispose.
   }
 }
