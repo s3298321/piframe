@@ -37,6 +37,7 @@ export interface EvaluatorCallbacks {
   getSheetBounds: (sheetIdx: number) => SheetBounds
   resolveCell: (sheetIdx: number, row: number, col: number) => ScalarValue
   resolveDefinedName?: (name: string, sheetName: string | undefined) => EvalValue
+  resolveStructuredRef?: (tableName: string | undefined, spec: string) => EvalValue
   isRowHidden?: (sheetIdx: number, row: number, includeManualHidden: boolean) => boolean
   getCellFormula?: (sheetIdx: number, row: number, col: number) => string | undefined
   areaMatrixCache?: Map<string, ScalarValue[][]>
@@ -67,6 +68,9 @@ function buildEvalContext(callbacks: EvaluatorCallbacks): EvalContext {
     getSheetBounds: callbacks.getSheetBounds,
     resolveCell: callbacks.resolveCell,
     ...(callbacks.resolveDefinedName ? { resolveDefinedName: callbacks.resolveDefinedName } : {}),
+    ...(callbacks.resolveStructuredRef
+      ? { resolveStructuredRef: callbacks.resolveStructuredRef }
+      : {}),
     ...(callbacks.isRowHidden ? { isRowHidden: callbacks.isRowHidden } : {}),
     ...(callbacks.getCellFormula ? { getCellFormula: callbacks.getCellFormula } : {}),
     getLexicalBinding: (name: string): EvalValue | undefined => {
@@ -172,6 +176,12 @@ function evalNode(node: FormulaNode, ctx: EvalContext): EvalValue {
       }
       if (ctx.resolveDefinedName) {
         return ctx.resolveDefinedName(node.name, node.sheet)
+      }
+      throw makeError(FORMULA_ERRORS.NAME)
+    }
+    case 'structuredRef': {
+      if (ctx.resolveStructuredRef) {
+        return ctx.resolveStructuredRef(node.tableName, node.spec)
       }
       throw makeError(FORMULA_ERRORS.NAME)
     }

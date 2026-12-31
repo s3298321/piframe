@@ -198,3 +198,28 @@ export {
   type FormulaHighlightRef,
   type FormulaPickSpan
 } from './formula-editing'
+
+export {
+  TABLE_STYLE_PRESETS,
+  validateTableName,
+  generateDefaultTableName,
+  generateNextTableId,
+  getTableSections,
+  findTableAtCell,
+  findTableByName,
+  getSubtotalCodeForTotalsFunction,
+  escapeStructuredName,
+  unescapeStructuredName,
+  formatStructuredColRef,
+  buildTotalsRowFormula,
+  parseStructuredRefSpec,
+  resolveStructuredRefToRange,
+  resolveTableCellStyle,
+  rewriteStructuredRefsInFormula,
+  convertTableStructuredRefsToA1,
+  evaluateSheetFilterHiddenRows,
+  type TableStylePresetMeta,
+  type TableSections,
+  type StructuredRefItem,
+  type ParsedStructuredRefSpec
+} from './tables'

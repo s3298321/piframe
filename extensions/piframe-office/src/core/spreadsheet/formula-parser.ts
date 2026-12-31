@@ -42,6 +42,7 @@ type TokenKind =
   | 'colRef'
   | 'rowRef'
   | 'ident'
+  | 'structuredRef'
   | 'op'
   | 'lparen'
   | 'rparen'
@@ -57,6 +58,7 @@ interface Token {
   kind: TokenKind
   text: string
   endSheet?: string
+  spec?: string
   numValue?: number
   boolValue?: boolean
   row?: number
@@ -83,6 +85,31 @@ export function parseFormula(expression: string): FormulaNode {
   }
   astCache.set(expression, ast)
   return ast
+}
+
+function scanStructuredBracketSpec(
+  input: string,
+  openIdx: number
+): { spec: string; nextIdx: number } {
+  const len = input.length
+  let depth = 1
+  let j = openIdx + 1
+  while (j < len) {
+    const c = input[j]!
+    if (c === "'" && j + 1 < len) {
+      j += 2
+      continue
+    }
+    if (c === '[') depth++
+    else if (c === ']') {
+      depth--
+      if (depth === 0) {
+        return { spec: input.slice(openIdx + 1, j), nextIdx: j + 1 }
+      }
+    }
+    j++
+  }
+  throw makeError(FORMULA_ERRORS.ERROR)
 }
 
 function tokenizeFormula(input: string): Token[] {
@@ -273,6 +300,15 @@ function tokenizeFormula(input: string): Token[] {
       continue
     }
 
+    // Implicit structured reference: [@Price], [[#Headers],[Amount]]
+    if (ch === '[') {
+      const start = i
+      const scanned = scanStructuredBracketSpec(input, i)
+      i = scanned.nextIdx
+      pushTok({ kind: 'structuredRef', text: '', spec: scanned.spec, pos: start })
+      continue
+    }
+
     // Identifier, cell reference, anchored col/row reference, boolean, or unquoted sheet/3D prefix
     const startChar = readCodePointStr(input, i)
     if (isIdentStart(startChar)) {
@@ -317,6 +353,14 @@ function tokenizeFormula(input: string): Token[] {
       // If immediately followed by '(', it is ALWAYS a function call identifier (e.g. LOG10(, TRUE() )
       if (i < len && input[i] === '(') {
         pushTok({ kind: 'ident', text: raw, pos: start })
+        continue
+      }
+
+      // If immediately followed by '[', it is a table-qualified structured reference (e.g. Sales[Amount])
+      if (i < len && input[i] === '[') {
+        const scanned = scanStructuredBracketSpec(input, i)
+        i = scanned.nextIdx
+        pushTok({ kind: 'structuredRef', text: raw, spec: scanned.spec, pos: start })
         continue
       }
 
@@ -589,6 +633,15 @@ class FormulaParser {
       return this.parseSheetTarget(tok.text, tok.endSheet)
     }
 
+    if (tok.kind === 'structuredRef') {
+      this.consume()
+      return {
+        type: 'structuredRef',
+        ...(tok.text ? { tableName: tok.text } : {}),
+        spec: tok.spec ?? ''
+      }
+    }
+
     // Identifier or function call
     if (tok.kind === 'ident') {
       this.consume()
@@ -781,6 +834,7 @@ function canStartIntersectOperand(tok: Token): boolean {
     tok.kind === 'sheet' ||
     tok.kind === 'sheetRange' ||
     tok.kind === 'ident' ||
+    tok.kind === 'structuredRef' ||
     tok.kind === 'lparen'
   )
 }
@@ -794,6 +848,7 @@ function isRefProducingNode(node: FormulaNode): boolean {
     node.type === 'intersect' ||
     node.type === 'union' ||
     node.type === 'name' ||
+    node.type === 'structuredRef' ||
     node.type === 'call'
   )
 }

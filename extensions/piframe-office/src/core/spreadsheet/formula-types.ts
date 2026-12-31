@@ -117,6 +117,7 @@ export type FormulaNode =
   | { type: 'error'; code: FormulaErrorCode }
   | { type: 'empty' }
   | { type: 'name'; name: string; sheet?: string }
+  | { type: 'structuredRef'; tableName?: string; spec: string }
   | { type: 'cell'; sheet?: string; sheetEnd?: string; row: number; col: number }
   | { type: 'colRef'; sheet?: string; sheetEnd?: string; col: number }
   | { type: 'rowRef'; sheet?: string; sheetEnd?: string; row: number }
@@ -145,6 +146,7 @@ export interface EvalContext {
   getSheetBounds(sheetIdx: number): SheetBounds
   resolveCell(sheetIdx: number, row: number, col: number): ScalarValue
   resolveDefinedName?(name: string, sheetName: string | undefined): EvalValue
+  resolveStructuredRef?(tableName: string | undefined, spec: string): EvalValue
   getLexicalBinding?(name: string): EvalValue | undefined
   withLexicalBinding?<T>(name: string, value: EvalValue, fn: () => T): T
   withArrayMode?<T>(enabled: boolean, fn: () => T): T

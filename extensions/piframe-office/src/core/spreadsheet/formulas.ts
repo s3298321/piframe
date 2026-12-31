@@ -35,6 +35,12 @@ import {
   isExcelDateFormat
 } from './numfmt'
 import { formatCellRef, parseCellRef } from './refs'
+import {
+  evaluateSheetFilterHiddenRows,
+  findTableByName,
+  getTableSections,
+  resolveStructuredRefToRange
+} from './tables'
 
 export const CYCLE_ERROR_CODE = FORMULA_ERRORS.CYCLE
 export type { NumberFormatOptions }
@@ -163,14 +169,47 @@ function createWorkbookEvalRuntime(
     return found !== undefined ? found : -1
   }
 
+  const filterHiddenRowSets = workbook.sheets.map((sheet) =>
+    evaluateSheetFilterHiddenRows(sheet)
+  )
+
   function isRowHidden(sheetIdx: number, row: number, includeManualHidden: boolean): boolean {
     const set = hiddenRowSets[sheetIdx]
     if (!set || !set.has(row)) return false
     if (includeManualHidden) return true
-    const sheet = workbook.sheets[sheetIdx]
-    const af = sheet?.autoFilter
-    if (!af || Object.keys(af.columns).length === 0) return false
-    return row > af.range.startRow && row <= af.range.endRow
+    return filterHiddenRowSets[sheetIdx]?.has(row) ?? false
+  }
+
+  function resolveStructuredRef(
+    callerSheetIdx: number,
+    callerRow: number,
+    callerCol: number,
+    tableName: string | undefined,
+    spec: string
+  ): EvalValue {
+    const resolved = resolveStructuredRefToRange(
+      workbook,
+      tableName,
+      spec,
+      callerSheetIdx,
+      callerRow,
+      callerCol
+    )
+    if ('error' in resolved) {
+      throw makeError(resolved.error)
+    }
+    return {
+      kind: 'ref',
+      areas: [
+        {
+          sheetIdx: resolved.sheetIndex,
+          fromRow: resolved.range.startRow,
+          fromCol: resolved.range.startCol,
+          toRow: resolved.range.endRow,
+          toCol: resolved.range.endCol
+        }
+      ]
+    }
   }
 
   function getCellFormula(sheetIdx: number, row: number, col: number): string | undefined {
@@ -198,7 +237,27 @@ function createWorkbookEvalRuntime(
       if (!matched) throw makeError(FORMULA_ERRORS.NAME)
     } else {
       matched = sheetDefinedNames.get(callerSheetIdx)?.get(lower) ?? workbookDefinedNames.get(lower)
-      if (!matched) throw makeError(FORMULA_ERRORS.NAME)
+      if (!matched) {
+        // Excel allows bare TableName (e.g. =ROWS(Sales)) to resolve to TableName[#Data]
+        const foundTable = findTableByName(workbook, name)
+        if (foundTable) {
+          const sections = getTableSections(foundTable.table)
+          if (!sections.dataRange) throw makeError(FORMULA_ERRORS.REF)
+          return {
+            kind: 'ref',
+            areas: [
+              {
+                sheetIdx: foundTable.sheetIndex,
+                fromRow: sections.dataRange.startRow,
+                fromCol: sections.dataRange.startCol,
+                toRow: sections.dataRange.endRow,
+                toCol: sections.dataRange.endCol
+              }
+            ]
+          }
+        }
+        throw makeError(FORMULA_ERRORS.NAME)
+      }
     }
 
     const scopeKey = `${matched.localSheetId ?? 'wb'}:${lower}`
@@ -226,6 +285,8 @@ function createWorkbookEvalRuntime(
         resolveCell: (sIdx, r, c) => resolveCellForFormula(sIdx, r, c, depth + 2),
         resolveDefinedName: (n, sn) =>
           resolveDefinedName(evalSheetIdx, callerRow, callerCol, n, sn, depth + 1),
+        resolveStructuredRef: (tn, sp) =>
+          resolveStructuredRef(evalSheetIdx, callerRow, callerCol, tn, sp),
         isRowHidden,
         getCellFormula,
         areaMatrixCache
@@ -298,6 +359,7 @@ function createWorkbookEvalRuntime(
         resolveCell: (targetSheetIdx, r, c) =>
           resolveCellForFormula(targetSheetIdx, r, c, depth + 1),
         resolveDefinedName: (n, sn) => resolveDefinedName(sheetIdx, row, col, n, sn, depth + 1),
+        resolveStructuredRef: (tn, sp) => resolveStructuredRef(sheetIdx, row, col, tn, sp),
         isRowHidden,
         getCellFormula,
         areaMatrixCache
@@ -338,6 +400,7 @@ function createWorkbookEvalRuntime(
       getSheetBounds: (idx) => sheetBounds[idx] ?? { maxRow: 0, maxCol: 0 },
       resolveCell: (sIdx, r, c) => resolveCellForFormula(sIdx, r, c, 1),
       resolveDefinedName: (n, sn) => resolveDefinedName(sheetIdx, row, col, n, sn, 1),
+      resolveStructuredRef: (tn, sp) => resolveStructuredRef(sheetIdx, row, col, tn, sp),
       isRowHidden,
       getCellFormula,
       areaMatrixCache

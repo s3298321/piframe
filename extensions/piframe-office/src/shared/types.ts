@@ -363,6 +363,71 @@ export interface SpreadsheetFreezePane {
   cols: number
 }
 
+export type SpreadsheetTableTotalsFunction =
+  | 'none'
+  | 'average'
+  | 'count'
+  | 'countNums'
+  | 'max'
+  | 'min'
+  | 'stdDev'
+  | 'sum'
+  | 'var'
+  | 'custom'
+
+export interface SpreadsheetTableColumn {
+  /** Positive integer column ID unique within the table (OOXML `tableColumn/@id`). */
+  id: number
+  /** Column header name (unique case-insensitively within the table). */
+  name: string
+  /** Built-in Totals Row aggregation function (maps to SUBTOTAL 101..111). */
+  totalsRowFunction?: SpreadsheetTableTotalsFunction
+  /** Static label shown in Totals Row when `totalsRowFunction` is `'none'` or omitted. */
+  totalsRowLabel?: string
+  /** Custom Totals Row formula (without leading `=`) when `totalsRowFunction === 'custom'`. */
+  totalsRowFormula?: string
+  /** Calculated column formula (without leading `=`) auto-filled across data rows. */
+  calculatedColumnFormula?: string
+  /** Preserved unmodeled OOXML attributes on `<tableColumn>`. */
+  ooxmlAttrs?: Record<string, string>
+}
+
+export interface SpreadsheetTableStyleInfo {
+  /** Excel built-in style name (e.g. `"TableStyleMedium2"`, `"TableStyleLight9"`, `"None"`). */
+  name: string
+  showFirstColumn: boolean
+  showLastColumn: boolean
+  showRowStripes: boolean
+  showColumnStripes: boolean
+}
+
+export interface SpreadsheetTable {
+  /** Positive integer table ID unique across the workbook (OOXML `table/@id`). */
+  id: number
+  /** Internal table name (OOXML `table/@name`, matches `displayName`). */
+  name: string
+  /** Display name referenced in structured formulas (OOXML `table/@displayName`). */
+  displayName: string
+  /** Full 0-based inclusive table range including header row (if present) and totals row (if shown). */
+  range: SpreadsheetMergeRange
+  /** Number of header rows (0 or 1; default 1). */
+  headerRowCount: number
+  /** Number of totals rows currently shown (0 or 1; default 0). */
+  totalsRowCount: number
+  /** Whether the totals row has ever been shown (OOXML `totalsRowShown`). */
+  totalsRowShown?: boolean
+  /** Ordered column descriptors matching `range.startCol..range.endCol`. */
+  columns: SpreadsheetTableColumn[]
+  /** Table visual style preset and stripe/emphasis flags. */
+  style: SpreadsheetTableStyleInfo
+  /** Whether AutoFilter dropdown buttons appear on the header row. */
+  showFilterButton: boolean
+  /** Optional table-scoped AutoFilter column filters & sort state. */
+  autoFilter?: SpreadsheetAutoFilter
+  /** Preserved unmodeled OOXML attributes on `<table>`. */
+  ooxmlAttrs?: Record<string, string>
+}
+
 export interface SpreadsheetSheetData {
   name: string
   /** Cells keyed by A1 address (e.g. "A1"). */
@@ -384,6 +449,8 @@ export interface SpreadsheetSheetData {
   dataValidations?: SpreadsheetDataValidationRule[]
   /** Active Excel Conditional Formatting rules on this sheet (sorted by priority). */
   conditionalFormats?: SpreadsheetConditionalFormatRule[]
+  /** Native Excel Tables (`<tableParts>`) on this sheet. */
+  tables?: SpreadsheetTable[]
 }
 
 export interface SpreadsheetDefinedName {
