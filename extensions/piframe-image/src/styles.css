@@ -1,0 +1,121 @@
+/* piframe-image domain styles — raster image stage, backdrops, zoom input, and metadata readout.
+   Generic chrome (toolbar, buttons, inputs, loading/state cards, tooltips) is provided by @piframe/ui (.pf-*). */
+
+.piframe-image-root {
+  background: var(--text-editor-bg, #131313);
+}
+
+.piframe-image-root[data-appearance='dark'] {
+  color-scheme: dark;
+  --image-backdrop: var(--text-editor-bg, #131313);
+  --image-checker-a: #252529;
+  --image-checker-b: #1c1c20;
+  --image-frame-shadow: 0 2px 14px rgb(0 0 0 / 0.36);
+}
+
+.piframe-image-root[data-appearance='light'] {
+  color-scheme: light;
+  --image-backdrop: var(--text-editor-bg, #f6f4f0);
+  --image-checker-a: #f0efec;
+  --image-checker-b: #e2e0dc;
+  --image-frame-shadow: 0 2px 12px rgb(0 0 0 / 0.14);
+}
+
+/* ---------- compact zoom & metadata readout ---------- */
+.piframe-image-root .image-zoom-value {
+  font-variant-numeric: tabular-nums;
+  min-width: 3.4rem;
+}
+
+.piframe-image-root .image-zoom-input {
+  width: 52px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.piframe-image-root .image-meta {
+  color: var(--muted, #9a9a9e);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+  user-select: none;
+  white-space: nowrap;
+}
+
+/* ---------- viewport & stage ---------- */
+.piframe-image-root .image-view {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.piframe-image-root .image-scroll {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  background: var(--image-backdrop, var(--text-editor-bg, #131313));
+}
+
+.piframe-image-root .image-scroll.pannable {
+  cursor: grab;
+}
+
+.piframe-image-root .image-scroll.panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.piframe-image-root .image-stage {
+  margin: auto;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.piframe-image-root .image-canvas-frame {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--border, #393940);
+  box-shadow: var(--image-frame-shadow, 0 2px 14px rgb(0 0 0 / 0.3));
+  overflow: hidden;
+}
+
+.piframe-image-root .image-canvas-frame[data-backdrop='checkerboard'] {
+  background-color: var(--image-checker-b, #1c1c20);
+  background-image:
+    linear-gradient(45deg, var(--image-checker-a, #252529) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--image-checker-a, #252529) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--image-checker-a, #252529) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--image-checker-a, #252529) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+}
+
+.piframe-image-root .image-canvas-frame[data-backdrop='light'] {
+  background: #ffffff;
+}
+
+.piframe-image-root .image-canvas-frame[data-backdrop='dark'] {
+  background: #18181b;
+}
+
+.piframe-image-root .image-preview-img {
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+  max-width: none;
+  max-height: none;
+}
