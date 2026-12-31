@@ -386,9 +386,25 @@ export interface SpreadsheetSheetData {
   conditionalFormats?: SpreadsheetConditionalFormatRule[]
 }
 
+export interface SpreadsheetDefinedName {
+  /** Defined name identifier (preserves original casing; lookup is case-insensitive). */
+  name: string
+  /** Formula expression WITHOUT a leading '=' (e.g. "Sheet1!$A$1:$A$10", "0.085"). */
+  formula: string
+  /** 0-based sheet index for sheet-scoped names; undefined means workbook-scoped. */
+  localSheetId?: number
+  /** Optional user comment stored in OOXML `comment` attribute. */
+  comment?: string
+  /** Hidden from UI (used by Excel for `_xlnm.*` built-ins and user-hidden names). */
+  hidden?: boolean
+  /** Preserved unmodeled OOXML attributes (e.g. `publishToServer`, `description`, `functionGroupId`). */
+  ooxmlAttrs?: Record<string, string>
+}
+
 export interface SpreadsheetWorkbookData {
   sheets: SpreadsheetSheetData[]
   activeSheetIndex?: number
+  definedNames?: SpreadsheetDefinedName[]
 }
 
 export interface BinaryWarningResult {

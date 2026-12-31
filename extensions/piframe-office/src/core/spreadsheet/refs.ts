@@ -217,7 +217,12 @@ export function formatSqref(ranges: readonly CellRange[]): string {
 
 /** Format a sheet name prefix for formulas, quoting names with spaces or special characters. */
 export function formatSheetPrefix(sheetName: string): string {
-  if (SIMPLE_SHEET_NAME_RE.test(sheetName) && parseCellRef(sheetName) === null) {
+  const parsedAsCell = parseCellRef(sheetName)
+  const collidesWithCellRef =
+    parsedAsCell !== null &&
+    parsedAsCell.col <= EXCEL_MAX_COL &&
+    parsedAsCell.row <= EXCEL_MAX_ROW
+  if (SIMPLE_SHEET_NAME_RE.test(sheetName) && !collidesWithCellRef) {
     return `${sheetName}!`
   }
   return `'${sheetName.replace(/'/g, "''")}'!`

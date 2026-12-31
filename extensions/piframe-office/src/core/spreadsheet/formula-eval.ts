@@ -36,6 +36,9 @@ export interface EvaluatorCallbacks {
   resolveSheetIndex: (sheetName: string | undefined) => number
   getSheetBounds: (sheetIdx: number) => SheetBounds
   resolveCell: (sheetIdx: number, row: number, col: number) => ScalarValue
+  resolveDefinedName?: (name: string, sheetName: string | undefined) => EvalValue
+  isRowHidden?: (sheetIdx: number, row: number, includeManualHidden: boolean) => boolean
+  getCellFormula?: (sheetIdx: number, row: number, col: number) => string | undefined
   areaMatrixCache?: Map<string, ScalarValue[][]>
 }
 
@@ -47,14 +50,9 @@ export interface FormulaAstEvalResult {
   ) => { sheetIdx: number; fromRow: number; fromCol: number; toRow: number; toCol: number } | null
 }
 
-/**
- * Evaluate a parsed formula AST and return both the raw EvalValue (preserving `ref`/`array`
- * results for range consumers like Data Validation) and its resolved scalar value.
- */
-export function evaluateFormulaAstValue(
-  ast: FormulaNode,
-  callbacks: EvaluatorCallbacks
-): FormulaAstEvalResult {
+function buildEvalContext(callbacks: EvaluatorCallbacks): EvalContext {
+  const lexicalStack: Array<{ key: string; value: EvalValue }> = []
+
   const ctx: EvalContext = {
     sheetIdx: callbacks.sheetIdx,
     row: callbacks.row,
@@ -64,11 +62,47 @@ export function evaluateFormulaAstValue(
     resolveSheetIndex: callbacks.resolveSheetIndex,
     getSheetBounds: callbacks.getSheetBounds,
     resolveCell: callbacks.resolveCell,
+    ...(callbacks.resolveDefinedName ? { resolveDefinedName: callbacks.resolveDefinedName } : {}),
+    ...(callbacks.isRowHidden ? { isRowHidden: callbacks.isRowHidden } : {}),
+    ...(callbacks.getCellFormula ? { getCellFormula: callbacks.getCellFormula } : {}),
+    getLexicalBinding: (name: string): EvalValue | undefined => {
+      const lower = name.toLowerCase()
+      for (let i = lexicalStack.length - 1; i >= 0; i--) {
+        if (lexicalStack[i]!.key === lower) return lexicalStack[i]!.value
+      }
+      return undefined
+    },
+    withLexicalBinding: <T>(name: string, value: EvalValue, fn: () => T): T => {
+      lexicalStack.push({ key: name.toLowerCase(), value })
+      try {
+        return fn()
+      } finally {
+        lexicalStack.pop()
+      }
+    },
     evaluateNode: (node) => evalNode(node, ctx),
     resolveToScalar: (val) => resolveEvalToScalar(val, ctx),
     resolveAreaToMatrix: (area) => materializeArea(area, ctx, callbacks.areaMatrixCache),
     resolveAreaBounds: (area) => resolveBounds(area, ctx)
   }
+  return ctx
+}
+
+/** Evaluate a parsed formula AST and return its raw EvalValue without scalar collapse. */
+export function evaluateFormulaAstRaw(ast: FormulaNode, callbacks: EvaluatorCallbacks): EvalValue {
+  const ctx = buildEvalContext(callbacks)
+  return evalNode(ast, ctx)
+}
+
+/**
+ * Evaluate a parsed formula AST and return both the raw EvalValue (preserving `ref`/`array`
+ * results for range consumers like Data Validation) and its resolved scalar value.
+ */
+export function evaluateFormulaAstValue(
+  ast: FormulaNode,
+  callbacks: EvaluatorCallbacks
+): FormulaAstEvalResult {
+  const ctx = buildEvalContext(callbacks)
 
   const value = evalNode(ast, ctx)
   let scalar: ScalarValue
@@ -101,21 +135,7 @@ export function evaluateFormulaAstValue(
 
 /** Evaluate a parsed formula AST in the given cell/workbook context. */
 export function evaluateFormulaAst(ast: FormulaNode, callbacks: EvaluatorCallbacks): ScalarValue {
-  const ctx: EvalContext = {
-    sheetIdx: callbacks.sheetIdx,
-    row: callbacks.row,
-    col: callbacks.col,
-    depth: callbacks.depth,
-    maxRangeCells: callbacks.maxRangeCells,
-    resolveSheetIndex: callbacks.resolveSheetIndex,
-    getSheetBounds: callbacks.getSheetBounds,
-    resolveCell: callbacks.resolveCell,
-    evaluateNode: (node) => evalNode(node, ctx),
-    resolveToScalar: (val) => resolveEvalToScalar(val, ctx),
-    resolveAreaToMatrix: (area) => materializeArea(area, ctx, callbacks.areaMatrixCache),
-    resolveAreaBounds: (area) => resolveBounds(area, ctx)
-  }
-
+  const ctx = buildEvalContext(callbacks)
   const raw = evalNode(ast, ctx)
   return resolveEvalToScalar(raw, ctx)
 }
@@ -132,55 +152,59 @@ function evalNode(node: FormulaNode, ctx: EvalContext): EvalValue {
       return makeError(node.code)
     case 'empty':
       return OMITTED_VALUE
-    case 'name':
+    case 'name': {
+      if (node.sheet === undefined && ctx.getLexicalBinding) {
+        const bound = ctx.getLexicalBinding(node.name)
+        if (bound !== undefined) return bound
+      }
+      if (ctx.resolveDefinedName) {
+        return ctx.resolveDefinedName(node.name, node.sheet)
+      }
       throw makeError(FORMULA_ERRORS.NAME)
+    }
     case 'cell': {
-      const sheetIdx = resolveNodeSheet(node.sheet, ctx)
+      const sheetIndices = resolveNodeSheetIndices(node.sheet, node.sheetEnd, ctx)
       return {
         kind: 'ref',
-        areas: [
-          {
-            sheetIdx,
-            fromRow: node.row,
-            fromCol: node.col,
-            toRow: node.row,
-            toCol: node.col
-          }
-        ]
+        areas: sheetIndices.map((sheetIdx) => ({
+          sheetIdx,
+          fromRow: node.row,
+          fromCol: node.col,
+          toRow: node.row,
+          toCol: node.col
+        }))
       }
     }
     case 'colRef': {
-      const sheetIdx = resolveNodeSheet(node.sheet, ctx)
+      const sheetIndices = resolveNodeSheetIndices(node.sheet, node.sheetEnd, ctx)
       return {
         kind: 'ref',
-        areas: [
-          {
-            sheetIdx,
-            fromRow: null,
-            fromCol: node.col,
-            toRow: null,
-            toCol: node.col
-          }
-        ]
+        areas: sheetIndices.map((sheetIdx) => ({
+          sheetIdx,
+          fromRow: null,
+          fromCol: node.col,
+          toRow: null,
+          toCol: node.col
+        }))
       }
     }
     case 'rowRef': {
-      const sheetIdx = resolveNodeSheet(node.sheet, ctx)
+      const sheetIndices = resolveNodeSheetIndices(node.sheet, node.sheetEnd, ctx)
       return {
         kind: 'ref',
-        areas: [
-          {
-            sheetIdx,
-            fromRow: node.row,
-            fromCol: null,
-            toRow: node.row,
-            toCol: null
-          }
-        ]
+        areas: sheetIndices.map((sheetIdx) => ({
+          sheetIdx,
+          fromRow: node.row,
+          fromCol: null,
+          toRow: node.row,
+          toCol: null
+        }))
       }
     }
     case 'range':
       return evalRange(node.left, node.right, ctx)
+    case 'intersect':
+      return evalIntersect(node.left, node.right, ctx)
     case 'union':
       return evalUnion(node.items, ctx)
     case 'array': {
@@ -215,20 +239,54 @@ function evalNode(node: FormulaNode, ctx: EvalContext): EvalValue {
   }
 }
 
-function resolveNodeSheet(sheetName: string | undefined, ctx: EvalContext): number {
-  const idx = ctx.resolveSheetIndex(sheetName)
-  if (idx < 0) throw makeError(FORMULA_ERRORS.REF)
-  return idx
+function resolveNodeSheetIndices(
+  sheetName: string | undefined,
+  sheetEnd: string | undefined,
+  ctx: EvalContext
+): number[] {
+  if (sheetEnd !== undefined) {
+    const s0 = ctx.resolveSheetIndex(sheetName)
+    const s1 = ctx.resolveSheetIndex(sheetEnd)
+    if (s0 < 0 || s1 < 0) throw makeError(FORMULA_ERRORS.REF)
+    const lo = Math.min(s0, s1)
+    const hi = Math.max(s0, s1)
+    const out: number[] = []
+    for (let i = lo; i <= hi; i++) out.push(i)
+    return out
+  }
+
+  const direct = ctx.resolveSheetIndex(sheetName)
+  if (direct >= 0) return [direct]
+
+  // Quoted 3D sheet range: 'Q1 Sales:Q3 Sales'!B2
+  if (sheetName !== undefined && sheetName.includes(':')) {
+    let colonPos = sheetName.indexOf(':')
+    while (colonPos > 0 && colonPos < sheetName.length - 1) {
+      const leftName = sheetName.slice(0, colonPos)
+      const rightName = sheetName.slice(colonPos + 1)
+      const s0 = ctx.resolveSheetIndex(leftName)
+      const s1 = ctx.resolveSheetIndex(rightName)
+      if (s0 >= 0 && s1 >= 0) {
+        const lo = Math.min(s0, s1)
+        const hi = Math.max(s0, s1)
+        const out: number[] = []
+        for (let i = lo; i <= hi; i++) out.push(i)
+        return out
+      }
+      colonPos = sheetName.indexOf(':', colonPos + 1)
+    }
+  }
+
+  throw makeError(FORMULA_ERRORS.REF)
 }
 
 function evalRange(leftNode: FormulaNode, rightNode: FormulaNode, ctx: EvalContext): EvalValue {
   const leftVal = evalNode(leftNode, ctx)
-  if (!isRefValue(leftVal) || leftVal.areas.length !== 1) {
+  if (!isRefValue(leftVal) || leftVal.areas.length === 0) {
     throw makeError(FORMULA_ERRORS.VALUE)
   }
-  const leftArea = leftVal.areas[0]!
 
-  // In Excel, `Sheet2!A1:B5` applies Sheet2 to both endpoints when the right endpoint has no sheet prefix.
+  // In Excel, `Sheet2!A1:B5` and `Q1:Q3!A1:B5` apply the left sheet(s) to both endpoints when the right endpoint has no sheet prefix.
   const rightHasExplicitSheet =
     (rightNode.type === 'cell' || rightNode.type === 'colRef' || rightNode.type === 'rowRef') &&
     rightNode.sheet !== undefined
@@ -239,31 +297,64 @@ function evalRange(leftNode: FormulaNode, rightNode: FormulaNode, ctx: EvalConte
   }
   const rightArea = rightVal.areas[0]!
 
-  if (rightHasExplicitSheet && rightArea.sheetIdx !== leftArea.sheetIdx) {
-    throw makeError(FORMULA_ERRORS.REF)
+  if (rightHasExplicitSheet) {
+    if (leftVal.areas.length !== 1 || rightArea.sheetIdx !== leftVal.areas[0]!.sheetIdx) {
+      throw makeError(FORMULA_ERRORS.REF)
+    }
   }
 
-  const fromRow =
-    leftArea.fromRow !== null && rightArea.fromRow !== null
-      ? Math.min(leftArea.fromRow, rightArea.fromRow)
-      : null
-  const toRow =
-    leftArea.toRow !== null && rightArea.toRow !== null
-      ? Math.max(leftArea.toRow, rightArea.toRow)
-      : null
-  const fromCol =
-    leftArea.fromCol !== null && rightArea.fromCol !== null
-      ? Math.min(leftArea.fromCol, rightArea.fromCol)
-      : null
-  const toCol =
-    leftArea.toCol !== null && rightArea.toCol !== null
-      ? Math.max(leftArea.toCol, rightArea.toCol)
-      : null
+  const areas: RangeArea[] = leftVal.areas.map((leftArea) => {
+    const fromRow =
+      leftArea.fromRow !== null && rightArea.fromRow !== null
+        ? Math.min(leftArea.fromRow, rightArea.fromRow)
+        : null
+    const toRow =
+      leftArea.toRow !== null && rightArea.toRow !== null
+        ? Math.max(leftArea.toRow, rightArea.toRow)
+        : null
+    const fromCol =
+      leftArea.fromCol !== null && rightArea.fromCol !== null
+        ? Math.min(leftArea.fromCol, rightArea.fromCol)
+        : null
+    const toCol =
+      leftArea.toCol !== null && rightArea.toCol !== null
+        ? Math.max(leftArea.toCol, rightArea.toCol)
+        : null
+    return { sheetIdx: leftArea.sheetIdx, fromRow, fromCol, toRow, toCol }
+  })
 
-  return {
-    kind: 'ref',
-    areas: [{ sheetIdx: leftArea.sheetIdx, fromRow, fromCol, toRow, toCol }]
+  return { kind: 'ref', areas }
+}
+
+function evalIntersect(leftNode: FormulaNode, rightNode: FormulaNode, ctx: EvalContext): EvalValue {
+  const leftVal = evalNode(leftNode, ctx)
+  const rightVal = evalNode(rightNode, ctx)
+  if (!isRefValue(leftVal) || !isRefValue(rightVal)) {
+    throw makeError(FORMULA_ERRORS.VALUE)
   }
+
+  const areas: RangeArea[] = []
+  for (const la of leftVal.areas) {
+    const lb = resolveBounds(la, ctx)
+    if (!lb) continue
+    for (const ra of rightVal.areas) {
+      if (ra.sheetIdx !== lb.sheetIdx) continue
+      const rb = resolveBounds(ra, ctx)
+      if (!rb) continue
+      const fromRow = Math.max(lb.fromRow, rb.fromRow)
+      const toRow = Math.min(lb.toRow, rb.toRow)
+      const fromCol = Math.max(lb.fromCol, rb.fromCol)
+      const toCol = Math.min(lb.toCol, rb.toCol)
+      if (fromRow <= toRow && fromCol <= toCol) {
+        areas.push({ sheetIdx: lb.sheetIdx, fromRow, fromCol, toRow, toCol })
+      }
+    }
+  }
+
+  if (areas.length === 0) {
+    throw makeError(FORMULA_ERRORS.NULL)
+  }
+  return { kind: 'ref', areas }
 }
 
 function evalUnion(items: readonly FormulaNode[], ctx: EvalContext): EvalValue {
