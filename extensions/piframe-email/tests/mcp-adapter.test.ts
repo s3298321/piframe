@@ -400,6 +400,45 @@ describe('presets', () => {
       body: { contentType: 'Text', content: 'Plain text body' }
     })
   })
+
+  it('enforces strict text/plain for outgoing emails and returns metaExecuteTool: null when absent', () => {
+    const gmailArgs = buildEmailSchemaMappedArgs(
+      'sendEmail',
+      {
+        type: 'object',
+        properties: {
+          user_id: { type: 'string' },
+          recipient_email: { type: 'string' },
+          subject: { type: 'string' },
+          html_body: { type: 'string' },
+          is_html: { type: 'boolean' }
+        }
+      },
+      {
+        to: [{ email: 'alice@example.com' }],
+        subject: 'Plain only',
+        body: 'Hello plain'
+      }
+    )
+    expect(gmailArgs.is_html).toBe(false)
+    expect('html_body' in gmailArgs).toBe(false)
+
+    const graphArgs = buildEmailSchemaMappedArgs(
+      'sendEmail',
+      OUTLOOK_TOOLS.find((t) => t.name === 'OUTLOOK_SEND_EMAIL')!.inputSchema,
+      {
+        to: [{ email: 'alice@example.com' }],
+        subject: 'Plain only',
+        body: 'Hello plain'
+      }
+    )
+    expect(graphArgs.body).toEqual({ contentType: 'Text', content: 'Hello plain' })
+
+    const missingMeta = resolveEmailPresetTools('composio-tool-router', [
+      { name: 'COMPOSIO_SEARCH_TOOLS', inputSchema: {} }
+    ])
+    expect(missingMeta.metaExecuteTool).toBeNull()
+  })
 })
 
 describe('Gmail direct (composio-gmail)', () => {
@@ -1494,5 +1533,94 @@ describe('Two-layer auth detection and false-positive immunity', () => {
         })
       ])
     )
+  })
+
+  it('preserves discoveredToolkits and auto-selected toolkit on probe() when Tool Router requires auth', async () => {
+    const { mcp } = createMockMcp(makeToolRouterTools(), () =>
+      jsonResult({
+        successful: true,
+        data: {
+          toolkit_connection_statuses: [
+            {
+              toolkit: 'gmail',
+              has_active_connection: false,
+              status: 'not_connected',
+              connect_url: 'https://composio.dev/auth/gmail'
+            }
+          ],
+          tool_schemas: {
+            GMAIL_FETCH_EMAILS: {
+              input_schema: { type: 'object', properties: { user_id: { type: 'string' } } }
+            }
+          }
+        }
+      })
+    )
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio-router',
+      preset: 'composio-tool-router'
+    })
+    const probe = await adapter.probe()
+    expect(probe.ok).toBe(false)
+    expect(probe.needsAuth).toBe(true)
+    expect(probe.authLayer).toBe('toolkit')
+    expect(probe.toolkit).toBe('gmail')
+    expect(probe.connectUrl).toBe('https://composio.dev/auth/gmail')
+    expect(probe.discoveredToolkits).toEqual([
+      expect.objectContaining({
+        toolkit: 'gmail',
+        connected: false,
+        connectUrl: 'https://composio.dev/auth/gmail'
+      })
+    ])
+  })
+
+  it('matches underscored multi-word toolkit prefixes without creating phantom duplicates', async () => {
+    const { mcp } = createMockMcp(makeToolRouterTools(), (_server, toolName) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session_id: 'sess_ym',
+            toolkit_connection_statuses: [
+              { toolkit: 'yahoo_mail', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              YAHOO_MAIL_LIST_EMAILS: {
+                input_schema: { type: 'object', properties: { limit: { type: 'number' } } }
+              },
+              YAHOO_MAIL_SEND_EMAIL: {
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    to: { type: 'string' },
+                    subject: { type: 'string' },
+                    body: { type: 'string' }
+                  }
+                }
+              }
+            }
+          }
+        })
+      }
+      return jsonResult({
+        successful: true,
+        data: { results: [{ response: { successful: true, data: { emails: [] } } }] }
+      })
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio-router',
+      preset: 'composio-tool-router'
+    })
+    const probe = await adapter.probe()
+    expect(probe.ok).toBe(true)
+    expect(probe.toolkit).toBe('yahoo_mail')
+    expect(probe.discoveredToolkits?.map((t) => t.toolkit)).toEqual(['yahoo_mail'])
+    expect(probe.matchedTools.listMessages).toBe('YAHOO_MAIL_LIST_EMAILS')
+    expect(probe.matchedTools.sendEmail).toBe('YAHOO_MAIL_SEND_EMAIL')
   })
 })

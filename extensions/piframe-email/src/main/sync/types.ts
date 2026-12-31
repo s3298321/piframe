@@ -73,7 +73,6 @@ export interface SendEmailPayload {
   bcc?: EmailAddress[]
   subject: string
   body: string
-  htmlBody?: string
   threadId?: string
   remoteThreadId?: string
   replyToMessageId?: string

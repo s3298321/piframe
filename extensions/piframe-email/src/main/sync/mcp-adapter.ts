@@ -637,8 +637,13 @@ function buildDiscoveredToolkits(
       emailToolkits.set(entry.toolkit, entry)
     }
   }
+  const knownPrefixes = [...statusMap.keys()].sort((a, b) => b.length - a.length)
   for (const slug of innerSlugs) {
-    const tk = extractToolkitFromSlug(slug)
+    const upperSlug = slug.toUpperCase()
+    const matchedKnown = knownPrefixes.find((prefix) =>
+      upperSlug.startsWith(`${prefix.toUpperCase()}_`)
+    )
+    const tk = matchedKnown ?? extractToolkitFromSlug(slug)
     if (!tk || emailToolkits.has(tk)) continue
     if (isEmailToolkitSlug(tk, innerSlugs)) {
       emailToolkits.set(tk, statusMap.get(tk) ?? { toolkit: tk, connected: true })
@@ -1156,7 +1161,11 @@ export function createMcpEmailSyncAdapter(
 
   async function runToolRouterSearch(
     toolMap: Map<string, ExtensionMcpToolDescriptor>,
-    tools: ExtensionMcpToolDescriptor[]
+    tools: ExtensionMcpToolDescriptor[],
+    onDiscovered?: (info: {
+      discoveredToolkits: DiscoveredToolkitInfo[]
+      toolkit: string | null
+    }) => void
   ): Promise<{
     sessionId: string | null
     innerToolMap: Map<string, ExtensionMcpToolDescriptor>
@@ -1200,6 +1209,7 @@ export function createMcpEmailSyncAdapter(
     const innerToolMap = extractInnerToolSchemas(raw)
     const discoveredToolkits = buildDiscoveredToolkits(raw, tools, innerToolMap)
     const selectedToolkit = selectActiveToolkit(requestedToolkit, discoveredToolkits)
+    onDiscovered?.({ discoveredToolkits, toolkit: selectedToolkit })
 
     const authErr = detectToolkitAuthError(
       raw,
@@ -1333,7 +1343,15 @@ export function createMcpEmailSyncAdapter(
           : requestedToolkit ?? null
 
     if (resolvedPreset === 'composio-tool-router') {
-      const searchResult = await runToolRouterSearch(toolMap, tools)
+      const searchResult = await runToolRouterSearch(toolMap, tools, (info) => {
+        onInfo?.({
+          preset: resolvedPreset,
+          toolsFound: tools.map((t) => t.name),
+          supportsRouting: metaRouting.supported,
+          discoveredToolkits: info.discoveredToolkits,
+          toolkit: info.toolkit
+        })
+      })
       sessionId = searchResult.sessionId
       innerToolMap = searchResult.innerToolMap
       discoveredToolkits = searchResult.discoveredToolkits
@@ -1786,7 +1804,6 @@ export function createMcpEmailSyncAdapter(
         bcc: payload.bcc,
         subject: payload.subject,
         body: payload.body,
-        htmlBody: payload.htmlBody,
         threadId: payload.remoteThreadId ?? payload.threadId,
         messageId: payload.replyToMessageId,
         inReplyTo: payload.inReplyTo,

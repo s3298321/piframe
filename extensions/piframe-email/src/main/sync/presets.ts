@@ -73,8 +73,6 @@ export interface EmailActionValues {
   bcc?: EmailAddress[]
   subject?: string
   body?: string
-  htmlBody?: string
-  isHtml?: boolean
   inReplyTo?: string
   references?: string[]
   isRead?: boolean
@@ -484,7 +482,7 @@ export function resolveEmailPresetTools(
     const metaSearchTool = names.has(DEFAULT_META_SEARCH_TOOL) ? DEFAULT_META_SEARCH_TOOL : null
     const metaExecuteTool = names.has(DEFAULT_META_EXECUTE_TOOL)
       ? DEFAULT_META_EXECUTE_TOOL
-      : DEFAULT_META_EXECUTE_TOOL
+      : null
 
     if (!chosenToolkit) {
       return {
@@ -631,18 +629,13 @@ function formatRecipientsForSchema(
 
 function formatBodyForSchema(
   body: string,
-  htmlBody: string | undefined,
-  propSchema: Record<string, unknown> | undefined,
-  propKey: string
+  propSchema: Record<string, unknown> | undefined
 ): unknown {
   if (isObjectPropertySchema(propSchema)) {
     return {
-      contentType: htmlBody !== undefined ? 'HTML' : 'Text',
-      content: htmlBody !== undefined ? htmlBody : body
+      contentType: 'Text',
+      content: body
     }
-  }
-  if (htmlBody !== undefined && /html/i.test(propKey)) {
-    return htmlBody
   }
   return body
 }
@@ -835,26 +828,21 @@ export function buildEmailSchemaMappedArgs(
       }
     }
 
-    if (values.body !== undefined || values.htmlBody !== undefined) {
+    if (values.body !== undefined) {
       const bodyCandidates =
         operation === 'replyEmail'
           ? ['message_body', 'messageBody', 'comment', 'body', 'content', 'text_body', 'textBody', 'text']
-          : ['body', 'message_body', 'messageBody', 'content', 'text_body', 'textBody', 'text', 'html_body', 'htmlBody']
+          : ['body', 'message_body', 'messageBody', 'content', 'text_body', 'textBody', 'text']
       const bodyKey = resolveKey('body', bodyCandidates, 'body')
       if (bodyKey) {
-        args[bodyKey] = formatBodyForSchema(
-          values.body ?? '',
-          values.htmlBody,
-          props[bodyKey],
-          bodyKey
-        )
+        args[bodyKey] = formatBodyForSchema(values.body, props[bodyKey])
       }
     }
 
     if (hasSchemaProps) {
       const isHtmlKey = pickProp(props, ['is_html', 'isHtml'], customArgMap?.isHtml)
       if (isHtmlKey) {
-        args[isHtmlKey] = values.isHtml ?? values.htmlBody !== undefined
+        args[isHtmlKey] = false
       }
       if (operation === 'sendEmail') {
         if (values.threadId !== undefined) {
