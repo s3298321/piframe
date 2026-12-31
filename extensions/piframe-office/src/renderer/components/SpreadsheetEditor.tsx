@@ -821,6 +821,7 @@ export function SpreadsheetEditor({
   const didMouseDownRef = useRef(false)
   const editSettledRef = useRef(false)
   const formulaPickAnchorRef = useRef<CellCoord | null>(null)
+  const pendingFormulaCaretRef = useRef<{ start: number; end: number } | null>(null)
   const internalClipboardRef = useRef<InternalClipboardSnapshot | null>(null)
 
   const onChangeRef = useRef(onChange)
@@ -1027,6 +1028,13 @@ export function SpreadsheetEditor({
     setDraggingSheetIdx(null)
     setDropSheetSlot(null)
     setBannerDismissed(false)
+    editingRef.current = null
+    formulaPickAnchorRef.current = null
+    pendingFormulaCaretRef.current = null
+    internalClipboardRef.current = null
+    setCutOutline(null)
+    formatPainterRef.current = null
+    setFormatPainter(null)
   }, [vaultPath, file.path, file.workbook, reloadVersion])
 
   // Keep formula bar synced with the active cell when not actively editing.
@@ -1058,19 +1066,30 @@ export function SpreadsheetEditor({
     return () => observer.disconnect()
   }, [])
 
-  const commitWorkbook = useCallback((next: SpreadsheetWorkbookData, recordHistory = true): void => {
-    const current = historyRef.current
-    if (next === current.present) return
-    const nextHistory = recordHistory
-      ? pushHistory(current, next)
-      : { ...current, present: next }
-    historyRef.current = nextHistory
-    setHistory(nextHistory)
-    if (next.activeSheetIndex !== undefined) {
-      setActiveSheetIndex(clampSheetIndex(next, next.activeSheetIndex))
+  const clearPendingCut = useCallback((): void => {
+    if (internalClipboardRef.current?.isCut) {
+      internalClipboardRef.current = null
     }
-    onChangeRef.current(next)
+    setCutOutline(null)
   }, [])
+
+  const commitWorkbook = useCallback(
+    (next: SpreadsheetWorkbookData, recordHistory = true): void => {
+      const current = historyRef.current
+      if (next === current.present) return
+      clearPendingCut()
+      const nextHistory = recordHistory
+        ? pushHistory(current, next)
+        : { ...current, present: next }
+      historyRef.current = nextHistory
+      setHistory(nextHistory)
+      if (next.activeSheetIndex !== undefined) {
+        setActiveSheetIndex(clampSheetIndex(next, next.activeSheetIndex))
+      }
+      onChangeRef.current(next)
+    },
+    [clearPendingCut]
+  )
 
   const reportActiveSheetToMain = useCallback(
     (wb: SpreadsheetWorkbookData, index: number): void => {
@@ -1107,6 +1126,7 @@ export function SpreadsheetEditor({
   const handleUndo = useCallback((): void => {
     const current = historyRef.current
     if (!canUndo(current)) return
+    clearPendingCut()
     const next = undoHistory(current)
     historyRef.current = next
     setHistory(next)
@@ -1117,13 +1137,15 @@ export function SpreadsheetEditor({
         persistActiveSheet(next.present, clamped)
       }
     }
+    editingRef.current = null
     setEditing(null)
     onChangeRef.current(next.present)
-  }, [persistActiveSheet])
+  }, [persistActiveSheet, clearPendingCut])
 
   const handleRedo = useCallback((): void => {
     const current = historyRef.current
     if (!canRedo(current)) return
+    clearPendingCut()
     const next = redoHistory(current)
     historyRef.current = next
     setHistory(next)
@@ -1134,9 +1156,10 @@ export function SpreadsheetEditor({
         persistActiveSheet(next.present, clamped)
       }
     }
+    editingRef.current = null
     setEditing(null)
     onChangeRef.current(next.present)
-  }, [persistActiveSheet])
+  }, [persistActiveSheet, clearPendingCut])
 
   const scrollCellIntoView = useCallback((row: number, col: number): void => {
     const el = viewportRef.current
@@ -1241,6 +1264,7 @@ export function SpreadsheetEditor({
       if (!current || editSettledRef.current) return
       editSettledRef.current = true
       formulaPickAnchorRef.current = null
+      pendingFormulaCaretRef.current = null
 
       const targetSheetIdx = clampSheetIndex(historyRef.current.present, current.originSheetIdx)
       const targetSheet = historyRef.current.present.sheets[targetSheetIdx]
@@ -1370,6 +1394,7 @@ export function SpreadsheetEditor({
     if (!current) return
     editSettledRef.current = true
     formulaPickAnchorRef.current = null
+    pendingFormulaCaretRef.current = null
     editingRef.current = null
     setEditing(null)
     if (safeSheetIndexRef.current !== current.originSheetIdx) {
@@ -1395,7 +1420,7 @@ export function SpreadsheetEditor({
       if (!current || !current.value.trimStart().startsWith('=')) return false
       if (current.pickSpan !== null) return true
       const el = getActiveFormulaInputEl()
-      const pos = el?.selectionStart ?? current.value.length
+      const pos = pendingFormulaCaretRef.current?.start ?? el?.selectionStart ?? current.value.length
       return isFormulaRefInsertPosition(current.value, pos)
     },
     [getActiveFormulaInputEl]
@@ -1411,8 +1436,10 @@ export function SpreadsheetEditor({
           ? refBody
           : `${formatSheetPrefix(activeSheetRef.current.name)}${refBody}`
       const el = getActiveFormulaInputEl()
-      const selStart = el?.selectionStart ?? current.value.length
-      const selEnd = el?.selectionEnd ?? current.value.length
+      const pendingCaret = pendingFormulaCaretRef.current
+      pendingFormulaCaretRef.current = null
+      const selStart = pendingCaret?.start ?? el?.selectionStart ?? current.value.length
+      const selEnd = pendingCaret?.end ?? el?.selectionEnd ?? current.value.length
       const res = insertOrReplaceFormulaRef(
         current.value,
         selStart,
@@ -1629,8 +1656,37 @@ export function SpreadsheetEditor({
     [commitWorkbook]
   )
 
+  const applyRichOrTsvPaste = useCallback(
+    (osText: string): void => {
+      const internal = internalClipboardRef.current
+      if (internal && (!osText || osText === internal.tsv)) {
+        const res = pasteClipboardSnapshot(
+          historyRef.current.present,
+          safeSheetIndexRef.current,
+          selectionRef.current,
+          internal,
+          'all'
+        )
+        commitWorkbook(res.workbook)
+        selectRange(
+          { row: res.pastedRange.startRow, col: res.pastedRange.startCol },
+          { row: res.pastedRange.endRow, col: res.pastedRange.endCol },
+          false
+        )
+        if (internal.isCut) {
+          clearPendingCut()
+        }
+        return
+      }
+
+      if (osText) {
+        pasteTsvText(osText)
+      }
+    },
+    [commitWorkbook, selectRange, pasteTsvText, clearPendingCut]
+  )
+
   const pasteFromClipboard = useCallback(async (): Promise<void> => {
-    const internal = internalClipboardRef.current
     let osText = ''
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function') {
@@ -1639,32 +1695,8 @@ export function SpreadsheetEditor({
     } catch {
       // Use internal clipboard fallback when clipboard read is blocked.
     }
-
-    if (internal && (!osText || osText === internal.tsv)) {
-      const res = pasteClipboardSnapshot(
-        historyRef.current.present,
-        safeSheetIndexRef.current,
-        selectionRef.current,
-        internal,
-        'all'
-      )
-      commitWorkbook(res.workbook)
-      selectRange(
-        { row: res.pastedRange.startRow, col: res.pastedRange.startCol },
-        { row: res.pastedRange.endRow, col: res.pastedRange.endCol },
-        false
-      )
-      if (internal.isCut) {
-        internalClipboardRef.current = null
-        setCutOutline(null)
-      }
-      return
-    }
-
-    if (osText) {
-      pasteTsvText(osText)
-    }
-  }, [commitWorkbook, selectRange, pasteTsvText])
+    applyRichOrTsvPaste(osText)
+  }, [applyRichOrTsvPaste])
 
   const pasteSpecial = useCallback(
     (mode: PasteSpecialMode): void => {
@@ -2080,6 +2112,7 @@ export function SpreadsheetEditor({
     const onWindowKeyDown = (event: KeyboardEvent): void => {
       if (editorRootRef.current?.closest('[inert]')) return
       const lowerKey = event.key.toLowerCase()
+      const isFKey = lowerKey === 'f' || event.code === 'KeyF'
       if (event.ctrlKey && !event.metaKey && !event.altKey && lowerKey === 'h') {
         event.preventDefault()
         openFindBar(true)
@@ -2092,10 +2125,10 @@ export function SpreadsheetEditor({
           commitInlineEditRef.current()
         }
         onSaveNowRef.current()
-      } else if (lowerKey === 'f' && event.altKey) {
+      } else if (isFKey && event.altKey) {
         event.preventDefault()
         openFindBar(true)
-      } else if (lowerKey === 'f') {
+      } else if (isFKey) {
         event.preventDefault()
         openFindBar(false)
       }
@@ -2593,13 +2626,13 @@ export function SpreadsheetEditor({
   const handleGridPaste = useCallback(
     (event: ReactClipboardEvent<HTMLDivElement>): void => {
       if (editingRef.current) return
-      const text = event.clipboardData?.getData('text/plain')
-      if (text) {
+      const text = event.clipboardData?.getData('text/plain') ?? ''
+      if (text || internalClipboardRef.current) {
         event.preventDefault()
-        pasteTsvText(text)
+        applyRichOrTsvPaste(text)
       }
     },
-    [pasteTsvText]
+    [applyRichOrTsvPaste]
   )
 
   const handleViewportScroll = useCallback((): void => {
@@ -2621,6 +2654,10 @@ export function SpreadsheetEditor({
 
     // Cross-sheet formula picking: keep editing active on originSheetIdx while viewing target sheet
     if (editingRef.current && canFormulaPick(editingRef.current)) {
+      const activeEl = getActiveFormulaInputEl()
+      const prevStart = activeEl?.selectionStart ?? editingRef.current.value.length
+      const prevEnd = activeEl?.selectionEnd ?? prevStart
+      pendingFormulaCaretRef.current = { start: prevStart, end: prevEnd }
       formulaPickAnchorRef.current = null
       setActiveSheetIndex(clamped)
       setContextMenu(null)
@@ -2630,8 +2667,9 @@ export function SpreadsheetEditor({
           const input = formulaInputRef.current
           if (input) {
             input.focus()
-            const len = input.value.length
-            input.setSelectionRange(len, len)
+            const safeStart = Math.min(prevStart, input.value.length)
+            const safeEnd = Math.min(prevEnd, input.value.length)
+            input.setSelectionRange(safeStart, safeEnd)
           }
         })
       }
@@ -2675,7 +2713,7 @@ export function SpreadsheetEditor({
       viewportRef.current.scrollLeft = 0
       viewportRef.current.scrollTop = 0
     }
-  }, [commitInlineEdit, persistActiveSheet, canFormulaPick])
+  }, [commitInlineEdit, persistActiveSheet, canFormulaPick, getActiveFormulaInputEl])
 
   const jumpToTarget = useCallback(
     (sheetIndex: number, range: CellRange): void => {
@@ -3815,6 +3853,7 @@ export function SpreadsheetEditor({
             value={editing.value}
             onChange={(event) => {
               const val = event.target.value
+              pendingFormulaCaretRef.current = null
               setEditing((prev) => {
                 if (!prev) return null
                 const next = { ...prev, value: val, pickSpan: null }
@@ -3830,7 +3869,7 @@ export function SpreadsheetEditor({
             onKeyDown={(event) => {
               const mod = event.metaKey || event.ctrlKey
               const lowerKey = event.key.toLowerCase()
-              if (mod && (lowerKey === 's' || lowerKey === 'f')) {
+              if (mod && (lowerKey === 's' || lowerKey === 'f' || event.code === 'KeyF')) {
                 return
               }
               event.stopPropagation()
@@ -4917,6 +4956,7 @@ export function SpreadsheetEditor({
           }}
           onChange={(event) => {
             const nextVal = event.target.value
+            pendingFormulaCaretRef.current = null
             setFormulaDraft(nextVal)
             setEditing((prev) => {
               const next: EditingState = prev

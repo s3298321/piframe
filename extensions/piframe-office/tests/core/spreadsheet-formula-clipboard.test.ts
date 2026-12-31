@@ -241,4 +241,27 @@ describe('spreadsheet rich internal clipboard & Paste Special', () => {
     expect(res.workbook.sheets[0]!.cells.A4?.value).toBe('r3a')
     expect(res.workbook.sheets[0]!.cells.B4?.value).toBe('r3b')
   })
+
+  it('keeps formula references unshifted when moving a cell via Cut & Paste (isCut: true)', () => {
+    const wb = makeWb({
+      A1: { value: 10 },
+      B1: { formula: '=A1*2' }
+    })
+    const cutSnap = captureClipboardSnapshot(
+      wb.sheets[0]!,
+      0,
+      { startRow: 0, startCol: 1, endRow: 0, endCol: 1 },
+      true
+    )
+    const moved = pasteClipboardSnapshot(
+      wb,
+      0,
+      { startRow: 4, startCol: 3, endRow: 4, endCol: 3 },
+      cutSnap,
+      'all'
+    )
+    expect(moved.workbook.sheets[0]!.cells.B1).toBeUndefined()
+    expect(moved.workbook.sheets[0]!.cells.D5?.formula).toBe('=A1*2')
+    expect(moved.workbook.sheets[0]!.cells.D5?.value).toBe(20)
+  })
 })

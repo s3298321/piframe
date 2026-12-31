@@ -269,6 +269,63 @@ describe('SpreadsheetEditor Task 4 — Formula Point-and-Click, Cross-Sheet Pick
     expect(formulaInput.value).toBe('=B2')
   })
 
+  it('preserves mid-formula caret position when switching sheets during cross-sheet picking', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Sheet1',
+          cells: {},
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 20,
+          colCount: 10
+        },
+        {
+          name: 'Sheet2',
+          cells: { B2: { value: 15 } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 20,
+          colCount: 10
+        }
+      ]
+    }
+    renderEditor(wb)
+    await flushUi()
+
+    // Edit A1 inline with "=SUM()" and caret at index 5 (between parens)
+    const cellA1 = host.querySelector<HTMLElement>('.sheet-cell[data-row="0"][data-col="0"]')!
+    act(() => {
+      cellA1.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    await flushUi()
+    const editor = host.querySelector<HTMLTextAreaElement>('textarea.sheet-cell-editor')!
+    act(() => {
+      setTextareaValue(editor, '=SUM()')
+      editor.setSelectionRange(5, 5)
+    })
+    await flushUi()
+
+    // Switch to Sheet2 tab and click B2 -> inserts inside parens: "=SUM(Sheet2!B2)"
+    const sheet2Tab = host.querySelector<HTMLButtonElement>('.sheet-tab[data-sheet-index="1"]')!
+    act(() => {
+      sheet2Tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      sheet2Tab.click()
+    })
+    await flushUi()
+
+    const sheet2B2 = host.querySelector<HTMLElement>('.sheet-cell[data-row="1"][data-col="1"]')!
+    act(() => {
+      sheet2B2.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, buttons: 1 }))
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+    await flushUi()
+    const formulaInput = host.querySelector<HTMLInputElement>('input[aria-label="Formula bar"]')!
+    expect(formulaInput.value).toBe('=SUM(Sheet2!B2)')
+  })
+
   it('renders color-coded formula reference highlights across frozen quadrants and cycles $ anchors on F4', async () => {
     const wb: SpreadsheetWorkbookData = {
       sheets: [

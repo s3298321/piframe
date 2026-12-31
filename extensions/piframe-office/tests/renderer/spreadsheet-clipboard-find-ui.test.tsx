@@ -394,4 +394,87 @@ describe('SpreadsheetEditor Task 5 — Rich Clipboard, Paste Special, Format Pai
     expect(host.querySelector('.sheet-find-replace-bar')).toBeNull()
     host.removeAttribute('inert')
   })
+
+  it('opens Find & Replace on real macOS Option+F (key="ƒ", code="KeyF"), honors rich clipboard in native paste, and clears pending Cut on edit/Undo', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Sheet1',
+          cells: {
+            B1: { value: 10 },
+            B2: { value: 20 },
+            A1: { formula: '=B1*2', style: { bold: true, fill: '#00ff00' } },
+            C1: { value: 'Keep' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 20,
+          colCount: 10
+        }
+      ]
+    }
+    const { onChange } = renderEditor(wb)
+    await flushUi()
+    const viewport = host.querySelector<HTMLElement>('.sheet-grid-viewport')!
+
+    // Real macOS Cmd+Option+F produces key='ƒ' with code='KeyF'
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ƒ', code: 'KeyF', metaKey: true, altKey: true, bubbles: true })
+      )
+    })
+    await flushUi()
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Replace with"]')).toBeTruthy()
+    act(() => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close find bar"]')!.click()
+    })
+    await flushUi()
+
+    // Native paste event (e.g. Edit -> Paste) after Cmd+C preserves formula & style
+    clickCell(host, 0, 0)
+    await flushUi()
+    act(() => {
+      viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true }))
+    })
+    await flushUi()
+    clickCell(host, 1, 0)
+    await flushUi()
+    act(() => {
+      const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent
+      Object.defineProperty(pasteEvent, 'clipboardData', {
+        value: { getData: () => '20' }
+      })
+      viewport.dispatchEvent(pasteEvent)
+    })
+    await flushUi()
+    let latest = onChange.mock.calls.at(-1)?.[0]
+    expect(latest?.sheets[0]!.cells.A2?.formula).toBe('=B2*2')
+    expect(latest?.sheets[0]!.cells.A2?.style?.fill).toBe('#00ff00')
+
+    // Pending Cut is cleared when another mutation (e.g. Undo or Delete) occurs
+    clickCell(host, 0, 2) // C1 ('Keep')
+    await flushUi()
+    act(() => {
+      viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', metaKey: true, bubbles: true }))
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-cut-source-rect')).toBeTruthy()
+
+    // Trigger Undo -> must cancel pending cut outline & buffer
+    act(() => {
+      viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-cut-source-rect')).toBeNull()
+
+    // Subsequent Cmd+V onto D1 must NOT clear C1
+    clickCell(host, 0, 3)
+    await flushUi()
+    act(() => {
+      viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', metaKey: true, bubbles: true }))
+    })
+    await flushUi()
+    expect(onChange.mock.calls.at(-1)?.[0].sheets[0]!.cells.C1?.value).toBe('Keep')
+  })
 })

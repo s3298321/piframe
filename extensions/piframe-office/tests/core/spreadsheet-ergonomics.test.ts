@@ -395,6 +395,24 @@ describe('spreadsheet ergonomics core — Find & Replace and Selection Stats', (
     expect(wholeHits).toHaveLength(0)
   })
 
+  it('replaceInSheet preserves leading-zero strings & @ text format and parses percent replacements to numbers', () => {
+    const wb = makeWb({
+      A1: { value: '02138' },
+      A2: { value: '100', style: { numFmt: '@' } },
+      A3: { value: 0.25, style: { numFmt: '0%' } }
+    })
+
+    const zipRes = replaceInSheet(wb, 0, '8', '9', { targetAddress: 'A1' })
+    expect(zipRes.workbook.sheets[0]!.cells.A1?.value).toBe('02139')
+
+    const textFmtRes = replaceInSheet(wb, 0, '100', '200', { targetAddress: 'A2' })
+    expect(textFmtRes.workbook.sheets[0]!.cells.A2?.value).toBe('200')
+
+    const pctRes = replaceInSheet(wb, 0, '25%', '50%', { targetAddress: 'A3' })
+    expect(pctRes.workbook.sheets[0]!.cells.A3?.value).toBe(0.5)
+    expect(pctRes.workbook.sheets[0]!.cells.A3?.style?.numFmt).toBe('0%')
+  })
+
   it('computeSelectionStats skips hidden rows/cols and deduplicates merged cells', () => {
     const wb = makeWb(
       {

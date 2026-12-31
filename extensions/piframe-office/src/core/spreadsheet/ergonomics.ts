@@ -1003,14 +1003,24 @@ function replaceAllOccurrences(
   return { next, count }
 }
 
-function parseLiteralInputValue(rawInput: string): SpreadsheetCellValue {
+function parseLiteralInputValue(
+  rawInput: string,
+  context?: { wasString?: boolean; numFmt?: string }
+): SpreadsheetCellValue {
+  if (context?.numFmt === '@') return rawInput
   const trimmed = rawInput.trim()
+  if (context?.wasString && /^[+-]?0\d+$/.test(trimmed)) return rawInput
   const lower = trimmed.toLowerCase()
   if (lower === 'true') return true
   if (lower === 'false') return false
   if (NUMERIC_INPUT_RE.test(trimmed)) {
     const num = Number(trimmed)
     if (Number.isFinite(num)) return Object.is(num, -0) ? 0 : num
+  }
+  // Parse percentage input (e.g. "50%") back to numeric fraction (0.5)
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)%$/.test(trimmed)) {
+    const num = Number(trimmed.slice(0, -1))
+    if (Number.isFinite(num)) return Object.is(num, -0) ? 0 : num / 100
   }
   // Parse simple currency/comma formatted number back to number if unambiguous (e.g. "$2,500.00")
   const stripped = trimmed.replace(/^[$€£¥]\s*/, '').replace(/,/g, '')
@@ -1122,7 +1132,7 @@ export function replaceInSheet(
           ? { formula: res.next, style: baseStyle }
           : { formula: res.next }
       } else {
-        const parsed = parseLiteralInputValue(res.next)
+        const parsed = parseLiteralInputValue(res.next, { numFmt: baseStyle?.numFmt })
         const display = formatCellDisplay(parsed, baseStyle?.numFmt)
         nextCells[address] = baseStyle
           ? { value: parsed, display, style: baseStyle }
@@ -1161,7 +1171,10 @@ export function replaceInSheet(
         ? { formula: replacement.next, style: baseStyle }
         : { formula: replacement.next }
     } else {
-      const parsed = parseLiteralInputValue(replacement.next)
+      const parsed = parseLiteralInputValue(replacement.next, {
+        wasString: typeof cell.value === 'string',
+        numFmt: baseStyle?.numFmt
+      })
       const display = formatCellDisplay(parsed, baseStyle?.numFmt)
       nextCells[address] = baseStyle
         ? { value: parsed, display, style: baseStyle }
@@ -1464,7 +1477,12 @@ export function pasteClipboardSnapshot(
           const nextStyle = cloneCellStyle(entry.style)
           const nextCell: SpreadsheetCellData = {}
           if (entry.formula !== undefined && entry.formula.startsWith('=')) {
-            nextCell.formula = shiftRelativeCellRefs(entry.formula, rowDelta, colDelta)
+            // Excel Move (Cut & Paste) keeps formula references pointing at their original targets;
+            // Copy & Paste and Transpose shift relative references.
+            nextCell.formula =
+              snapshot.isCut && mode === 'all'
+                ? entry.formula
+                : shiftRelativeCellRefs(entry.formula, rowDelta, colDelta)
           } else {
             if (entry.value !== undefined) nextCell.value = entry.value
             if (entry.display !== undefined) nextCell.display = entry.display
