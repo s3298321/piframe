@@ -18,7 +18,7 @@ import type {
   SpreadsheetWorkbookData
 } from '../../../shared/types'
 import { atomicWriteBytes, computeSha256, getFileExtension } from '../files'
-import { normalizeRelPath, resolveVaultPath, VaultPathError } from '../paths'
+import { isInsideReservedDir, normalizeRelPath, resolveVaultPath, VaultPathError } from '../paths'
 import { readDocxBuffer, sanitizeOfficeHtml } from './docx-reader'
 import { createEmptyDocxBuffer, writeDocxBuffer } from './docx-writer'
 import { extractOfficePlainText, MAX_OFFICE_FILE_BYTES } from './extract-text'
@@ -63,7 +63,11 @@ function existsViaHostOrDisk(
     try {
       files.stat(relPath)
       return true
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (msg.includes('PIFRAME_FILE_LAYER_LOCKED:')) {
+        throw err
+      }
       return false
     }
   }
@@ -537,6 +541,49 @@ export async function saveOfficeCopy(
     atomicWriteBytes(copyAbs, outBytes)
   }
   return { relPath: copyRel, name: copyName }
+}
+
+/**
+ * Creates a valid, minimal Office document (`Untitled.xlsx` or `Untitled.docx`,
+ * auto-numbered on collision) inside `folderRelPath` (or the vault root when empty).
+ * Validates vault containment, blocks `.pi`/`.piframe`, and routes writes through
+ * `files.writeBytes` when provided so encrypted file layers work transparently.
+ */
+export async function createOfficeFileInFolder(
+  vaultPath: string,
+  folderRelPath: string,
+  format: 'xlsx' | 'docx',
+  files?: ExtensionBackendFilesApi
+): Promise<{ relPath: string; name: string }> {
+  const normalizedFolder = normalizeRelPath(folderRelPath, { allowEmpty: true })
+  if (normalizedFolder.length > 0 && isInsideReservedDir(normalizedFolder)) {
+    throw new VaultPathError(
+      'EACCES',
+      `Cannot create Office documents inside reserved directory: ${normalizedFolder}`
+    )
+  }
+  if (normalizedFolder.length > 0) {
+    const folderAbs = resolveVaultPath(vaultPath, normalizedFolder, {
+      mustExist: !files
+    })
+    if (existsSync(folderAbs) && !statSync(folderAbs).isDirectory()) {
+      throw new VaultPathError('EINVAL', `Not a folder: ${normalizedFolder}`)
+    }
+  }
+
+  const fileName = uniqueSiblingName(vaultPath, normalizedFolder, 'Untitled', format, files)
+  const relPath = normalizedFolder.length > 0 ? `${normalizedFolder}/${fileName}` : fileName
+  const bytes = format === 'xlsx' ? await createEmptyXlsxBuffer() : await createEmptyDocxBuffer()
+
+  if (files) {
+    resolveVaultPath(vaultPath, relPath)
+    files.writeBytes(relPath, new Uint8Array(bytes), null)
+  } else {
+    const destAbs = resolveVaultPath(vaultPath, relPath)
+    mkdirSync(path.dirname(destAbs), { recursive: true })
+    atomicWriteBytes(destAbs, bytes)
+  }
+  return { relPath, name: fileName }
 }
 
 /**

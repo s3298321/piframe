@@ -39,15 +39,56 @@ export interface DocumentWritePayload {
   pageMargins?: DocumentPageMargins
 }
 
+export type SpreadsheetBorderStyle =
+  | 'thin'
+  | 'medium'
+  | 'thick'
+  | 'dashed'
+  | 'dotted'
+  | 'double'
+
+export interface SpreadsheetBorderSide {
+  style: SpreadsheetBorderStyle
+  /** Explicit `#RRGGBB` color; omit for theme-automatic border ink. */
+  color?: string
+}
+
+export interface SpreadsheetCellBorders {
+  top?: SpreadsheetBorderSide
+  right?: SpreadsheetBorderSide
+  bottom?: SpreadsheetBorderSide
+  left?: SpreadsheetBorderSide
+}
+
+export type SpreadsheetBorderPreset =
+  | 'all'
+  | 'outer'
+  | 'inner'
+  | 'top'
+  | 'bottom'
+  | 'left'
+  | 'right'
+  | 'topAndBottom'
+  | 'topAndDoubleBottom'
+  | 'none'
+
+export type SpreadsheetVerticalAlign = 'top' | 'middle' | 'bottom'
+
 export interface SpreadsheetCellStyle {
   bold?: boolean
   italic?: boolean
   underline?: boolean
+  strike?: boolean
+  fontSize?: number
+  fontFamily?: string
   color?: string
   fill?: string
   align?: 'left' | 'center' | 'right'
+  valign?: SpreadsheetVerticalAlign
+  indent?: number
   wrap?: boolean
   numFmt?: string
+  borders?: SpreadsheetCellBorders
 }
 
 export type SpreadsheetCellValue = string | number | boolean | null
@@ -130,6 +171,340 @@ export interface SpreadsheetAutoFilter {
   sort?: SpreadsheetAutoFilterSort
 }
 
+export type SpreadsheetDataValidationType =
+  | 'any'
+  | 'whole'
+  | 'decimal'
+  | 'list'
+  | 'date'
+  | 'time'
+  | 'textLength'
+  | 'custom'
+
+export type SpreadsheetDataValidationOperator =
+  | 'between'
+  | 'notBetween'
+  | 'equal'
+  | 'notEqual'
+  | 'greaterThan'
+  | 'lessThan'
+  | 'greaterThanOrEqual'
+  | 'lessThanOrEqual'
+
+export type SpreadsheetDataValidationErrorStyle = 'stop' | 'warning' | 'information'
+
+export interface SpreadsheetDataValidationRule {
+  /** One or more normalized 0-based inclusive cell ranges (mirrors OOXML sqref). */
+  ranges: SpreadsheetMergeRange[]
+  type: SpreadsheetDataValidationType
+  /** Comparison operator (used for whole, decimal, date, time, textLength; defaults to 'between'). */
+  operator?: SpreadsheetDataValidationOperator
+  /** OOXML-canonical first formula or value (no leading "="). */
+  formula1?: string
+  /** Second bound for `between` / `notBetween` operators (no leading "="). */
+  formula2?: string
+  /** Whether blank/empty cells pass validation. */
+  allowBlank: boolean
+  /** Non-inverted UI boolean for `list` rules: `true` shows the in-cell dropdown arrow. */
+  showDropDown?: boolean
+  showInputMessage?: boolean
+  promptTitle?: string
+  prompt?: string
+  showErrorMessage?: boolean
+  errorStyle?: SpreadsheetDataValidationErrorStyle
+  errorTitle?: string
+  error?: string
+}
+
+/**
+ * Subset of cell styling applicable by an OOXML differential format (`<dxf>`).
+ * Boolean font flags are tri-state: `true` turns on, `false` explicitly turns off base cell style, `undefined` inherits.
+ */
+export interface SpreadsheetDifferentialStyle {
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  strike?: boolean
+  color?: string
+  fill?: string
+  borders?: SpreadsheetCellBorders
+  numFmt?: string
+}
+
+export type SpreadsheetCfOperator =
+  | 'lessThan'
+  | 'lessThanOrEqual'
+  | 'equal'
+  | 'notEqual'
+  | 'greaterThanOrEqual'
+  | 'greaterThan'
+  | 'between'
+  | 'notBetween'
+
+export type SpreadsheetCfValueObjectType =
+  | 'min'
+  | 'max'
+  | 'num'
+  | 'percent'
+  | 'percentile'
+  | 'formula'
+
+export interface SpreadsheetCfValueObject {
+  type: SpreadsheetCfValueObjectType
+  /** Numeric string or formula string (omitted for `'min'` / `'max'`). */
+  value?: string
+  /** For `iconSet` thresholds: `true` => `>=` threshold (Excel default), `false` => `>` threshold. */
+  gte?: boolean
+}
+
+export interface SpreadsheetCfColorScaleStop {
+  type: SpreadsheetCfValueObjectType
+  value?: string
+  /** Normalized uppercase `#RRGGBB` color. */
+  color: string
+}
+
+export type SpreadsheetCfIconSetName =
+  | '3Arrows'
+  | '3ArrowsGray'
+  | '3Flags'
+  | '3TrafficLights1'
+  | '3TrafficLights2'
+  | '3Signs'
+  | '3Symbols'
+  | '3Symbols2'
+  | '4Arrows'
+  | '4ArrowsGray'
+  | '4RedToBlack'
+  | '4Rating'
+  | '4TrafficLights'
+  | '5Arrows'
+  | '5ArrowsGray'
+  | '5Rating'
+  | '5Quarters'
+
+export type SpreadsheetConditionalFormatRuleType =
+  | 'cellIs'
+  | 'containsText'
+  | 'notContainsText'
+  | 'beginsWith'
+  | 'endsWith'
+  | 'containsBlanks'
+  | 'notContainsBlanks'
+  | 'containsErrors'
+  | 'notContainsErrors'
+  | 'duplicateValues'
+  | 'uniqueValues'
+  | 'top10'
+  | 'aboveAverage'
+  | 'expression'
+  | 'colorScale'
+  | 'dataBar'
+  | 'iconSet'
+
+export interface SpreadsheetConditionalFormatRule {
+  /** Stable identifier within the sheet (used for UI/Pi edit, reorder, delete; not serialized to OOXML). */
+  id: string
+  /** One or more normalized 0-based inclusive cell ranges (mirrors OOXML `sqref`). */
+  ranges: SpreadsheetMergeRange[]
+  /** 1-based Excel evaluation priority (`1` = highest priority). */
+  priority: number
+  /** When `true` and this rule matches a cell, skip lower-priority rules for that cell. */
+  stopIfTrue?: boolean
+  type: SpreadsheetConditionalFormatRuleType
+
+  /** Differential style applied by non-visual rules. */
+  style?: SpreadsheetDifferentialStyle
+
+  /** `cellIs` comparison operator. */
+  operator?: SpreadsheetCfOperator
+  /** Primary formula or literal operand (`cellIs`, `expression`). */
+  formula1?: string
+  /** Secondary formula or literal operand (`cellIs` `between` / `notBetween`). */
+  formula2?: string
+  /** Substring/prefix/suffix operand (`containsText`, `notContainsText`, `beginsWith`, `endsWith`). */
+  text?: string
+
+  /** `top10` options. */
+  rank?: number
+  percent?: boolean
+  bottom?: boolean
+
+  /** `aboveAverage` options. */
+  above?: boolean
+  equalAverage?: boolean
+  stdDev?: number
+
+  /** `colorScale` stops (2 or 3 stops ordered min -> [mid] -> max). */
+  colorScale?: SpreadsheetCfColorScaleStop[]
+
+  /** `dataBar` configuration. */
+  dataBar?: {
+    min?: SpreadsheetCfValueObject
+    max?: SpreadsheetCfValueObject
+    color: string
+    showValue?: boolean
+  }
+
+  /** `iconSet` configuration. */
+  iconSet?: {
+    name: SpreadsheetCfIconSetName
+    /** Boundary thresholds between icons (`count = iconCount - 1`, ascending). */
+    thresholds: SpreadsheetCfValueObject[]
+    reverse?: boolean
+    showValue?: boolean
+  }
+}
+
+export interface SpreadsheetFreezePane {
+  /** Number of frozen top rows (0 = no frozen rows). */
+  rows: number
+  /** Number of frozen left columns (0 = no frozen columns). */
+  cols: number
+}
+
+export type SpreadsheetTableTotalsFunction =
+  | 'none'
+  | 'average'
+  | 'count'
+  | 'countNums'
+  | 'max'
+  | 'min'
+  | 'stdDev'
+  | 'sum'
+  | 'var'
+  | 'custom'
+
+export interface SpreadsheetTableColumn {
+  /** Positive integer column ID unique within the table (OOXML `tableColumn/@id`). */
+  id: number
+  /** Column header name (unique case-insensitively within the table). */
+  name: string
+  /** Built-in Totals Row aggregation function (maps to SUBTOTAL 101..111). */
+  totalsRowFunction?: SpreadsheetTableTotalsFunction
+  /** Static label shown in Totals Row when `totalsRowFunction` is `'none'` or omitted. */
+  totalsRowLabel?: string
+  /** Custom Totals Row formula (without leading `=`) when `totalsRowFunction === 'custom'`. */
+  totalsRowFormula?: string
+  /** Calculated column formula (without leading `=`) auto-filled across data rows. */
+  calculatedColumnFormula?: string
+  /** Preserved unmodeled OOXML attributes on `<tableColumn>`. */
+  ooxmlAttrs?: Record<string, string>
+}
+
+export interface SpreadsheetTableStyleInfo {
+  /** Excel built-in style name (e.g. `"TableStyleMedium2"`, `"TableStyleLight9"`, `"None"`). */
+  name: string
+  showFirstColumn: boolean
+  showLastColumn: boolean
+  showRowStripes: boolean
+  showColumnStripes: boolean
+}
+
+export interface SpreadsheetTable {
+  /** Positive integer table ID unique across the workbook (OOXML `table/@id`). */
+  id: number
+  /** Internal table name (OOXML `table/@name`, matches `displayName`). */
+  name: string
+  /** Display name referenced in structured formulas (OOXML `table/@displayName`). */
+  displayName: string
+  /** Full 0-based inclusive table range including header row (if present) and totals row (if shown). */
+  range: SpreadsheetMergeRange
+  /** Number of header rows (0 or 1; default 1). */
+  headerRowCount: number
+  /** Number of totals rows currently shown (0 or 1; default 0). */
+  totalsRowCount: number
+  /** Whether the totals row has ever been shown (OOXML `totalsRowShown`). */
+  totalsRowShown?: boolean
+  /** Ordered column descriptors matching `range.startCol..range.endCol`. */
+  columns: SpreadsheetTableColumn[]
+  /** Table visual style preset and stripe/emphasis flags. */
+  style: SpreadsheetTableStyleInfo
+  /** Whether AutoFilter dropdown buttons appear on the header row. */
+  showFilterButton: boolean
+  /** Optional table-scoped AutoFilter column filters & sort state. */
+  autoFilter?: SpreadsheetAutoFilter
+  /** Preserved unmodeled OOXML attributes on `<table>`. */
+  ooxmlAttrs?: Record<string, string>
+}
+
+export type SpreadsheetChartType =
+  | 'column'
+  | 'bar'
+  | 'line'
+  | 'area'
+  | 'pie'
+  | 'doughnut'
+  | 'scatter'
+  | 'combo'
+
+export type SpreadsheetChartGrouping = 'clustered' | 'stacked' | 'percentStacked' | 'standard'
+
+export type SpreadsheetChartLegendPosition = 'top' | 'bottom' | 'left' | 'right' | 'none'
+
+/** Cell-based anchor matching OOXML `<xdr:twoCellAnchor>` (offsets in pixels; 1 px = 9525 EMU). */
+export interface SpreadsheetChartAnchor {
+  fromCol: number
+  fromRow: number
+  fromColOffPx: number
+  fromRowOffPx: number
+  toCol: number
+  toRow: number
+  toColOffPx: number
+  toRowOffPx: number
+}
+
+export interface SpreadsheetChartSeries {
+  id: string
+  /** Static series name (used if `nameFormula` is omitted or fails to resolve). */
+  name?: string
+  /** Formula referencing series title cell, e.g. `'Sheet1'!$B$1` (without leading `=`). */
+  nameFormula?: string
+  /** Formula referencing category labels, e.g. `'Sheet1'!$A$2:$A$10`. */
+  categoriesFormula?: string
+  /** Formula referencing numeric Y values, e.g. `'Sheet1'!$B$2:$B$10`. */
+  valuesFormula?: string
+  /** Formula referencing numeric X values (Scatter charts only). */
+  xValuesFormula?: string
+  /** Per-series override used in `'combo'` charts (`'column' | 'line' | 'area'`). */
+  chartType?: 'column' | 'line' | 'area'
+  /** Optional explicit hex series fill/stroke color (e.g. `#2563EB`). */
+  color?: string
+  /** Smooth Bezier curves (Line / Scatter). */
+  smooth?: boolean
+  /** Render point markers (Line / Scatter). */
+  showMarkers?: boolean
+  /** Cached OOXML values used as fallback when formula is omitted or references an external workbook. */
+  cachedCategories?: string[]
+  cachedValues?: Array<number | null>
+  cachedXValues?: Array<number | null>
+}
+
+export interface SpreadsheetChart {
+  id: string
+  type: SpreadsheetChartType
+  grouping?: SpreadsheetChartGrouping
+  title?: string
+  anchor: SpreadsheetChartAnchor
+  series: SpreadsheetChartSeries[]
+  legendPosition?: SpreadsheetChartLegendPosition
+  xAxisTitle?: string
+  yAxisTitle?: string
+  showGridlines?: boolean
+  showDataLabels?: boolean
+  /** Skip hidden/filtered rows & columns when resolving series data (default: true). */
+  plotVisibleOnly?: boolean
+  /** Set when imported from an unsupported OOXML chart type (e.g. `bar3DChart`, `radarChart`, `chartEx`). */
+  unsupportedType?: string
+  /**
+   * Internal OOXML round-trip provenance for preserving unsupported and unmodified chart parts verbatim:
+   * - `ooxmlSourcePath`: original archive path (e.g. `xl/charts/chart1.xml`) in the source `.xlsx` ZIP
+   * - `ooxmlModified`: `false`/omitted while untouched; flipped to `true` on `updateChart` or formula mutation
+   */
+  ooxmlSourcePath?: string
+  ooxmlModified?: boolean
+}
+
 export interface SpreadsheetSheetData {
   name: string
   /** Cells keyed by A1 address (e.g. "A1"). */
@@ -141,13 +516,41 @@ export interface SpreadsheetSheetData {
   colCount: number
   /** Active Excel-style AutoFilter definition for this sheet. */
   autoFilter?: SpreadsheetAutoFilter
-  /** Sorted 0-based row indices currently hidden (e.g. by AutoFilter). */
+  /** Frozen top rows / left columns on this sheet. */
+  freezePane?: SpreadsheetFreezePane
+  /** Sorted 0-based row indices currently hidden (e.g. by AutoFilter or manual Hide). */
   hiddenRows?: number[]
+  /** Sorted 0-based column indices currently hidden. */
+  hiddenCols?: number[]
+  /** Active Excel Data Validation rules on this sheet. */
+  dataValidations?: SpreadsheetDataValidationRule[]
+  /** Active Excel Conditional Formatting rules on this sheet (sorted by priority). */
+  conditionalFormats?: SpreadsheetConditionalFormatRule[]
+  /** Native Excel Tables (`<tableParts>`) on this sheet. */
+  tables?: SpreadsheetTable[]
+  /** Embedded Excel charts (`xl/drawings/` + `xl/charts/`) on this sheet. */
+  charts?: SpreadsheetChart[]
+}
+
+export interface SpreadsheetDefinedName {
+  /** Defined name identifier (preserves original casing; lookup is case-insensitive). */
+  name: string
+  /** Formula expression WITHOUT a leading '=' (e.g. "Sheet1!$A$1:$A$10", "0.085"). */
+  formula: string
+  /** 0-based sheet index for sheet-scoped names; undefined means workbook-scoped. */
+  localSheetId?: number
+  /** Optional user comment stored in OOXML `comment` attribute. */
+  comment?: string
+  /** Hidden from UI (used by Excel for `_xlnm.*` built-ins and user-hidden names). */
+  hidden?: boolean
+  /** Preserved unmodeled OOXML attributes (e.g. `publishToServer`, `description`, `functionGroupId`). */
+  ooxmlAttrs?: Record<string, string>
 }
 
 export interface SpreadsheetWorkbookData {
   sheets: SpreadsheetSheetData[]
   activeSheetIndex?: number
+  definedNames?: SpreadsheetDefinedName[]
 }
 
 export interface BinaryWarningResult {
@@ -238,6 +641,49 @@ export interface ExtensionBackendFilesApi {
   ) => OfficeWriteResult
 }
 
+export interface VaultTreeNode {
+  path: string
+  name: string
+  kind: 'file' | 'folder'
+  extension: string
+  size?: number
+  mtimeMs?: number
+  badge?: string
+  protected?: boolean
+  contextActions?: FileTreeContextAction[]
+  children?: VaultTreeNode[]
+}
+
+export interface FileTreeContextAction {
+  id: string
+  label: string
+  icon?: string
+  separatorBefore?: boolean
+  checked?: boolean
+  disabled?: boolean
+  children?: FileTreeContextAction[]
+}
+
+export type FileLayerActionResult =
+  | { status: 'ok'; openPath?: string; renamePath?: string }
+  | { status: 'needs_auth'; mode: 'setup' | 'unlock'; reason?: string }
+  | { status: 'error'; message: string }
+
+export interface FileTreeContextActionProvider {
+  getContextActions: (
+    vaultPath: string,
+    node: VaultTreeNode
+  ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
+  getRootContextActions?: (
+    vaultPath: string
+  ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
+  runContextAction: (
+    vaultPath: string,
+    actionId: string,
+    logicalRelPath: string
+  ) => Promise<FileLayerActionResult> | FileLayerActionResult
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
@@ -245,12 +691,43 @@ export interface PiframeMainContext {
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
   files?: ExtensionBackendFilesApi
+  registerFileTreeContextActions?: (provider: FileTreeContextActionProvider) => () => void
 }
 
 export interface PiframeExtensionEvent {
   extensionId: string
   event: string
   payload?: unknown
+}
+
+export const SPREADSHEET_SELECT_SHEET_EVENT = 'spreadsheet:selectSheet'
+export const SPREADSHEET_REQUEST_SAVE_EVENT = 'spreadsheet:requestSave'
+
+export interface SpreadsheetSelectSheetPayload {
+  relPath: string
+  sheetIndex: number
+  sheetName: string
+}
+
+export interface SpreadsheetSaveRequestPayload {
+  vaultPath: string
+  relPath: string
+  requestId: string
+}
+
+export interface SpreadsheetSaveResultPayload {
+  relPath: string
+  requestId: string
+  ok: boolean
+  error?: string
+}
+
+export interface LiveSpreadsheetViewInfo {
+  relPath: string
+  sheetIndex: number
+  sheetName: string
+  source: 'user' | 'agent'
+  updatedAt: number
 }
 
 export interface ExtensionRpcApi {

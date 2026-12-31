@@ -82,6 +82,10 @@ export interface FileTreeContextActionProvider {
     vaultPath: string,
     node: VaultTreeNode
   ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
+  /** Optional opt-in actions shown when right-clicking empty vault-root space in the file tree. */
+  getRootContextActions?: (
+    vaultPath: string
+  ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
   runContextAction: (
     vaultPath: string,
     actionId: string,
@@ -395,13 +399,18 @@ export class VaultManager {
   async getNodeContextActions(relPath: string): Promise<FileTreeContextAction[]> {
     if (!this.active) return []
     const vaultPath = this.active.vaultPath
-    const normalized = normalizeRelPath(relPath)
-    const node = this.findTreeNode(this.getTree(), normalized)
-    if (!node) return []
+    const isRoot = typeof relPath === 'string' && relPath.trim() === ''
 
     const merged: FileTreeContextAction[] = []
-    if (this.fileLayer?.getContextActions) {
-      merged.push(...this.fileLayer.getContextActions(vaultPath, node))
+    let node: VaultTreeNode | null = null
+    if (!isRoot) {
+      const normalized = normalizeRelPath(relPath)
+      node = this.findTreeNode(this.getTree(), normalized)
+      if (!node) return []
+
+      if (this.fileLayer?.getContextActions) {
+        merged.push(...this.fileLayer.getContextActions(vaultPath, node))
+      }
     }
 
     const providerSnapshot = [...this.contextActionProviders.entries()].map(
@@ -416,8 +425,13 @@ export class VaultManager {
         if (!this.contextActionProviders.get(extensionId)?.includes(provider)) {
           continue
         }
+        if (isRoot && typeof provider.getRootContextActions !== 'function') {
+          continue
+        }
         try {
-          const actions = await provider.getContextActions(vaultPath, node)
+          const actions = isRoot
+            ? await provider.getRootContextActions!(vaultPath)
+            : await provider.getContextActions(vaultPath, node!)
           if (this.active?.vaultPath !== vaultPath) {
             return []
           }
@@ -446,9 +460,9 @@ export class VaultManager {
     if (!this.active) {
       return { status: 'error', message: 'No vault is currently open.' }
     }
-    const normalized = normalizeRelPath(relPath)
 
     if (actionId.startsWith('ext:')) {
+      const normalized = typeof relPath === 'string' && relPath.trim() === '' ? '' : normalizeRelPath(relPath)
       const rest = actionId.slice(4)
       const sep = rest.indexOf(':')
       if (sep <= 0) {
@@ -473,6 +487,7 @@ export class VaultManager {
       return result
     }
 
+    const normalized = normalizeRelPath(relPath)
     if (!this.fileLayer?.runContextAction) {
       return { status: 'error', message: 'No file layer is active for this vault.' }
     }

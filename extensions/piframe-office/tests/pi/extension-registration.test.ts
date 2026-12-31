@@ -21,6 +21,7 @@ describe('piframe-office Pi extension registration & bundled pi-extension.mjs', 
     expect(tools.map((t) => t.name)).toEqual([
       'excel_read',
       'excel_edit',
+      'excel_open_sheet',
       'word_read',
       'word_edit'
     ])
@@ -35,8 +36,9 @@ describe('piframe-office Pi extension registration & bundled pi-extension.mjs', 
 
     expect(tools[0]!.executionMode).toBe('parallel')
     expect(tools[1]!.executionMode).toBe('sequential')
-    expect(tools[2]!.executionMode).toBe('parallel')
-    expect(tools[3]!.executionMode).toBe('sequential')
+    expect(tools[2]!.executionMode).toBe('sequential')
+    expect(tools[3]!.executionMode).toBe('parallel')
+    expect(tools[4]!.executionMode).toBe('sequential')
 
     expect(commands.has('office')).toBe(true)
     const notify = vi.fn()
@@ -60,6 +62,7 @@ describe('piframe-office Pi extension registration & bundled pi-extension.mjs', 
     expect(tools.map((t) => t.name)).toEqual([
       'excel_read',
       'excel_edit',
+      'excel_open_sheet',
       'word_read',
       'word_edit'
     ])

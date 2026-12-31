@@ -9,6 +9,7 @@ import {
   excelSerialToDateParts,
   formatExcelValue
 } from './numfmt'
+import { EXTRA_FORMULA_FUNCTIONS } from './formula-functions-ext'
 import {
   asSingleArea,
   checkFiniteNumber,
@@ -1920,7 +1921,10 @@ export const FORMULA_FUNCTIONS: Readonly<Record<string, FormulaFunctionHandler>>
   FV: fnFv,
   PV: fnPv,
   NPV: fnNpv,
-  IRR: fnIrr
+  IRR: fnIrr,
+
+  // Extended Excel function library
+  ...EXTRA_FORMULA_FUNCTIONS
 }
 
 // Keep unused import warning away if needed

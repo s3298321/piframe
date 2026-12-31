@@ -10,9 +10,14 @@ import type {
   DocumentFileContentResult,
   ExtensionSettingsApi,
   FileHandlerContext,
+  PiframeExtensionEvent,
   SpreadsheetFileContentResult,
   SpreadsheetWorkbookData,
   ThemeState
+} from '../../src/shared/types'
+import {
+  SPREADSHEET_REQUEST_SAVE_EVENT,
+  SPREADSHEET_SELECT_SHEET_EVENT
 } from '../../src/shared/types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -117,6 +122,7 @@ function createMockContext(
   const themeListeners = new Set<(theme: ThemeState) => void>()
   const scaleListeners = new Set<(scale: number) => void>()
   const externalListeners = new Set<() => void>()
+  const extensionEventListeners = new Set<(event: PiframeExtensionEvent) => void>()
   const quotes: ChatQuote[] = []
   const scaleUpdates: number[] = []
   let revealed = false
@@ -148,7 +154,11 @@ function createMockContext(
     textScale: 1,
     rpc: {
       call: <T = unknown>(method: string, params?: unknown) =>
-        rpcHandler(method, params) as Promise<T>
+        rpcHandler(method, params) as Promise<T>,
+      onEvent: (cb) => {
+        extensionEventListeners.add(cb)
+        return () => extensionEventListeners.delete(cb)
+      }
     },
     ...(options?.settings ? { settings: options.settings } : {}),
     header,
@@ -191,6 +201,11 @@ function createMockContext(
     },
     emitExternalChange: () => {
       for (const cb of externalListeners) cb()
+    },
+    emitExtensionEvent: (event: string, payload?: unknown) => {
+      for (const cb of extensionEventListeners) {
+        cb({ extensionId: 'piframe-office', event, payload })
+      }
     }
   }
 }
@@ -404,11 +419,12 @@ describe('piframe-office renderer mount bundles', () => {
     expect(container.textContent).toContain('35')
     expect(container.textContent).toContain('Summary')
 
-    // Core owns FilePaneHeader — spreadsheet pushes Export as PDF only (no Reveal in Finder / Save a copy)
+    // Core owns FilePaneHeader — spreadsheet pushes Save and Export as PDF
     expect(container.querySelector('.pf-pane-header')).toBeNull()
     expect(mock.header.setBadge).toHaveBeenCalledWith('XLSX')
-    const sheetMenuLabels = mock.header.getMenuItems().map((item) => item.label)
-    expect(sheetMenuLabels).toEqual(['Export as PDF'])
+    const sheetMenuItems = mock.header.getMenuItems()
+    expect(sheetMenuItems.map((item) => item.label)).toEqual(['Save', 'Export as PDF'])
+    expect(sheetMenuItems[0]!.disabled).toBe(true)
 
     // Theme sync
     const page = container.querySelector('.po-page') as HTMLElement
@@ -811,6 +827,122 @@ describe('piframe-office renderer mount bundles', () => {
     expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('SummaryCell')
   })
 
+  it('reports active sheet to Main RPC, honors pending agent sheet selection on mount, and switches sheets live on spreadsheet:selectSheet events', async () => {
+    const multiDoc: SpreadsheetFileContentResult = {
+      kind: 'spreadsheet',
+      format: 'xlsx',
+      path: 'sheets/live-sync.xlsx',
+      name: 'live-sync.xlsx',
+      workbook: {
+        activeSheetIndex: 0,
+        sheets: [
+          {
+            name: 'Transactions',
+            cells: { A1: { value: 'TxCell', display: 'TxCell' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 20,
+            colCount: 10
+          },
+          {
+            name: 'Monthly',
+            cells: { A1: { value: 'MonthlyCell', display: 'MonthlyCell' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 20,
+            colCount: 10
+          },
+          {
+            name: 'Forecast',
+            cells: { A1: { value: 'ForecastCell', display: 'ForecastCell' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 20,
+            colCount: 10
+          }
+        ]
+      },
+      hash: 'hash-sync-1',
+      size: 1024,
+      mtimeMs: Date.now(),
+      warnings: []
+    }
+
+    const reportedViews: Array<{ relPath: string; sheetIndex: number; sheetName: string }> = []
+    let pendingAgentView: {
+      relPath: string
+      sheetIndex: number
+      sheetName: string
+      source: 'user' | 'agent'
+      updatedAt: number
+    } | null = {
+      relPath: multiDoc.path,
+      sheetIndex: 2,
+      sheetName: 'Forecast',
+      source: 'agent',
+      updatedAt: Date.now()
+    }
+
+    const rpc = async (method: string, params?: unknown) => {
+      if (method === 'office.readSpreadsheet') return multiDoc
+      if (method === 'office.getSpreadsheetView') return pendingAgentView
+      if (method === 'office.setSpreadsheetView') {
+        const rec = params as { relPath: string; sheetIndex: number; sheetName: string }
+        reportedViews.push(rec)
+        pendingAgentView = { ...rec, source: 'user', updatedAt: Date.now() }
+        return pendingAgentView
+      }
+      return { status: 'ok', hash: 'hash-sync-2', mtimeMs: Date.now() }
+    }
+
+    // 1. Mount when Main has a pending agent sheet selection (Forecast) -> opens directly on Forecast
+    const mock = createMockContext(multiDoc.path, rpc)
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(container, mock.ctx)
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('ForecastCell')
+    expect(reportedViews.at(-1)).toMatchObject({
+      relPath: multiDoc.path,
+      sheetIndex: 2,
+      sheetName: 'Forecast'
+    })
+
+    // 2. Clicking Monthly tab reports Monthly to Main RPC
+    const monthlyTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (btn) => btn.textContent?.trim() === 'Monthly'
+    )!
+    await act(async () => {
+      monthlyTab.click()
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('MonthlyCell')
+    expect(reportedViews.at(-1)).toMatchObject({
+      relPath: multiDoc.path,
+      sheetIndex: 1,
+      sheetName: 'Monthly'
+    })
+
+    // 3. Receiving spreadsheet:selectSheet event switches live to Transactions
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_SELECT_SHEET_EVENT, {
+        relPath: multiDoc.path,
+        sheetIndex: 0,
+        sheetName: 'Transactions'
+      })
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('TxCell')
+    expect(reportedViews.at(-1)).toMatchObject({
+      relPath: multiDoc.path,
+      sheetIndex: 0,
+      sheetName: 'Transactions'
+    })
+  })
+
   it('keeps Word inline padding inside .tiptap, defers Ask-about-this during drag, and clamps fast leftward drags to line start', async () => {
     const doc = makeWordDoc({
       path: 'docs/select.docx',
@@ -921,5 +1053,369 @@ describe('piframe-office renderer mount bundles', () => {
       ;(document as unknown as { caretRangeFromPoint?: unknown }).caretRangeFromPoint = origCaretRange
       document.elementFromPoint = origElemFromPoint
     }
+  })
+
+  it('keeps Excel edits unsaved until manual Save, Undo-to-clean, workspace switch (inert), file switch (unmount), or agent requestSave', async () => {
+    let diskSheet = makeSpreadsheetDoc({ hash: 'manual-v1' })
+    const writeCalls: Array<{ expectedHash?: string | null; a1: unknown }> = []
+    const dirtyCalls: Array<{ dirty: boolean; revision?: number }> = []
+    const saveResults: Array<{ requestId: string; ok: boolean; error?: string }> = []
+    let releaseSlowWrite: (() => void) | null = null
+
+    const mock = createMockContext(diskSheet.path, async (method, params) => {
+      if (method === 'office.readSpreadsheet') return diskSheet
+      if (method === 'office.setSpreadsheetDirty') {
+        const p = params as { dirty: boolean; revision?: number }
+        dirtyCalls.push({ dirty: p.dirty, revision: p.revision })
+        return { relPath: diskSheet.path, dirty: p.dirty, revision: p.revision ?? 0 }
+      }
+      if (method === 'office.reportSpreadsheetSaveResult') {
+        const p = params as { requestId: string; ok: boolean; error?: string }
+        saveResults.push({ requestId: p.requestId, ok: p.ok, error: p.error })
+        return { resolved: true }
+      }
+      if (method === 'office.writeSpreadsheet') {
+        const p = params as { expectedHash?: string | null; workbook: SpreadsheetWorkbookData }
+        if (releaseSlowWrite) {
+          await new Promise<void>((resolve) => {
+            const done = releaseSlowWrite
+            releaseSlowWrite = () => {
+              done?.()
+              resolve()
+            }
+          })
+        }
+        writeCalls.push({ expectedHash: p.expectedHash, a1: p.workbook.sheets[0]!.cells.A1?.value })
+        if (p.expectedHash && p.expectedHash !== diskSheet.hash) {
+          return { status: 'conflict', diskHash: diskSheet.hash, diskMtimeMs: Date.now() }
+        }
+        diskSheet = { ...diskSheet, workbook: p.workbook, hash: `manual-v${writeCalls.length + 1}` }
+        return { status: 'ok', hash: diskSheet.hash, mtimeMs: Date.now() }
+      }
+      return null
+    })
+
+    const workspaceHost = document.createElement('div')
+    const mountHost = document.createElement('div')
+    workspaceHost.appendChild(mountHost)
+    container.appendChild(workspaceHost)
+
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(mountHost, mock.ctx)
+    })
+    await flushUi()
+
+    const editA1 = async (val: string) => {
+      const a1 = mountHost.querySelector<HTMLElement>('.sheet-cell[data-row="0"][data-col="0"]')!
+      await act(async () => {
+        a1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await flushUi()
+      const formulaInput = mountHost.querySelector<HTMLInputElement>('input.sheet-formula-input')!
+      await act(async () => {
+        formulaInput.focus()
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+        setter.call(formulaInput, val)
+        formulaInput.dispatchEvent(new Event('input', { bubbles: true }))
+        formulaInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      await flushUi()
+    }
+
+    // 1. Edit A1 -> Unsaved status, Save enabled, dirty reported, NO disk write even after 650ms
+    await editA1('42')
+    await flushUi(650)
+    expect(writeCalls).toHaveLength(0)
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Unsaved', 'dirty')
+    expect(mock.header.getMenuItems()[0]!.label).toBe('Save')
+    expect(mock.header.getMenuItems()[0]!.disabled).toBe(false)
+    expect(dirtyCalls.at(-1)?.dirty).toBe(true)
+
+    // 2. Undo back to saved state -> Saved status, Save disabled, dirty cleared (Review Focus #3)
+    const undoBtn = mountHost.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!
+    await act(async () => {
+      undoBtn.click()
+    })
+    await flushUi()
+    expect(writeCalls).toHaveLength(0)
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+    expect(mock.header.getMenuItems()[0]!.disabled).toBe(true)
+    expect(dirtyCalls.at(-1)?.dirty).toBe(false)
+
+    // 3. Edit again and click Save in three-dot menu -> writes once and clears Unsaved
+    await editA1('55')
+    expect(mock.header.getMenuItems()[0]!.disabled).toBe(false)
+    await act(async () => {
+      mock.header.getMenuItems()[0]!.onSelect()
+    })
+    await flushUi()
+    expect(writeCalls).toHaveLength(1)
+    expect(writeCalls[0]!.a1).toBe(55)
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+    expect(mock.header.getMenuItems()[0]!.disabled).toBe(true)
+    expect(dirtyCalls.at(-1)?.dirty).toBe(false)
+
+    // 4. Edit and switch workspace (set inert on ancestor) -> auto-saves automatically
+    await editA1('77')
+    expect(writeCalls).toHaveLength(1)
+    await act(async () => {
+      workspaceHost.setAttribute('inert', '')
+    })
+    await flushUi()
+    expect(writeCalls).toHaveLength(2)
+    expect(writeCalls[1]!.a1).toBe(77)
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+    await act(async () => {
+      workspaceHost.removeAttribute('inert')
+    })
+    await flushUi()
+
+    // 5. Agent spreadsheet:requestSave flushes dirty edits (and drains an edit arriving mid-write — Review Focus #1)
+    await editA1('88')
+    let finishFirstWrite!: () => void
+    releaseSlowWrite = () => {
+      finishFirstWrite?.()
+    }
+    const slowHook = new Promise<void>((resolve) => {
+      finishFirstWrite = resolve
+    })
+    void slowHook
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: mock.ctx.vaultPath,
+        relPath: diskSheet.path,
+        requestId: 'req-1'
+      })
+    })
+    await flushUi()
+    // Make another edit while the first write is in flight
+    await editA1('99')
+    // Release the first write and allow the second write to run immediately
+    const release = releaseSlowWrite
+    releaseSlowWrite = null
+    await act(async () => {
+      release?.()
+    })
+    await flushUi(50)
+    expect(writeCalls.at(-1)?.a1).toBe(99)
+    expect(saveResults.at(-1)).toEqual({ requestId: 'req-1', ok: true, error: undefined })
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+
+    // 6. Agent spreadsheet:requestSave fails fast on active external conflict (Review Focus #4)
+    await editA1('111')
+    diskSheet = makeSpreadsheetDoc({ hash: 'external-conflict-hash' })
+    await act(async () => {
+      mock.emitExternalChange()
+    })
+    await flushUi()
+    const writesBeforeConflictReq = writeCalls.length
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: mock.ctx.vaultPath,
+        relPath: diskSheet.path,
+        requestId: 'req-conflict'
+      })
+    })
+    await flushUi()
+    expect(writeCalls).toHaveLength(writesBeforeConflictReq)
+    expect(saveResults.at(-1)?.requestId).toBe('req-conflict')
+    expect(saveResults.at(-1)?.ok).toBe(false)
+    expect(saveResults.at(-1)?.error).toMatch(/conflict/i)
+  })
+
+  it('flushes on unmount without duplicating in-flight saves, ignores wrong-vault requestSave & parked Cmd+S/F, keeps Undo clean after sheet switch, and leaves Word autosave/menu untouched', async () => {
+    const multiDoc = makeSpreadsheetDoc({
+      path: 'sheets/multi-save.xlsx',
+      hash: 'ms-v1',
+      workbook: {
+        activeSheetIndex: 0,
+        sheets: [
+          {
+            name: 'Sheet1',
+            cells: { A1: { value: 'S1', display: 'S1' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 10,
+            colCount: 5
+          },
+          {
+            name: 'Sheet2',
+            cells: { A1: { value: 'S2', display: 'S2' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 10,
+            colCount: 5
+          }
+        ]
+      }
+    })
+    let writeCount = 0
+    let failWrites = false
+    const saveResults: Array<{ requestId: string; ok: boolean; error?: string }> = []
+    const dirtyPayloads: Array<{ mountId?: string; dirty: boolean; claimMount?: boolean }> = []
+
+    const mock = createMockContext(multiDoc.path, async (method, params) => {
+      if (method === 'office.readSpreadsheet') return multiDoc
+      if (method === 'office.setSpreadsheetDirty') {
+        const p = params as { mountId?: string; dirty: boolean; claimMount?: boolean }
+        dirtyPayloads.push(p)
+        return { relPath: multiDoc.path, dirty: p.dirty, revision: 1 }
+      }
+      if (method === 'office.reportSpreadsheetSaveResult') {
+        const p = params as { requestId: string; ok: boolean; error?: string }
+        saveResults.push(p)
+        return { resolved: true }
+      }
+      if (method === 'office.writeSpreadsheet') {
+        writeCount += 1
+        if (failWrites) throw new Error('Disk full')
+        return { status: 'ok', hash: `ms-v${writeCount + 1}`, mtimeMs: Date.now() }
+      }
+      return null
+    })
+
+    const wsHost = document.createElement('div')
+    const mountHost = document.createElement('div')
+    wsHost.appendChild(mountHost)
+    container.appendChild(wsHost)
+
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(mountHost, mock.ctx)
+    })
+    await flushUi()
+
+    // Critical #1: initial load claims mount with a non-empty mountId
+    expect(dirtyPayloads.some((p) => p.claimMount === true && typeof p.mountId === 'string')).toBe(true)
+
+    // Important #6: switch to Sheet2 while clean, edit A1, then Undo -> returns cleanly to Saved
+    const sheet2Tab = [...mountHost.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes('Sheet2')
+    )!
+    await act(async () => {
+      sheet2Tab.click()
+    })
+    await flushUi()
+    const a1 = mountHost.querySelector<HTMLElement>('.sheet-cell[data-row="0"][data-col="0"]')!
+    await act(async () => {
+      a1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushUi()
+    const formulaInput = mountHost.querySelector<HTMLInputElement>('input.sheet-formula-input')!
+    await act(async () => {
+      formulaInput.focus()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(formulaInput, 'EditedS2')
+      formulaInput.dispatchEvent(new Event('input', { bubbles: true }))
+      formulaInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Unsaved', 'dirty')
+
+    await act(async () => {
+      mountHost.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!.click()
+    })
+    await flushUi()
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+
+    // Important #4: SPREADSHEET_REQUEST_SAVE_EVENT for a different vaultPath is ignored
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: '/some/other/vault',
+        relPath: multiDoc.path,
+        requestId: 'req-other-vault'
+      })
+    })
+    await flushUi()
+    expect(saveResults.some((r) => r.requestId === 'req-other-vault')).toBe(false)
+
+    // Important #8: two parallel requestSave events on a persistent write failure both report error without retrying 3x
+    await act(async () => {
+      a1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushUi()
+    await act(async () => {
+      formulaInput.focus()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(formulaInput, 'FailEdit')
+      formulaInput.dispatchEvent(new Event('input', { bubbles: true }))
+      formulaInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    failWrites = true
+    const writesBeforeFail = writeCount
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: mock.ctx.vaultPath,
+        relPath: multiDoc.path,
+        requestId: 'req-fail-1'
+      })
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: mock.ctx.vaultPath,
+        relPath: multiDoc.path,
+        requestId: 'req-fail-2'
+      })
+    })
+    await flushUi(50)
+    expect(writeCount - writesBeforeFail).toBe(1)
+    expect(saveResults.find((r) => r.requestId === 'req-fail-1')?.ok).toBe(false)
+    expect(saveResults.find((r) => r.requestId === 'req-fail-2')?.ok).toBe(false)
+    failWrites = false
+
+    // Important #5: parked [inert] ignores window Cmd+S and Cmd+F in SpreadsheetEditor
+    wsHost.setAttribute('inert', '')
+    await flushUi()
+    const writesAfterPark = writeCount
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
+    })
+    await flushUi()
+    expect(mountHost.querySelector('.sheet-find-bar')).toBeNull()
+    expect(writeCount).toBe(writesAfterPark)
+    wsHost.removeAttribute('inert')
+
+    // Important #3 & #9: unmount while dirty flushes once
+    await act(async () => {
+      a1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushUi()
+    await act(async () => {
+      formulaInput.focus()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(formulaInput, 'UnmountFlush')
+      formulaInput.dispatchEvent(new Event('input', { bubbles: true }))
+      formulaInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    const writesBeforeUnmount = writeCount
+    const cleanup = activeCleanup!
+    activeCleanup = null
+    await act(async () => {
+      cleanup()
+    })
+    await flushUi()
+    expect(writeCount).toBe(writesBeforeUnmount + 1)
+
+    // Important #9 (Review Focus #5): Word documents do NOT get a manual Save item and still autosave
+    const wordDoc = makeWordDoc({ path: 'docs/regression.docx', name: 'regression.docx' })
+    const wordMock = createMockContext(wordDoc.path, async (method) => {
+      if (method === 'office.readDocument') return wordDoc
+      if (method === 'office.writeDocument') {
+        return { status: 'ok', hash: 'word-v2', mtimeMs: Date.now() }
+      }
+      return null
+    })
+    const wordHost = document.createElement('div')
+    container.appendChild(wordHost)
+    await act(async () => {
+      activeCleanup = mountWordEditor(wordHost, wordMock.ctx)
+    })
+    await flushUi()
+    expect(wordMock.header.getMenuItems().map((i) => i.label)).toEqual([
+      'Wide text',
+      'Export as PDF'
+    ])
   })
 })

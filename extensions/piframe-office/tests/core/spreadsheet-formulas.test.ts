@@ -497,3 +497,73 @@ describe('Excel number and date formatter', () => {
     expect(formatCellDisplay('#DIV/0!', '$#,##0.00')).toBe('#DIV/0!')
   })
 })
+
+describe('recalculateWorkbook performance on repeated multi-column SUMIFS ranges', () => {
+  it('reuses materialized range matrices across hundreds of SUMIFS over thousands of rows', () => {
+    const dataCells: SpreadsheetSheetData['cells'] = {
+      A1: { value: 'Month' },
+      B1: { value: 'Group' },
+      C1: { value: 'Amount' }
+    }
+    const rowCount = 3000
+    for (let i = 0; i < rowCount; i++) {
+      const r = i + 2
+      const month = `M${(i % 30) + 1}`
+      const group = i % 3 === 0 ? 'Green' : i % 3 === 1 ? 'Yellow' : 'Red'
+      dataCells[`A${r}`] = { value: month }
+      dataCells[`B${r}`] = { value: group }
+      dataCells[`C${r}`] = { value: (i % 10) + 1 }
+    }
+
+    const summaryCells: SpreadsheetSheetData['cells'] = {}
+    const groups = ['Green', 'Yellow', 'Red']
+    for (let m = 0; m < 30; m++) {
+      const r = m + 2
+      summaryCells[`A${r}`] = { value: `M${m + 1}` }
+      // 10 SUMIFS per row = 300 SUMIFS referencing the same 3 columns of 3,000 rows
+      for (let k = 0; k < 10; k++) {
+        const g = groups[k % 3]!
+        const colLetter = String.fromCharCode(66 + k)
+        summaryCells[`${colLetter}${r}`] = {
+          formula: `=SUMIFS(Data!$C$2:$C$3001,Data!$A$2:$A$3001,A${r},Data!$B$2:$B$3001,"${g}")`
+        }
+      }
+    }
+
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Data',
+          cells: dataCells,
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: rowCount + 1,
+          colCount: 3
+        },
+        {
+          name: 'Summary',
+          cells: summaryCells,
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 32,
+          colCount: 12
+        }
+      ]
+    }
+
+    const t0 = performance.now()
+    const out = recalculateWorkbook(wb)
+    const elapsedMs = performance.now() - t0
+
+    // Verify M1 / Green total independently.
+    let expectedM1Green = 0
+    for (let i = 0; i < rowCount; i++) {
+      if (i % 30 === 0 && i % 3 === 0) expectedM1Green += (i % 10) + 1
+    }
+    expect(out.sheets[1]!.cells.B2?.value).toBe(expectedM1Green)
+    expect(elapsedMs).toBeLessThan(250)
+  })
+})

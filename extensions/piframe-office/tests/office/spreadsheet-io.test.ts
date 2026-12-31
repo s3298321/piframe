@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SpreadsheetWorkbookData } from '../../src/shared/types'
+import { clearRangeFormatting } from '../../src/core/spreadsheet'
 import {
   convertOfficeToModern,
   createEmptyOfficeFile,
@@ -719,7 +720,9 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
           el('u'),
           el('sz', { val: 14 }),
           el('color', { rgb: 'FFFF0000' }),
-          el('name', { val: 'Georgia' })
+          el('name', { val: 'Georgia' }),
+          el('family', { val: 2 }),
+          el('scheme', { val: 'minor' })
         ]),
         el('font', null, [el('b'), el('sz', { val: 11 }), el('name', { val: 'Calibri' })])
       ]),
@@ -740,7 +743,7 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
           el('right'),
           el('top'),
           el('bottom', { style: 'thin' }, [el('color', { rgb: 'FF000000' })]),
-          el('diagonal')
+          el('diagonal', { style: 'thin' }, [el('color', { rgb: 'FF0000FF' })])
         ])
       ]),
       el('cellXfs', { count: 3 }, [
@@ -759,7 +762,15 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
             applyBorder: 1,
             applyAlignment: 1
           },
-          [el('alignment', { horizontal: 'center', vertical: 'middle', wrapText: 1 })]
+          [
+            el('alignment', {
+              horizontal: 'center',
+              vertical: 'top',
+              wrapText: 1,
+              textRotation: 45,
+              shrinkToFit: 1
+            })
+          ]
         ),
         el('xf', {
           numFmtId: 0,
@@ -814,7 +825,7 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     expect(reread.workbook.sheets[0]?.cells.A1?.style).toBeUndefined()
     expect(reread.workbook.sheets[0]?.cells.B1).toBeUndefined()
 
-    // Verify unmodeled font.name, font.size, alignment.vertical, and border on A1 survived while modeled styles & numFmt cleared.
+    // Verify unmodeled font family/scheme, alignment textRotation/shrinkToFit, and diagonal border on A1 survived while modeled styles & numFmt cleared.
     const zip = ZipArchive.fromBuffer(patchedBytes)
     const styleBook = StyleBook.fromXml(parseXml(zip.readText('xl/styles.xml')!))
     const rawSheet = getWorksheetRootByName(zip, 'Sheet1')
@@ -822,17 +833,21 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     const a1XfIdx = Number(getAttr(a1El, 's'))
     const a1Style = styleBook.inspectCellXf(a1XfIdx)!
 
-    expect(a1Style.font?.name).toBe('Georgia')
-    expect(a1Style.font?.size).toBe(14)
+    expect(a1Style.font?.name).toBe('Calibri')
+    expect(a1Style.font?.size).toBe(11)
     expect(a1Style.font?.bold).toBe(false)
     expect(a1Style.font?.italic).toBe(false)
     expect(a1Style.font?.underline).toBe(false)
     expect(a1Style.font?.color).toBeUndefined()
     expect(a1Style.fill?.patternType).toBe('none')
     expect(a1Style.numFmt === undefined || a1Style.numFmt === 'General').toBe(true)
-    expect(a1Style.border?.bottom?.style).toBe('thin')
-    expect(a1Style.xf.alignment?.vertical).toBe('middle')
+    expect(a1Style.border?.bottom).toBeUndefined()
+    expect(a1Style.border?.diagonal?.style).toBe('thin')
+    expect(a1Style.xf.alignment?.vertical).toBeUndefined()
     expect(a1Style.xf.alignment?.horizontal).toBeUndefined()
+    const rawStylesXml = zip.readText('xl/styles.xml')!
+    expect(rawStylesXml).toContain('textRotation="45"')
+    expect(rawStylesXml).toContain('shrinkToFit="1"')
     expect(a1Style.xf.alignment?.wrapText).toBe(false)
 
     // B1 had no unmodeled styles left and was deleted, so its <c> element is removed cleanly.
@@ -1078,5 +1093,1168 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     expect(sheet.cells.B1?.style).toBeUndefined()
     expect(sheet.cells.C1?.style).toEqual({ bold: true })
     expect(sheet.cells.D1?.style).toEqual({ color: '#000000', fill: '#FEF3C7' })
+  })
+})
+
+
+describe('xlsx dataValidations round-trip and patching', () => {
+  it('round-trips standard dataValidations with all fields and verifies inverted showDropDown XML semantics', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Tasks',
+          cells: {
+            A1: { value: 'Status', display: 'Status' },
+            A2: { value: 'Open', display: 'Open' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          dataValidations: [
+            {
+              ranges: [
+                { startRow: 1, startCol: 0, endRow: 20, endCol: 0 },
+                { startRow: 1, startCol: 2, endRow: 20, endCol: 2 }
+              ],
+              type: 'list',
+              formula1: '"Urgent!,Normal,Low"',
+              allowBlank: true,
+              showDropDown: true,
+              showInputMessage: true,
+              promptTitle: 'Choose status',
+              prompt: 'Pick one option',
+              showErrorMessage: true,
+              errorStyle: 'stop',
+              errorTitle: 'Bad Status',
+              error: 'Must be Urgent!, Normal, or Low'
+            },
+            {
+              ranges: [{ startRow: 1, startCol: 1, endRow: 20, endCol: 1 }],
+              type: 'list',
+              formula1: '"Yes,No"',
+              allowBlank: false,
+              showDropDown: false,
+              showErrorMessage: true,
+              errorStyle: 'warning',
+              errorTitle: 'Check',
+              error: 'Expected Yes or No'
+            },
+            {
+              ranges: [{ startRow: 1, startCol: 3, endRow: 20, endCol: 3 }],
+              type: 'whole',
+              operator: 'between',
+              formula1: '1',
+              formula2: '100',
+              allowBlank: true,
+              showErrorMessage: true,
+              errorStyle: 'information'
+            },
+            {
+              ranges: [{ startRow: 1, startCol: 4, endRow: 20, endCol: 4 }],
+              type: 'custom',
+              formula1: 'E2>0',
+              allowBlank: false,
+              showErrorMessage: true,
+              errorStyle: 'stop'
+            }
+          ]
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    const zip = await ZipArchive.fromBuffer(buf)
+    const wsXml = zip.readText('xl/worksheets/sheet1.xml')!
+    const wsRoot = parseXml(wsXml)
+    const dvs = findChild(wsRoot, 'dataValidations')
+    expect(dvs).toBeDefined()
+    const dvEls = findChildren(dvs!, 'dataValidation')
+    expect(dvEls).toHaveLength(4)
+
+    // Review Focus #1 & #2: showDropDown: true omits showDropDown="1", quoted "Urgent!" stays in standard <dataValidations>
+    expect(getAttr(dvEls[0]!, 'showDropDown')).toBeUndefined()
+    expect(getAttr(dvEls[0]!, 'sqref')).toBe('A2:A21 C2:C21')
+    expect(findChild(wsRoot, 'extLst')).toBeUndefined()
+
+    // Review Focus #1: showDropDown: false emits showDropDown="1"
+    expect(getAttr(dvEls[1]!, 'showDropDown')).toBe('1')
+    expect(getAttr(dvEls[1]!, 'errorStyle')).toBe('warning')
+
+    const { workbook: roundTripped } = await readXlsxBuffer(buf)
+    const rules = roundTripped.sheets[0]!.dataValidations!
+    expect(rules).toHaveLength(4)
+    expect(rules[0]).toMatchObject({
+      ranges: [
+        { startRow: 1, startCol: 0, endRow: 20, endCol: 0 },
+        { startRow: 1, startCol: 2, endRow: 20, endCol: 2 }
+      ],
+      type: 'list',
+      formula1: '"Urgent!,Normal,Low"',
+      allowBlank: true,
+      showDropDown: true,
+      showInputMessage: true,
+      promptTitle: 'Choose status',
+      prompt: 'Pick one option',
+      showErrorMessage: true,
+      errorStyle: 'stop',
+      errorTitle: 'Bad Status',
+      error: 'Must be Urgent!, Normal, or Low'
+    })
+    expect(rules[1]).toMatchObject({
+      type: 'list',
+      formula1: '"Yes,No"',
+      allowBlank: false,
+      showDropDown: false,
+      errorStyle: 'warning'
+    })
+    expect(rules[2]).toMatchObject({
+      type: 'whole',
+      operator: 'between',
+      formula1: '1',
+      formula2: '100',
+      errorStyle: 'information'
+    })
+    expect(rules[3]).toMatchObject({
+      type: 'custom',
+      formula1: 'E2>0',
+      allowBlank: false
+    })
+  })
+
+  it('round-trips cross-sheet x14:dataValidations and preserves sibling <ext> entries on in-place patch', async () => {
+    const sparklineExtUri = '{05C60535-1F16-4fd2-B633-F4F36F0B64E0}'
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '1')])])]),
+      el('extLst', null, [
+        el('ext', { uri: sparklineExtUri }, [el('x14:sparklineGroups')])
+      ])
+    ])
+    const listsXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [
+        el('row', { r: 1 }, [el('c', { r: 'A1', t: 'inlineStr' }, [el('is', null, [el('t', null, 'Alpha')])])])
+      ])
+    ])
+    const baseBuf = buildRawXlsxArchive({
+      sheets: [
+        { name: 'Main', xml: sheetXml },
+        { name: 'Lists', xml: listsXml }
+      ]
+    })
+
+    const { workbook } = await readXlsxBuffer(baseBuf)
+    workbook.sheets[0]!.dataValidations = [
+      {
+        ranges: [{ startRow: 1, startCol: 1, endRow: 20, endCol: 1 }],
+        type: 'list',
+        formula1: 'Lists!$A$1:$A$5',
+        allowBlank: true,
+        showDropDown: true,
+        showErrorMessage: true,
+        errorStyle: 'stop'
+      },
+      {
+        ranges: [{ startRow: 1, startCol: 2, endRow: 20, endCol: 2 }],
+        type: 'list',
+        formula1: 'Lists!$B$1:$B$5',
+        allowBlank: true,
+        showDropDown: false,
+        showErrorMessage: true
+      }
+    ]
+
+    const patchedBuf = await writeXlsxBuffer(workbook, baseBuf)
+    const zip = await ZipArchive.fromBuffer(patchedBuf)
+    const wsRoot = parseXml(zip.readText('xl/worksheets/sheet1.xml')!)
+
+    // Cross-sheet rules must NOT be emitted in standard <dataValidations>
+    expect(findChild(wsRoot, 'dataValidations')).toBeUndefined()
+
+    // Sibling sparklines <ext> preserved alongside x14:dataValidations <ext>
+    const extLst = findChild(wsRoot, 'extLst')
+    expect(extLst).toBeDefined()
+    const exts = findChildren(extLst!, 'ext')
+    expect(exts).toHaveLength(2)
+    expect(exts.some((e) => getAttr(e, 'uri') === sparklineExtUri)).toBe(true)
+    const x14Ext = exts.find(
+      (e) => getAttr(e, 'uri')?.toUpperCase() === '{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}'
+    )
+    expect(x14Ext).toBeDefined()
+
+    const { workbook: reread } = await readXlsxBuffer(patchedBuf)
+    expect(reread.sheets[0]!.dataValidations).toHaveLength(2)
+    expect(reread.sheets[0]!.dataValidations![0]).toMatchObject({
+      type: 'list',
+      formula1: 'Lists!$A$1:$A$5',
+      showDropDown: true,
+      allowBlank: true
+    })
+    expect(reread.sheets[0]!.dataValidations![1]).toMatchObject({
+      type: 'list',
+      formula1: 'Lists!$B$1:$B$5',
+      showDropDown: false
+    })
+
+    // Removing cross-sheet validations leaves sibling <ext> intact
+    reread.sheets[0]!.dataValidations = undefined
+    const clearedBuf = await writeXlsxBuffer(reread, patchedBuf)
+    const clearedZip = await ZipArchive.fromBuffer(clearedBuf)
+    const clearedRoot = parseXml(clearedZip.readText('xl/worksheets/sheet1.xml')!)
+    const remainingExts = findChildren(findChild(clearedRoot, 'extLst')!, 'ext')
+    expect(remainingExts).toHaveLength(1)
+    expect(getAttr(remainingExts[0]!, 'uri')).toBe(sparklineExtUri)
+  })
+
+  it('round-trips full-column and full-row sqref without inflating sheet rowCount or colCount', async () => {
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '1')])])]),
+      el('dataValidations', { count: 1 }, [
+        el('dataValidation', { type: 'list', allowBlank: '1', sqref: 'B:B 2:2' }, [
+          el('formula1', null, '"Yes,No"')
+        ])
+      ])
+    ])
+    const rawBuf = buildRawXlsxArchive({ sheets: [{ name: 'Sheet1', xml: sheetXml }] })
+    const { workbook } = await readXlsxBuffer(rawBuf)
+    const sheet = workbook.sheets[0]!
+    // Review Focus #3: must not inflate rowCount/colCount
+    expect(sheet.rowCount).toBeLessThan(100)
+    expect(sheet.colCount).toBeLessThan(100)
+    expect(sheet.dataValidations).toHaveLength(1)
+
+    const outBuf = await writeXlsxBuffer(workbook, rawBuf)
+    const outZip = await ZipArchive.fromBuffer(outBuf)
+    const outRoot = parseXml(outZip.readText('xl/worksheets/sheet1.xml')!)
+    const dvEl = findChildren(findChild(outRoot, 'dataValidations')!, 'dataValidation')[0]!
+    expect(getAttr(dvEl, 'sqref')).toBe('B:B 2:2')
+  })
+
+  it('preserves showErrorMessage: false when omitted or "0" in OOXML without mutating to "1" on save', async () => {
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, 'Yes')])])]),
+      el('dataValidations', { count: 2 }, [
+        el('dataValidation', { type: 'list', allowBlank: '1', sqref: 'A1' }, [
+          el('formula1', null, '"Yes,No"')
+        ]),
+        el('dataValidation', { type: 'list', showErrorMessage: '0', sqref: 'A2' }, [
+          el('formula1', null, '"Yes,No"')
+        ])
+      ])
+    ])
+    const rawBuf = buildRawXlsxArchive({ sheets: [{ name: 'Sheet1', xml: sheetXml }] })
+    const { workbook } = await readXlsxBuffer(rawBuf)
+    expect(workbook.sheets[0]!.dataValidations![0]!.showErrorMessage).toBe(false)
+    expect(workbook.sheets[0]!.dataValidations![1]!.showErrorMessage).toBe(false)
+
+    const savedBuf = await writeXlsxBuffer(workbook, rawBuf)
+    const savedZip = await ZipArchive.fromBuffer(savedBuf)
+    const savedRoot = parseXml(savedZip.readText('xl/worksheets/sheet1.xml')!)
+    const savedDvs = findChildren(findChild(savedRoot, 'dataValidations')!, 'dataValidation')
+    expect(getAttr(savedDvs[0]!, 'showErrorMessage')).toBeUndefined()
+    expect(getAttr(savedDvs[1]!, 'showErrorMessage')).toBeUndefined()
+  })
+})
+
+
+describe('xlsx freezePane and hiddenCols round-trip and patching', () => {
+  it('round-trips frozen top row, frozen first col, frozen both, and unfreezing on in-place patch', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'TopRow',
+          cells: { A1: { value: 'H1', display: 'H1' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          freezePane: { rows: 1, cols: 0 }
+        },
+        {
+          name: 'FirstCol',
+          cells: { A1: { value: 'H1', display: 'H1' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          freezePane: { rows: 0, cols: 1 }
+        },
+        {
+          name: 'Both',
+          cells: { A1: { value: 'H1', display: 'H1' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          freezePane: { rows: 2, cols: 3 }
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    const zip = await ZipArchive.fromBuffer(buf)
+
+    const ws1 = parseXml(zip.readText('xl/worksheets/sheet1.xml')!)
+    const pane1 = findDescendant(ws1, 'pane')!
+    expect(getAttr(pane1, 'state')).toBe('frozen')
+    expect(getAttr(pane1, 'ySplit')).toBe('1')
+    expect(getAttr(pane1, 'xSplit')).toBeUndefined()
+    expect(getAttr(pane1, 'topLeftCell')).toBe('A2')
+    expect(getAttr(pane1, 'activePane')).toBe('bottomLeft')
+
+    const ws2 = parseXml(zip.readText('xl/worksheets/sheet2.xml')!)
+    const pane2 = findDescendant(ws2, 'pane')!
+    expect(getAttr(pane2, 'state')).toBe('frozen')
+    expect(getAttr(pane2, 'xSplit')).toBe('1')
+    expect(getAttr(pane2, 'ySplit')).toBeUndefined()
+    expect(getAttr(pane2, 'topLeftCell')).toBe('B1')
+    expect(getAttr(pane2, 'activePane')).toBe('topRight')
+
+    const ws3 = parseXml(zip.readText('xl/worksheets/sheet3.xml')!)
+    const pane3 = findDescendant(ws3, 'pane')!
+    expect(getAttr(pane3, 'xSplit')).toBe('3')
+    expect(getAttr(pane3, 'ySplit')).toBe('2')
+    expect(getAttr(pane3, 'topLeftCell')).toBe('D3')
+    expect(getAttr(pane3, 'activePane')).toBe('bottomRight')
+
+    const { workbook: reread } = await readXlsxBuffer(buf)
+    expect(reread.sheets[0]!.freezePane).toEqual({ rows: 1, cols: 0 })
+    expect(reread.sheets[1]!.freezePane).toEqual({ rows: 0, cols: 1 })
+    expect(reread.sheets[2]!.freezePane).toEqual({ rows: 2, cols: 3 })
+
+    // Unfreezing removes <pane> and pane-qualified <selection> on in-place patch
+    delete reread.sheets[2]!.freezePane
+    const unfrozenBuf = await writeXlsxBuffer(reread, buf)
+    const unfrozenZip = await ZipArchive.fromBuffer(unfrozenBuf)
+    const unfrozenWs3 = parseXml(unfrozenZip.readText('xl/worksheets/sheet3.xml')!)
+    expect(findDescendant(unfrozenWs3, 'pane')).toBeUndefined()
+    const selections = findChildren(findDescendant(unfrozenWs3, 'sheetView')!, 'selection')
+    expect(selections.some((s) => getAttr(s, 'pane') !== undefined)).toBe(false)
+  })
+
+  it('does not misread non-frozen split panes (twips) as freezePane and preserves them on patch', async () => {
+    const splitSheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetViews', null, [
+        el('sheetView', { workbookViewId: 0 }, [
+          el('pane', { state: 'split', xSplit: 2400, ySplit: 1200, topLeftCell: 'C5' })
+        ])
+      ]),
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '1')])])])
+    ])
+    const defaultStateSplitXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetViews', null, [
+        el('sheetView', { workbookViewId: 0 }, [el('pane', { xSplit: 2400, ySplit: 1200 })])
+      ]),
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '2')])])])
+    ])
+
+    const rawBuf = buildRawXlsxArchive({
+      sheets: [
+        { name: 'ExplicitSplit', xml: splitSheetXml },
+        { name: 'OmittedStateSplit', xml: defaultStateSplitXml }
+      ]
+    })
+
+    // Review Focus #1: neither should be misread as frozen rows/cols
+    const { workbook } = await readXlsxBuffer(rawBuf)
+    expect(workbook.sheets[0]!.freezePane).toBeUndefined()
+    expect(workbook.sheets[1]!.freezePane).toBeUndefined()
+
+    const patchedBuf = await writeXlsxBuffer(workbook, rawBuf)
+    const patchedZip = await ZipArchive.fromBuffer(patchedBuf)
+    const patchedPane1 = findDescendant(parseXml(patchedZip.readText('xl/worksheets/sheet1.xml')!), 'pane')
+    const patchedPane2 = findDescendant(parseXml(patchedZip.readText('xl/worksheets/sheet2.xml')!), 'pane')
+    expect(getAttr(patchedPane1!, 'state')).toBe('split')
+    expect(getAttr(patchedPane1!, 'ySplit')).toBe('1200')
+    expect(getAttr(patchedPane2!, 'xSplit')).toBe('2400')
+  })
+
+  it('round-trips hiddenCols without width, splits multi-col spans on unhide, coalesces, and preserves trailing spans > 1024', async () => {
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('cols', null, [
+        el('col', { min: 3, max: 3, hidden: 1 }),
+        el('col', { min: 5, max: 7, width: 14, customWidth: 1, hidden: 1 }),
+        el('col', { min: 11, max: 16384, hidden: 1 })
+      ]),
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '1')])])])
+    ])
+    const rawBuf = buildRawXlsxArchive({ sheets: [{ name: 'Sheet1', xml: sheetXml }] })
+
+    // Review Focus #2 + trailing span rule
+    const { workbook } = await readXlsxBuffer(rawBuf)
+    expect(workbook.sheets[0]!.hiddenCols).toEqual([2, 4, 5, 6])
+
+    // Unhide col F (index 5, 1-based col 6) inside 5..7 span, and hide newly adjacent cols [1, 2, 3]
+    workbook.sheets[0]!.hiddenCols = [1, 2, 3, 4, 6]
+    const patchedBuf = await writeXlsxBuffer(workbook, rawBuf)
+    const patchedZip = await ZipArchive.fromBuffer(patchedBuf)
+    const colsEl = findChild(parseXml(patchedZip.readText('xl/worksheets/sheet1.xml')!), 'cols')!
+    const colEls = findChildren(colsEl, 'col')
+
+    // Trailing span 11..16384 preserved untouched
+    const trailing = colEls.find((c) => getAttr(c, 'min') === '11' && getAttr(c, 'max') === '16384')
+    expect(trailing).toBeDefined()
+    expect(getAttr(trailing!, 'hidden')).toBe('1')
+
+    // Split col 6 (index 5) keeps width="14" without hidden="1"
+    const col6 = colEls.find((c) => getAttr(c, 'min') === '6' && getAttr(c, 'max') === '6')
+    expect(col6).toBeDefined()
+    expect(getAttr(col6!, 'hidden')).toBeUndefined()
+    expect(getAttr(col6!, 'width')).toBe('14')
+
+    // Newly hidden cols 2..4 (indices 1,2,3) coalesced with valid width and hidden="1"
+    const coalesced = colEls.find((c) => getAttr(c, 'min') === '2' && getAttr(c, 'max') === '4')
+    expect(coalesced).toBeDefined()
+    expect(getAttr(coalesced!, 'hidden')).toBe('1')
+    expect(Number(getAttr(coalesced!, 'width'))).toBeGreaterThan(0)
+
+    const { workbook: reread } = await readXlsxBuffer(patchedBuf)
+    expect(reread.sheets[0]!.hiddenCols).toEqual([1, 2, 3, 4, 6])
+  })
+})
+
+describe('xlsx rich styling, borders, and merged-cell perimeter round-trip', () => {
+  it('round-trips strike, fontSize, fontFamily, valign, indent, and all 6 border styles with sparse default fonts', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Styled',
+          cells: {
+            A1: { value: 'Plain' },
+            B1: {
+              value: 'Header',
+              style: {
+                bold: true,
+                strike: true,
+                fontSize: 16,
+                fontFamily: 'Georgia',
+                valign: 'top',
+                indent: 2,
+                borders: {
+                  top: { style: 'thin' },
+                  right: { style: 'medium', color: '#2563EB' },
+                  bottom: { style: 'double', color: '#111827' },
+                  left: { style: 'dashed', color: '#EF4444' }
+                }
+              }
+            },
+            C1: {
+              value: 'Middle',
+              style: {
+                valign: 'middle',
+                borders: {
+                  top: { style: 'thick' },
+                  bottom: { style: 'dotted' }
+                }
+              }
+            },
+            D1: {
+              value: 'Bottom',
+              style: { valign: 'bottom' }
+            }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 6
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    const { workbook: reread } = await readXlsxBuffer(buf)
+    const sheet = reread.sheets[0]!
+
+    // Default cell remains completely sparse (no default fontFamily/fontSize bloat)
+    expect(sheet.cells.A1?.style).toBeUndefined()
+    expect(sheet.cells.B1?.style).toEqual({
+      bold: true,
+      strike: true,
+      fontSize: 16,
+      fontFamily: 'Georgia',
+      valign: 'top',
+      indent: 2,
+      borders: {
+        top: { style: 'thin' },
+        right: { style: 'medium', color: '#2563EB' },
+        bottom: { style: 'double', color: '#111827' },
+        left: { style: 'dashed', color: '#EF4444' }
+      }
+    })
+    expect(sheet.cells.C1?.style).toEqual({
+      valign: 'middle',
+      borders: {
+        top: { style: 'thick' },
+        bottom: { style: 'dotted' }
+      }
+    })
+    expect(sheet.cells.D1?.style).toEqual({ valign: 'bottom' })
+
+    // Verify OOXML uses vertical="center" for valign="middle"
+    const zip = ZipArchive.fromBuffer(buf)
+    const stylesXml = zip.readText('xl/styles.xml')!
+    expect(stylesXml).toContain('vertical="center"')
+    expect(stylesXml).toContain('indent="2"')
+  })
+
+  it('preserves untouched unmodeled border sides (slantDashDot + theme tint) and diagonal borders on single-side edits', async () => {
+    // Review Focus #2
+    const origStyles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 2 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')]),
+        el('border', { diagonalUp: 1 }, [
+          el('left', { style: 'slantDashDot' }, [el('color', { theme: 4, tint: '0.4' })]),
+          el('right'),
+          el('top'),
+          el('bottom'),
+          el('diagonal', { style: 'thin' }, [el('color', { rgb: 'FF00AA00' })])
+        ])
+      ]),
+      el('cellXfs', { count: 2 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 }),
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 1, xfId: 0, applyBorder: 1 })
+      ])
+    ])
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1', s: 1 }, [el('v', null, '10')])])])
+    ])
+    const origBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Sheet1', xml: sheetXml }],
+      styles: origStyles
+    })
+
+    const { workbook } = await readXlsxBuffer(origBuf)
+    // Add top border while keeping existing left border untouched
+    const curBorders = workbook.sheets[0]!.cells.A1!.style!.borders!
+    expect(curBorders.left?.style).toBe('dashed')
+    workbook.sheets[0]!.cells.A1!.style!.borders = {
+      ...curBorders,
+      top: { style: 'medium', color: '#2563EB' }
+    }
+
+    const patchedBuf = await writeXlsxBuffer(workbook, origBuf)
+    const zip = ZipArchive.fromBuffer(patchedBuf)
+    const stylesRoot = parseXml(zip.readText('xl/styles.xml')!)
+    const rawSheet = getWorksheetRootByName(zip, 'Sheet1')
+    const a1XfIdx = Number(getAttr(findCellEl(rawSheet, 'A1'), 's'))
+    const xfs = findChildren(findChild(stylesRoot, 'cellXfs')!, 'xf')
+    const borderId = Number(getAttr(xfs[a1XfIdx]!, 'borderId'))
+    const borders = findChildren(findChild(stylesRoot, 'borders')!, 'border')
+    const borderEl = borders[borderId]!
+
+    expect(getAttr(borderEl, 'diagonalUp')).toBe('1')
+    const leftEl = findChild(borderEl, 'left')!
+    expect(getAttr(leftEl, 'style')).toBe('slantDashDot')
+    const leftColor = findChild(leftEl, 'color')!
+    expect(getAttr(leftColor, 'theme')).toBe('4')
+    expect(getAttr(leftColor, 'tint')).toBe('0.4')
+    const topEl = findChild(borderEl, 'top')!
+    expect(getAttr(topEl, 'style')).toBe('medium')
+    const diagEl = findChild(borderEl, 'diagonal')!
+    expect(getAttr(diagEl, 'style')).toBe('thin')
+  })
+
+  it('reconciles merged-cell perimeter borders on read/write and strips stale non-master borders when cleared', async () => {
+    // Review Focus #1
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Merged',
+          cells: {
+            A1: {
+              value: 'Merged Box',
+              style: {
+                fill: '#FEF3C7',
+                borders: {
+                  top: { style: 'medium', color: '#1E40AF' },
+                  right: { style: 'medium', color: '#1E40AF' },
+                  bottom: { style: 'double', color: '#1E40AF' },
+                  left: { style: 'medium', color: '#1E40AF' }
+                }
+              }
+            }
+          },
+          merges: [{ startRow: 0, startCol: 0, endRow: 1, endCol: 2 }], // A1:C2
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 6
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    // Verify perimeter cells C1, A2, B2, C2 received outer border edges in XML
+    const zip = ZipArchive.fromBuffer(buf)
+    const styleBook = StyleBook.fromXml(parseXml(zip.readText('xl/styles.xml')!))
+    const rawSheet = getWorksheetRootByName(zip, 'Merged')
+    const c1Style = styleBook.inspectCellXf(Number(getAttr(findCellEl(rawSheet, 'C1'), 's')))!
+    const c2Style = styleBook.inspectCellXf(Number(getAttr(findCellEl(rawSheet, 'C2'), 's')))!
+    expect(c1Style.border?.top?.style).toBe('medium')
+    expect(c1Style.border?.right?.style).toBe('medium')
+    expect(c1Style.border?.bottom).toBeUndefined()
+    expect(c2Style.border?.right?.style).toBe('medium')
+    expect(c2Style.border?.bottom?.style).toBe('double')
+
+    // Read back -> master A1 reconstructs all 4 perimeter borders
+    const { workbook: reread } = await readXlsxBuffer(buf)
+    expect(reread.sheets[0]!.cells.A1!.style?.borders).toEqual({
+      top: { style: 'medium', color: '#1E40AF' },
+      right: { style: 'medium', color: '#1E40AF' },
+      bottom: { style: 'double', color: '#1E40AF' },
+      left: { style: 'medium', color: '#1E40AF' }
+    })
+
+    // Clear all borders & fill from A1, patch in place -> reload MUST NOT resurrect old perimeter borders!
+    delete reread.sheets[0]!.cells.A1!.style
+    const clearedBuf = await writeXlsxBuffer(reread, buf)
+    const { workbook: afterClear } = await readXlsxBuffer(clearedBuf)
+    expect(afterClear.sheets[0]!.cells.A1!.style).toBeUndefined()
+  })
+
+  it('drops empty bordered merged cells cleanly on clearRangeFormatting, preserves theme="1" borders on light fills, and preserves unmodeled vertical="justify"', async () => {
+    // 1. Empty bordered merge read -> clearRangeFormatting MUST delete ghost master cell cleanly
+    const emptyMergeWb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'EmptyMerge',
+          cells: {
+            A1: {
+              style: {
+                borders: {
+                  top: { style: 'thin' },
+                  right: { style: 'thin' },
+                  bottom: { style: 'thin' },
+                  left: { style: 'thin' }
+                }
+              }
+            }
+          },
+          merges: [{ startRow: 0, startCol: 0, endRow: 1, endCol: 1 }],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 6
+        }
+      ]
+    }
+    const emptyMergeBuf = await writeXlsxBuffer(emptyMergeWb)
+    const { workbook: readEmptyMerge } = await readXlsxBuffer(emptyMergeBuf)
+    expect(readEmptyMerge.sheets[0]!.cells.A1?.style?.borders?.bottom?.style).toBe('thin')
+    const afterClearEmpty = clearRangeFormatting(readEmptyMerge, 0, {
+      startRow: 0,
+      startCol: 0,
+      endRow: 1,
+      endCol: 1
+    })
+    expect(afterClearEmpty.sheets[0]!.cells.A1).toBeUndefined()
+
+    // 2. theme="1" border on a light-filled cell MUST preserve explicit dark color (not strip to auto ink)
+    // 3. Unmodeled vertical="justify" alignment MUST survive unrelated style edits (e.g., bold: true)
+    const craftedStyles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 3 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })]),
+        el('fill', null, [el('patternFill', { patternType: 'solid' }, [el('fgColor', { rgb: 'FFFEF3C7' })])])
+      ]),
+      el('borders', { count: 2 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')]),
+        el('border', null, [
+          el('left'),
+          el('right'),
+          el('top'),
+          el('bottom', { style: 'medium' }, [el('color', { theme: 1 })]),
+          el('diagonal')
+        ])
+      ]),
+      el('cellXfs', { count: 3 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 }),
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 2, borderId: 1, xfId: 0, applyFill: 1, applyBorder: 1 }),
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0, applyAlignment: 1 }, [
+          el('alignment', { vertical: 'justify' })
+        ])
+      ])
+    ])
+    const craftedSheet = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [
+        el('row', { r: 1 }, [el('c', { r: 'A1', s: 1, t: 'inlineStr' }, [el('is', null, [el('t', null, 'Header')])])]),
+        el('row', { r: 2 }, [el('c', { r: 'A2', s: 2, t: 'inlineStr' }, [el('is', null, [el('t', null, 'Justified')])])])
+      ])
+    ])
+    const craftedBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'ThemeAndJustify', xml: craftedSheet }],
+      styles: craftedStyles
+    })
+
+    const { workbook: loaded } = await readXlsxBuffer(craftedBuf)
+    // theme="1" resolves to #000000; on a light-filled cell (#FEF3C7) it must NOT be stripped to undefined!
+    expect(loaded.sheets[0]!.cells.A1!.style?.fill).toBe('#FEF3C7')
+    expect(loaded.sheets[0]!.cells.A1!.style?.borders?.bottom).toEqual({
+      style: 'medium',
+      color: '#000000'
+    })
+
+    // Toggle bold on A2 -> vertical="justify" must survive in-place patch!
+    loaded.sheets[0]!.cells.A2!.style = { bold: true }
+    const patchedBuf = await writeXlsxBuffer(loaded, craftedBuf)
+    const patchedZip = ZipArchive.fromBuffer(patchedBuf)
+    const patchedWs = getWorksheetRootByName(patchedZip, 'ThemeAndJustify')
+    const a2XfIdx = Number(getAttr(findCellEl(patchedWs, 'A2'), 's'))
+    const stylesRoot = parseXml(patchedZip.readText('xl/styles.xml')!)
+    const xfs = findChildren(findChild(stylesRoot, 'cellXfs')!, 'xf')
+    const alignEl = findChild(xfs[a2XfIdx]!, 'alignment')
+    expect(alignEl).toBeDefined()
+    expect(getAttr(alignEl!, 'vertical')).toBe('justify')
+  })
+})
+
+describe('xlsx conditionalFormats and dxfs round-trip and patching', () => {
+  it('round-trips all modeled conditional formatting rule types, dxfs, canonical child order, and implicit iconSet floor cfvo', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'CF',
+          cells: {
+            A1: { value: 10 },
+            A2: { value: 50 },
+            A3: { value: 100 },
+            B1: { value: 'Overdue' },
+            B2: { value: '#DIV/0!' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 20,
+          colCount: 10,
+          dataValidations: [
+            {
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              type: 'whole',
+              operator: 'greaterThanOrEqual',
+              formula1: '0',
+              allowBlank: true
+            }
+          ],
+          conditionalFormats: [
+            {
+              id: 'cf-1',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 1,
+              stopIfTrue: true,
+              type: 'cellIs',
+              operator: 'greaterThan',
+              formula1: '40',
+              style: { bold: true, fill: '#FFC7CE', color: '#9C0006', borders: { bottom: { style: 'double', color: '#9C0006' } }, numFmt: '$#,##0' }
+            },
+            {
+              id: 'cf-2',
+              ranges: [{ startRow: 0, startCol: 1, endRow: 2, endCol: 1 }],
+              priority: 2,
+              type: 'containsText',
+              text: 'Overdue',
+              style: { italic: true, fill: '#FEF3C7' }
+            },
+            {
+              id: 'cf-3',
+              ranges: [{ startRow: 0, startCol: 1, endRow: 2, endCol: 1 }],
+              priority: 3,
+              type: 'containsBlanks',
+              style: { fill: '#E2E8F0' }
+            },
+            {
+              id: 'cf-4',
+              ranges: [{ startRow: 0, startCol: 1, endRow: 2, endCol: 1 }],
+              priority: 4,
+              type: 'containsErrors',
+              style: { color: '#DC2626' }
+            },
+            {
+              id: 'cf-5',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 5,
+              type: 'duplicateValues',
+              style: { underline: true }
+            },
+            {
+              id: 'cf-6',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 6,
+              type: 'top10',
+              rank: 20,
+              percent: true,
+              bottom: true,
+              style: { strike: true }
+            },
+            {
+              id: 'cf-7',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 7,
+              type: 'aboveAverage',
+              above: false,
+              equalAverage: true,
+              stdDev: 1,
+              style: { color: '#1D4ED8' }
+            },
+            {
+              id: 'cf-8',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 1 }],
+              priority: 8,
+              type: 'expression',
+              formula1: '=$A1>25',
+              style: { fill: '#DCFCE7' }
+            },
+            {
+              id: 'cf-9',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 9,
+              type: 'colorScale',
+              colorScale: [
+                { type: 'min', color: '#F8696B' },
+                { type: 'percentile', value: '50', color: '#FFEB84' },
+                { type: 'max', color: '#63BE7B' }
+              ]
+            },
+            {
+              id: 'cf-10',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 10,
+              type: 'dataBar',
+              dataBar: {
+                min: { type: 'num', value: '0' },
+                max: { type: 'max' },
+                color: '#2563EB',
+                showValue: false
+              }
+            },
+            {
+              id: 'cf-11',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 11,
+              type: 'iconSet',
+              iconSet: {
+                name: '3Arrows',
+                thresholds: [
+                  { type: 'percent', value: '33', gte: false },
+                  { type: 'percent', value: '67', gte: true }
+                ],
+                reverse: true,
+                showValue: false
+              }
+            }
+          ]
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    const zip = ZipArchive.fromBuffer(buf)
+
+    // Verify canonical worksheet child ordering (<conditionalFormatting> before <dataValidations>)
+    const wsRoot = getWorksheetRootByName(zip, 'CF')
+    const childNames = wsRoot.children
+      .filter((c): c is XmlElement => c.type === 'element')
+      .map((c) => c.name)
+    const firstCfIdx = childNames.indexOf('conditionalFormatting')
+    const dvIdx = childNames.indexOf('dataValidations')
+    expect(firstCfIdx).toBeGreaterThan(-1)
+    expect(dvIdx).toBeGreaterThan(firstCfIdx)
+
+    // Verify <dxfs> emitted in xl/styles.xml
+    const stylesRoot = parseXml(zip.readText('xl/styles.xml')!)
+    const dxfsEl = findChild(stylesRoot, 'dxfs')
+    expect(dxfsEl).toBeDefined()
+    expect(Number(getAttr(dxfsEl!, 'count'))).toBeGreaterThanOrEqual(8)
+
+    // Verify canonical Excel <formula> on text/blank/error rules and 3 <cfvo>s on 3Arrows iconSet
+    const cfEls = findChildren(wsRoot, 'conditionalFormatting')
+    const allRules = cfEls.flatMap((cf) => findChildren(cf, 'cfRule'))
+    const containsTextRule = allRules.find((r) => getAttr(r, 'type') === 'containsText')!
+    expect(getText(findChild(containsTextRule, 'formula')!)).toContain('SEARCH("Overdue",B1)')
+    const blanksRule = allRules.find((r) => getAttr(r, 'type') === 'containsBlanks')!
+    expect(getText(findChild(blanksRule, 'formula')!)).toBe('LEN(TRIM(B1))=0')
+    const errorsRule = allRules.find((r) => getAttr(r, 'type') === 'containsErrors')!
+    expect(getText(findChild(errorsRule, 'formula')!)).toBe('ISERROR(B1)')
+    const iconRule = allRules.find((r) => getAttr(r, 'type') === 'iconSet')!
+    const iconSetEl = findChild(iconRule, 'iconSet')!
+    const iconCfvos = findChildren(iconSetEl, 'cfvo')
+    expect(iconCfvos.length).toBe(3)
+    expect(getAttr(iconCfvos[0]!, 'val')).toBe('0')
+    expect(getAttr(iconCfvos[1]!, 'gte')).toBe('0')
+
+    // Read back and verify full fidelity
+    const { workbook: reread } = await readXlsxBuffer(buf)
+    const cfs = reread.sheets[0]!.conditionalFormats!
+    expect(cfs.length).toBe(11)
+    expect(cfs[0]!.stopIfTrue).toBe(true)
+    expect(cfs[0]!.style).toEqual({
+      bold: true,
+      fill: '#FFC7CE',
+      color: '#9C0006',
+      borders: { bottom: { style: 'double', color: '#9C0006' } },
+      numFmt: '$#,##0'
+    })
+    expect(cfs[1]!.text).toBe('Overdue')
+    expect(cfs[5]!.percent).toBe(true)
+    expect(cfs[5]!.bottom).toBe(true)
+    expect(cfs[6]!.above).toBe(false)
+    expect(cfs[6]!.equalAverage).toBe(true)
+    expect(cfs[6]!.stdDev).toBe(1)
+    expect(cfs[7]!.formula1).toBe('$A1>25')
+    expect(cfs[8]!.colorScale).toEqual([
+      { type: 'min', color: '#F8696B' },
+      { type: 'percentile', value: '50', color: '#FFEB84' },
+      { type: 'max', color: '#63BE7B' }
+    ])
+    expect(cfs[9]!.dataBar).toEqual({
+      min: { type: 'num', value: '0' },
+      max: { type: 'max' },
+      color: '#2563EB',
+      showValue: false
+    })
+    expect(cfs[10]!.iconSet).toEqual({
+      name: '3Arrows',
+      thresholds: [
+        { type: 'percent', value: '33', gte: false },
+        { type: 'percent', value: '67' }
+      ],
+      reverse: true,
+      showValue: false
+    })
+  })
+
+  it('reads Excel <dxf> solid-fill <bgColor> and tri-state <b val="0"/> / <u val="none"/> without mutating existing dxfIds (Review Focus #2)', async () => {
+    const styles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 1 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')])
+      ]),
+      el('cellXfs', { count: 1 }, [el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 })]),
+      el('dxfs', { count: 2 }, [
+        // dxf 0: unreferenced by modeled rules (e.g., table or unmodeled rule) — must stay at index 0
+        el('dxf', null, [el('font', null, [el('i')])]),
+        // dxf 1: Excel-style solid <bgColor> fill + tri-state <b val="0"/> + <u val="none"/>
+        el('dxf', null, [
+          el('font', null, [el('b', { val: 0 }), el('u', { val: 'none' }), el('color', { rgb: 'FF9C0006' })]),
+          el('fill', null, [el('patternFill', null, [el('bgColor', { rgb: 'FFFFC7CE' })])])
+        ])
+      ])
+    ])
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '100')])])]),
+      el('conditionalFormatting', { sqref: 'A1:A5' }, [
+        el('cfRule', { type: 'cellIs', dxfId: 1, priority: 1, operator: 'greaterThan' }, [
+          el('formula', null, '50')
+        ])
+      ])
+    ])
+    const origBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Sheet1', xml: sheetXml }],
+      styles
+    })
+
+    const { workbook } = await readXlsxBuffer(origBuf)
+    expect(workbook.sheets[0]!.conditionalFormats![0]!.style).toEqual({
+      bold: false,
+      underline: false,
+      color: '#9C0006',
+      fill: '#FFC7CE'
+    })
+
+    // Add a second modeled rule and patch -> dxf 0 must remain intact at index 0
+    workbook.sheets[0]!.conditionalFormats!.push({
+      id: 'cf-new',
+      ranges: [{ startRow: 0, startCol: 0, endRow: 4, endCol: 0 }],
+      priority: 2,
+      type: 'cellIs',
+      operator: 'lessThan',
+      formula1: '10',
+      style: { bold: true, fill: '#DCFCE7' }
+    })
+    const patchedBuf = await writeXlsxBuffer(workbook, origBuf)
+    const patchedZip = ZipArchive.fromBuffer(patchedBuf)
+    const patchedStyles = parseXml(patchedZip.readText('xl/styles.xml')!)
+    const dxfs = findChildren(findChild(patchedStyles, 'dxfs')!, 'dxf')
+    expect(dxfs.length).toBeGreaterThanOrEqual(3)
+    expect(findChild(findChild(dxfs[0]!, 'font')!, 'i')).toBeDefined()
+
+    const { workbook: reread } = await readXlsxBuffer(patchedBuf)
+    expect(reread.sheets[0]!.conditionalFormats![0]!.style).toEqual({
+      bold: false,
+      underline: false,
+      color: '#9C0006',
+      fill: '#FFC7CE'
+    })
+  })
+
+  it('preserves unmodeled <cfRule> (timePeriod & unknown iconSet) inside mixed <conditionalFormatting> blocks with unique remapped priorities and preserves x14:conditionalFormattings (Review Focus #1)', async () => {
+    const styles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 1 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')])
+      ]),
+      el('cellXfs', { count: 1 }, [el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 })]),
+      el('dxfs', { count: 2 }, [
+        el('dxf', null, [el('fill', null, [el('patternFill', null, [el('bgColor', { rgb: 'FFFFC7CE' })])])]),
+        el('dxf', null, [el('fill', null, [el('patternFill', null, [el('bgColor', { rgb: 'FFDCFCE7' })])])])
+      ])
+    ])
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '42')])])]),
+      el('conditionalFormatting', { sqref: 'A1:A10' }, [
+        el('cfRule', { type: 'cellIs', dxfId: 0, priority: 1, operator: 'greaterThan' }, [
+          el('formula', null, '10')
+        ]),
+        el('cfRule', { type: 'timePeriod', dxfId: 1, priority: 2, timePeriod: 'today' }, [
+          el('formula', null, 'FLOOR(A1,1)=TODAY()')
+        ]),
+        el('cfRule', { type: 'iconSet', priority: 3 }, [
+          el('iconSet', { iconSet: '5Boxes' }, [
+            el('cfvo', { type: 'percent', val: 0 }),
+            el('cfvo', { type: 'percent', val: 20 }),
+            el('cfvo', { type: 'percent', val: 40 }),
+            el('cfvo', { type: 'percent', val: 60 }),
+            el('cfvo', { type: 'percent', val: 80 })
+          ])
+        ])
+      ]),
+      el('extLst', null, [
+        el('ext', { uri: '{78C0D931-6437-407D-A8EE-F0AAD7539E65}' }, [
+          el('x14:conditionalFormattings', null, [el('x14:conditionalFormatting')])
+        ])
+      ])
+    ])
+    const origBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Mixed', xml: sheetXml }],
+      styles
+    })
+
+    const { workbook } = await readXlsxBuffer(origBuf)
+    // Only the modeled cellIs rule is exposed in sheet.conditionalFormats (unmodeled timePeriod & 5Boxes skipped cleanly)
+    expect(workbook.sheets[0]!.conditionalFormats!.length).toBe(1)
+    expect(workbook.sheets[0]!.conditionalFormats![0]!.type).toBe('cellIs')
+
+    // Add a second modeled rule on A1:A10 and patch in place
+    workbook.sheets[0]!.conditionalFormats!.push({
+      id: 'cf-added',
+      ranges: [{ startRow: 0, startCol: 0, endRow: 9, endCol: 0 }],
+      priority: 2,
+      type: 'dataBar',
+      dataBar: { color: '#2563EB' }
+    })
+
+    const patchedBuf = await writeXlsxBuffer(workbook, origBuf)
+    const patchedZip = ZipArchive.fromBuffer(patchedBuf)
+    const patchedWs = getWorksheetRootByName(patchedZip, 'Mixed')
+    const cfRules = findChildren(patchedWs, 'conditionalFormatting').flatMap((cf) =>
+      findChildren(cf, 'cfRule')
+    )
+    expect(cfRules.length).toBe(4)
+
+    // All 4 priorities MUST be strictly unique (modeled 1,2; preserved unmodeled remapped to 3,4)
+    const priorities = cfRules.map((r) => Number(getAttr(r, 'priority')))
+    expect(new Set(priorities).size).toBe(4)
+    expect(priorities.sort((a, b) => a - b)).toEqual([1, 2, 3, 4])
+
+    // Both unmodeled rules preserved verbatim
+    const timeRule = cfRules.find((r) => getAttr(r, 'type') === 'timePeriod')
+    expect(timeRule).toBeDefined()
+    expect(getAttr(timeRule!, 'timePeriod')).toBe('today')
+    const boxesRule = cfRules.find(
+      (r) => getAttr(r, 'type') === 'iconSet' && getAttr(findChild(r, 'iconSet'), 'iconSet') === '5Boxes'
+    )
+    expect(boxesRule).toBeDefined()
+    expect(findChildren(findChild(boxesRule!, 'iconSet')!, 'cfvo').length).toBe(5)
+
+    // x14:conditionalFormattings preserved untouched in extLst
+    expect(patchedZip.readText('xl/worksheets/sheet1.xml')!).toContain('x14:conditionalFormattings')
+  })
+
+  it('preserves malformed colorScale/dataBar rules on patch, writes ISO date cellIs formulas as DATE(), and parses <u val="0"/> as underline:false (Review Fixes #3, #4, #6)', async () => {
+    const styles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 1 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')])
+      ]),
+      el('cellXfs', { count: 1 }, [el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 })]),
+      el('dxfs', { count: 1 }, [
+        // Fix #6: <u val="0"/> must parse as underline: false (not true)
+        el('dxf', null, [el('font', null, [el('u', { val: 0 })])])
+      ])
+    ])
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '10')])])]),
+      el('conditionalFormatting', { sqref: 'A1:A5' }, [
+        el('cfRule', { type: 'cellIs', dxfId: 0, priority: 1, operator: 'greaterThan' }, [
+          el('formula', null, '5')
+        ]),
+        // Fix #3: malformed colorScale (cfvo/color count mismatch) skipped by reader -> MUST survive patch!
+        el('cfRule', { type: 'colorScale', priority: 2 }, [
+          el('colorScale', null, [
+            el('cfvo', { type: 'min' }),
+            el('cfvo', { type: 'max' }),
+            el('color', { rgb: 'FF0000FF' })
+          ])
+        ])
+      ])
+    ])
+    const origBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Edge', xml: sheetXml }],
+      styles
+    })
+
+    const { workbook } = await readXlsxBuffer(origBuf)
+    expect(workbook.sheets[0]!.conditionalFormats).toHaveLength(1)
+    expect(workbook.sheets[0]!.conditionalFormats![0]!.style?.underline).toBe(false)
+
+    // Fix #4: cellIs rule with unquoted ISO date string must serialize as DATE(2026,1,15) in XML
+    workbook.sheets[0]!.conditionalFormats!.push({
+      id: 'cf-iso',
+      ranges: [{ startRow: 0, startCol: 1, endRow: 4, endCol: 1 }],
+      priority: 2,
+      type: 'cellIs',
+      operator: 'greaterThan',
+      formula1: '2026-01-15',
+      style: { bold: true }
+    })
+
+    const patchedBuf = await writeXlsxBuffer(workbook, origBuf)
+    const patchedZip = ZipArchive.fromBuffer(patchedBuf)
+    const patchedWs = getWorksheetRootByName(patchedZip, 'Edge')
+    const allRules = findChildren(patchedWs, 'conditionalFormatting').flatMap((cf) =>
+      findChildren(cf, 'cfRule')
+    )
+    // Malformed colorScale preserved verbatim alongside the 2 modeled rules
+    expect(allRules.some((r) => getAttr(r, 'type') === 'colorScale')).toBe(true)
+    expect(allRules).toHaveLength(3)
+    const isoRule = allRules.find(
+      (r) => getAttr(r, 'type') === 'cellIs' && getText(findChild(r, 'formula')!) === 'DATE(2026,1,15)'
+    )
+    expect(isoRule).toBeDefined()
   })
 })

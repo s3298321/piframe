@@ -18,6 +18,7 @@ import type {
   SpreadsheetFilterCriterion,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
+  SpreadsheetTable,
   SpreadsheetWorkbookData
 } from '../../shared/types'
 import { formatCellDisplay, recalculateWorkbook } from './formulas'
@@ -362,30 +363,40 @@ export function enableAutoFilter(
   const sheet = wb.sheets[sheetIndex]
   if (!sheet) return wb
   const range = detectAutoFilterRange(sheet, selection, totalRows)
-  const nextSheet: SpreadsheetSheetData = {
+  const draftSheet: SpreadsheetSheetData = {
     ...sheet,
     autoFilter: {
       range,
       columns: {}
-    },
-    hiddenRows: undefined
+    }
   }
-  return replaceSheet(wb, sheetIndex, nextSheet)
+  const hiddenRows = reconcileSheetHiddenRows(sheet, draftSheet)
+  if (hiddenRows && hiddenRows.length > 0) {
+    draftSheet.hiddenRows = hiddenRows
+  } else {
+    delete draftSheet.hiddenRows
+  }
+  return replaceSheet(wb, sheetIndex, draftSheet)
 }
 
-/** Turn off AutoFilter on the sheet, clearing all active column filters and unhiding all rows. */
+/** Turn off AutoFilter on the sheet, clearing sheet filters while preserving manual/table hidden rows. */
 export function disableAutoFilter(
   wb: SpreadsheetWorkbookData,
   sheetIndex: number
 ): SpreadsheetWorkbookData {
   const sheet = wb.sheets[sheetIndex]
-  if (!sheet || (!sheet.autoFilter && (!sheet.hiddenRows || sheet.hiddenRows.length === 0))) {
+  if (!sheet || !sheet.autoFilter) {
     return wb
   }
-  const nextSheet: SpreadsheetSheetData = { ...sheet }
-  delete nextSheet.autoFilter
-  delete nextSheet.hiddenRows
-  return replaceSheet(wb, sheetIndex, nextSheet)
+  const draftSheet: SpreadsheetSheetData = { ...sheet }
+  delete draftSheet.autoFilter
+  const hiddenRows = reconcileSheetHiddenRows(sheet, draftSheet)
+  if (hiddenRows && hiddenRows.length > 0) {
+    draftSheet.hiddenRows = hiddenRows
+  } else {
+    delete draftSheet.hiddenRows
+  }
+  return replaceSheet(wb, sheetIndex, draftSheet)
 }
 
 /** Toggle AutoFilter on/off for the active sheet (matching Excel's Filter ribbon button & Ctrl+Shift+L). */
@@ -740,10 +751,10 @@ export function setAutoFilterColumnFilter(
       columns: nextColumns
     }
   }
-  const hiddenRows = evaluateAutoFilterHiddenRows(draftSheet)
+  const hiddenRows = reconcileSheetHiddenRows(sheet, draftSheet)
   const nextSheet: SpreadsheetSheetData = {
     ...draftSheet,
-    hiddenRows: hiddenRows.length > 0 ? hiddenRows : undefined
+    hiddenRows: hiddenRows && hiddenRows.length > 0 ? hiddenRows : undefined
   }
   return replaceSheet(wb, sheetIndex, nextSheet)
 }
@@ -755,13 +766,17 @@ export function clearAllAutoFilters(
 ): SpreadsheetWorkbookData {
   const sheet = wb.sheets[sheetIndex]
   if (!sheet?.autoFilter) return wb
-  const nextSheet: SpreadsheetSheetData = {
+  const draftSheet: SpreadsheetSheetData = {
     ...sheet,
     autoFilter: {
       ...sheet.autoFilter,
       columns: {}
-    },
-    hiddenRows: undefined
+    }
+  }
+  const hiddenRows = reconcileSheetHiddenRows(sheet, draftSheet)
+  const nextSheet: SpreadsheetSheetData = {
+    ...draftSheet,
+    hiddenRows: hiddenRows && hiddenRows.length > 0 ? hiddenRows : undefined
   }
   return replaceSheet(wb, sheetIndex, nextSheet)
 }
@@ -773,10 +788,10 @@ export function reapplyAutoFilter(
 ): SpreadsheetWorkbookData {
   const sheet = wb.sheets[sheetIndex]
   if (!sheet?.autoFilter) return wb
-  const hiddenRows = evaluateAutoFilterHiddenRows(sheet)
+  const hiddenRows = reconcileSheetHiddenRows(sheet, sheet)
   const nextSheet: SpreadsheetSheetData = {
     ...sheet,
-    hiddenRows: hiddenRows.length > 0 ? hiddenRows : undefined
+    hiddenRows: hiddenRows && hiddenRows.length > 0 ? hiddenRows : undefined
   }
   return replaceSheet(wb, sheetIndex, nextSheet)
 }
@@ -1013,5 +1028,352 @@ export function isNumericConditionOp(op: SpreadsheetFilterConditionOp): boolean 
     op === 'bottomN' ||
     op === 'aboveAverage' ||
     op === 'belowAverage'
+  )
+}
+
+function getTableDataBounds(table: SpreadsheetTable): {
+  headerRow: number | null
+  dataStart: number
+  dataEnd: number
+  totalsRow: number | null
+} | null {
+  const hasHeader = table.headerRowCount > 0
+  const hasTotals = table.totalsRowCount > 0
+  const headerRow = hasHeader ? table.range.startRow : null
+  const totalsRow = hasTotals ? table.range.endRow : null
+  const dataStart = table.range.startRow + (hasHeader ? 1 : 0)
+  const dataEnd = table.range.endRow - (hasTotals ? 1 : 0)
+  if (dataStart > dataEnd) return null
+  return { headerRow, dataStart, dataEnd, totalsRow }
+}
+
+/**
+ * Compute the union of rows hidden by `sheet.autoFilter` and every active `table.autoFilter`
+ * on `sheet` (never hiding a table's own header row or totals row).
+ */
+export function evaluateSheetFilterHiddenRows(sheet: SpreadsheetSheetData): Set<number> {
+  const hidden = new Set<number>()
+
+  if (sheet.autoFilter && Object.keys(sheet.autoFilter.columns).length > 0) {
+    for (const r of evaluateAutoFilterHiddenRows(sheet)) {
+      hidden.add(r)
+    }
+  }
+
+  for (const tbl of sheet.tables ?? []) {
+    if (!tbl.autoFilter || Object.keys(tbl.autoFilter.columns).length === 0) continue
+    const bounds = getTableDataBounds(tbl)
+    if (!bounds) continue
+    const synthetic: SpreadsheetSheetData = {
+      ...sheet,
+      autoFilter: {
+        ...tbl.autoFilter,
+        range: {
+          startRow: bounds.headerRow ?? bounds.dataStart,
+          startCol: tbl.range.startCol,
+          endRow: bounds.dataEnd,
+          endCol: tbl.range.endCol
+        }
+      }
+    }
+    for (const r of evaluateAutoFilterHiddenRows(synthetic)) {
+      if (r !== bounds.headerRow && r !== bounds.totalsRow) {
+        hidden.add(r)
+      }
+    }
+  }
+
+  return hidden
+}
+
+/**
+ * Preserve manually hidden rows (`prevHiddenRows \ prevFilterHidden`) while updating
+ * filter-hidden rows to match `nextSheet`'s active sheet + table filters.
+ */
+export function reconcileSheetHiddenRows(
+  prevSheet: SpreadsheetSheetData,
+  nextSheet: SpreadsheetSheetData
+): number[] | undefined {
+  const prevFilterHidden = evaluateSheetFilterHiddenRows(prevSheet)
+  const nextFilterHidden = evaluateSheetFilterHiddenRows(nextSheet)
+  const combined = new Set<number>(nextFilterHidden)
+  for (const r of prevSheet.hiddenRows ?? []) {
+    if (!prevFilterHidden.has(r)) {
+      combined.add(r)
+    }
+  }
+  if (combined.size === 0) return undefined
+  return Array.from(combined).sort((a, b) => a - b)
+}
+
+function findSheetTable(
+  sheet: SpreadsheetSheetData,
+  tableIdOrName: number | string
+): { index: number; table: SpreadsheetTable } | null {
+  const tables = sheet.tables ?? []
+  for (let i = 0; i < tables.length; i++) {
+    const tbl = tables[i]!
+    if (typeof tableIdOrName === 'number') {
+      if (tbl.id === tableIdOrName) return { index: i, table: tbl }
+    } else {
+      const lower = tableIdOrName.trim().toLowerCase()
+      if (tbl.displayName.toLowerCase() === lower || tbl.name.toLowerCase() === lower) {
+        return { index: i, table: tbl }
+      }
+    }
+  }
+  return null
+}
+
+function buildTableSyntheticFilterSheet(
+  sheet: SpreadsheetSheetData,
+  table: SpreadsheetTable
+): SpreadsheetSheetData | null {
+  const bounds = getTableDataBounds(table)
+  if (!bounds) return null
+  const afRange: SpreadsheetMergeRange = {
+    startRow: bounds.headerRow ?? bounds.dataStart,
+    startCol: table.range.startCol,
+    endRow: bounds.dataEnd,
+    endCol: table.range.endCol
+  }
+  return {
+    ...sheet,
+    autoFilter: {
+      range: afRange,
+      columns: table.autoFilter?.columns ? { ...table.autoFilter.columns } : {},
+      ...(table.autoFilter?.sort ? { sort: { ...table.autoFilter.sort } } : {})
+    }
+  }
+}
+
+export function getTableColumnStats(
+  sheet: SpreadsheetSheetData,
+  tableIdOrName: number | string,
+  col: number
+): AutoFilterColumnStats | null {
+  const found = findSheetTable(sheet, tableIdOrName)
+  if (!found) return null
+  const synthetic = buildTableSyntheticFilterSheet(sheet, found.table)
+  if (!synthetic) return null
+  return getAutoFilterColumnStats(synthetic, col)
+}
+
+export function setTableColumnFilter(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableIdOrName: number | string,
+  col: number,
+  filter: SpreadsheetColumnFilter | null
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+  const found = findSheetTable(sheet, tableIdOrName)
+  if (!found) return wb
+  const { index, table } = found
+  if (col < table.range.startCol || col > table.range.endCol) return wb
+  const bounds = getTableDataBounds(table)
+  if (!bounds) return wb
+
+  const nextCols: Record<number, SpreadsheetColumnFilter> = {
+    ...(table.autoFilter?.columns ?? {})
+  }
+  if (filter === null) delete nextCols[col]
+  else nextCols[col] = filter
+
+  const afRange: SpreadsheetMergeRange = {
+    startRow: bounds.headerRow ?? bounds.dataStart,
+    startCol: table.range.startCol,
+    endRow: bounds.dataEnd,
+    endCol: table.range.endCol
+  }
+  const nextTable: SpreadsheetTable = {
+    ...table,
+    autoFilter: {
+      range: afRange,
+      columns: nextCols,
+      ...(table.autoFilter?.sort ? { sort: { ...table.autoFilter.sort } } : {})
+    }
+  }
+  const nextTables = (sheet.tables ?? []).slice()
+  nextTables[index] = nextTable
+  const draftSheet: SpreadsheetSheetData = { ...sheet, tables: nextTables }
+  const hiddenRows = reconcileSheetHiddenRows(sheet, draftSheet)
+  const updated = replaceSheet(wb, sheetIndex, {
+    ...draftSheet,
+    hiddenRows: hiddenRows && hiddenRows.length > 0 ? hiddenRows : undefined
+  })
+  return recalculateWorkbook(updated)
+}
+
+export function clearTableAutoFilter(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableIdOrName: number | string
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+  const found = findSheetTable(sheet, tableIdOrName)
+  if (!found) return wb
+  const { index, table } = found
+  if (!table.autoFilter) return wb
+
+  const nextTable: SpreadsheetTable = {
+    ...table,
+    autoFilter: {
+      ...table.autoFilter,
+      columns: {}
+    }
+  }
+  const nextTables = (sheet.tables ?? []).slice()
+  nextTables[index] = nextTable
+  const draftSheet: SpreadsheetSheetData = { ...sheet, tables: nextTables }
+  const hiddenRows = reconcileSheetHiddenRows(sheet, draftSheet)
+  const updated = replaceSheet(wb, sheetIndex, {
+    ...draftSheet,
+    hiddenRows: hiddenRows && hiddenRows.length > 0 ? hiddenRows : undefined
+  })
+  return recalculateWorkbook(updated)
+}
+
+function reorderTableDataRows(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableIdOrName: number | string,
+  comparator: (
+    a: { row: number; keyCell: SpreadsheetCellData | undefined },
+    b: { row: number; keyCell: SpreadsheetCellData | undefined }
+  ) => number,
+  col: number,
+  nextSort: NonNullable<SpreadsheetAutoFilter['sort']>
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+  const found = findSheetTable(sheet, tableIdOrName)
+  if (!found) return wb
+  const { index, table } = found
+  if (col < table.range.startCol || col > table.range.endCol) return wb
+  const bounds = getTableDataBounds(table)
+  if (!bounds || bounds.dataStart >= bounds.dataEnd) return wb
+
+  const rowItems: Array<{
+    row: number
+    keyCell: SpreadsheetCellData | undefined
+    cellsByCol: Map<number, SpreadsheetCellData>
+  }> = []
+  for (let r = bounds.dataStart; r <= bounds.dataEnd; r++) {
+    const cellsByCol = new Map<number, SpreadsheetCellData>()
+    for (let c = table.range.startCol; c <= table.range.endCol; c++) {
+      const cell = sheet.cells[formatCellRef(r, c)]
+      if (cell) cellsByCol.set(c, cell)
+    }
+    rowItems.push({ row: r, keyCell: cellsByCol.get(col), cellsByCol })
+  }
+
+  rowItems.sort((a, b) => {
+    const cmp = comparator(a, b)
+    return cmp !== 0 ? cmp : a.row - b.row
+  })
+
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  for (let r = bounds.dataStart; r <= bounds.dataEnd; r++) {
+    for (let c = table.range.startCol; c <= table.range.endCol; c++) {
+      delete nextCells[formatCellRef(r, c)]
+    }
+  }
+  for (let i = 0; i < rowItems.length; i++) {
+    const item = rowItems[i]!
+    const targetRow = bounds.dataStart + i
+    const rowDelta = targetRow - item.row
+    for (const [c, cell] of item.cellsByCol.entries()) {
+      const nextCell: SpreadsheetCellData = { ...cell }
+      if (nextCell.formula && nextCell.formula.startsWith('=') && rowDelta !== 0) {
+        nextCell.formula = shiftRelativeRowRefs(nextCell.formula, rowDelta)
+      }
+      nextCells[formatCellRef(targetRow, c)] = nextCell
+    }
+  }
+
+  const afRange: SpreadsheetMergeRange = {
+    startRow: bounds.headerRow ?? bounds.dataStart,
+    startCol: table.range.startCol,
+    endRow: bounds.dataEnd,
+    endCol: table.range.endCol
+  }
+  const nextTable: SpreadsheetTable = {
+    ...table,
+    autoFilter: {
+      range: afRange,
+      columns: table.autoFilter?.columns ? { ...table.autoFilter.columns } : {},
+      sort: nextSort
+    }
+  }
+  const nextTables = (sheet.tables ?? []).slice()
+  nextTables[index] = nextTable
+  const draftSheet: SpreadsheetSheetData = {
+    ...sheet,
+    cells: nextCells,
+    tables: nextTables
+  }
+  const recalculated = recalculateWorkbook(replaceSheet(wb, sheetIndex, draftSheet))
+  const recalcSheet = recalculated.sheets[sheetIndex]!
+  const hiddenRows = reconcileSheetHiddenRows(sheet, recalcSheet)
+  return replaceSheet(recalculated, sheetIndex, {
+    ...recalcSheet,
+    hiddenRows: hiddenRows && hiddenRows.length > 0 ? hiddenRows : undefined
+  })
+}
+
+export function sortTableByColumn(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableIdOrName: number | string,
+  col: number,
+  direction: SortDirection
+): SpreadsheetWorkbookData {
+  const dirMultiplier = direction === 'asc' ? 1 : -1
+  return reorderTableDataRows(
+    wb,
+    sheetIndex,
+    tableIdOrName,
+    (a, b) => {
+      const aEmpty = isEmptySortValue(a.keyCell?.value)
+      const bEmpty = isEmptySortValue(b.keyCell?.value)
+      if (aEmpty && bEmpty) return 0
+      if (aEmpty) return 1
+      if (bEmpty) return -1
+      return compareSortValues(a.keyCell!.value!, b.keyCell!.value!) * dirMultiplier
+    },
+    col,
+    { col, kind: 'value', direction }
+  )
+}
+
+export function sortTableByColor(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableIdOrName: number | string,
+  col: number,
+  target: 'fill' | 'font',
+  color: string
+): SpreadsheetWorkbookData {
+  const normalizedTarget = normalizeFilterColor(color)
+  return reorderTableDataRows(
+    wb,
+    sheetIndex,
+    tableIdOrName,
+    (a, b) => {
+      const aColor = normalizeFilterColor(
+        target === 'fill' ? a.keyCell?.style?.fill : a.keyCell?.style?.color
+      )
+      const bColor = normalizeFilterColor(
+        target === 'fill' ? b.keyCell?.style?.fill : b.keyCell?.style?.color
+      )
+      const aMatches = aColor === normalizedTarget ? 0 : 1
+      const bMatches = bColor === normalizedTarget ? 0 : 1
+      return aMatches - bMatches
+    },
+    col,
+    { col, kind: target, color: normalizedTarget }
   )
 }
