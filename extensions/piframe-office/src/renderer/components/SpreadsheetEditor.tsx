@@ -42,16 +42,20 @@ import {
   clearRangeFormatting,
   colIndexToLetters,
   createHistory,
+  defineName,
   deleteCol,
   deleteConditionalFormat,
+  deleteDefinedName,
   deleteRow,
   deleteSheet,
   duplicateSheet,
   evaluateSheetConditionalFormats,
   filterByCellValue,
   findInvalidCells,
+  findMatchingDefinedNameForSelection,
   formatCellDisplay,
   formatCellRef,
+  formatDefinedNameFormulaForSelection,
   formatRangeRef,
   getAutoFilterColumnStats,
   getAutoFilterStatusSummary,
@@ -61,8 +65,10 @@ import {
   hideRows,
   insertCol,
   insertRow,
+  isVisibleDefinedName,
   normalizeRange,
   parseCellRef,
+  parseRangeRef,
   pasteTsvIntoRange,
   pushHistory,
   reapplyAutoFilter,
@@ -71,6 +77,8 @@ import {
   renameSheet,
   reorderConditionalFormat,
   reorderSheet,
+  resolveDefinedNameForSheet,
+  resolveDefinedNameTarget,
   resolveValidationListOptions,
   serializeRangeToTsv,
   setAutoFilterColumnFilter,
@@ -87,7 +95,9 @@ import {
   unhideCols,
   unhideRows,
   updateConditionalFormat,
+  updateDefinedName,
   validateCellInput,
+  validateDefinedName,
   type CellCoord,
   type CellRange,
   type SortDirection,
@@ -114,7 +124,58 @@ import {
   type PendingValidationAlert
 } from './DataValidationAlertDialog'
 import { CfIconSvg, ConditionalFormatDialog } from './ConditionalFormatDialog'
+import { NameManagerDialog } from './NameManagerDialog'
 import { resolveSpreadsheetSheetIndex, saveSpreadsheetSheetState } from '../view-state'
+
+function parseNameBoxRefTarget(
+  raw: string,
+  wb: SpreadsheetWorkbookData,
+  currentSheetIdx: number
+): { sheetIndex: number; range: CellRange } | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+
+  let targetSheetIdx = currentSheetIdx
+  let refPart = trimmed
+
+  if (trimmed.startsWith("'")) {
+    let i = 1
+    let sheetName = ''
+    let closed = false
+    while (i < trimmed.length) {
+      if (trimmed[i] === "'") {
+        if (trimmed[i + 1] === "'") {
+          sheetName += "'"
+          i += 2
+          continue
+        }
+        i++
+        closed = true
+        break
+      }
+      sheetName += trimmed[i]
+      i++
+    }
+    if (!closed || trimmed[i] !== '!') return null
+    const found = wb.sheets.findIndex((s) => s.name.toLowerCase() === sheetName.toLowerCase())
+    if (found < 0) return null
+    targetSheetIdx = found
+    refPart = trimmed.slice(i + 1).trim()
+  } else {
+    const bangIdx = trimmed.indexOf('!')
+    if (bangIdx !== -1) {
+      const sheetName = trimmed.slice(0, bangIdx).trim()
+      const found = wb.sheets.findIndex((s) => s.name.toLowerCase() === sheetName.toLowerCase())
+      if (found < 0) return null
+      targetSheetIdx = found
+      refPart = trimmed.slice(bangIdx + 1).trim()
+    }
+  }
+
+  const parsedRange = parseRangeRef(refPart)
+  if (!parsedRange) return null
+  return { sheetIndex: targetSheetIdx, range: parsedRange }
+}
 
 const MIN_ROWS = 100
 const MIN_COLS = 26
@@ -674,6 +735,11 @@ export function SpreadsheetEditor({
     useState<PendingValidationAlert | null>(null)
   const [dvDialogOpen, setDvDialogOpen] = useState(false)
   const [cfDialogOpen, setCfDialogOpen] = useState(false)
+  const [nameManagerOpen, setNameManagerOpen] = useState(false)
+  const [nameBoxMenuOpen, setNameBoxMenuOpen] = useState(false)
+  const [nameBoxDraft, setNameBoxDraft] = useState('A1')
+  const [nameBoxEditing, setNameBoxEditing] = useState(false)
+  const [nameBoxError, setNameBoxError] = useState<string | null>(null)
   const [freezeMenuOpen, setFreezeMenuOpen] = useState(false)
   const [showInvalidHighlight, setShowInvalidHighlight] = useState(false)
 
@@ -689,6 +755,8 @@ export function SpreadsheetEditor({
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const cellEditorRef = useRef<HTMLInputElement | null>(null)
   const formulaInputRef = useRef<HTMLInputElement | null>(null)
+  const nameBoxWrapRef = useRef<HTMLDivElement | null>(null)
+  const nameBoxInputRef = useRef<HTMLInputElement | null>(null)
   const toolbarRef = useRef<HTMLDivElement | null>(null)
   const contextMenuRef = useRef<HTMLDivElement | null>(null)
 
@@ -890,6 +958,10 @@ export function SpreadsheetEditor({
     setPendingValidationAlert(null)
     setDvDialogOpen(false)
     setCfDialogOpen(false)
+    setNameManagerOpen(false)
+    setNameBoxMenuOpen(false)
+    setNameBoxEditing(false)
+    setNameBoxError(null)
     setFreezeMenuOpen(false)
     setRenamingSheetIdx(null)
     draggingSheetIdxRef.current = null
@@ -1219,6 +1291,14 @@ export function SpreadsheetEditor({
       if (contextMenu && contextMenuRef.current && target && !contextMenuRef.current.contains(target)) {
         setContextMenu(null)
       }
+      if (
+        nameBoxMenuOpen &&
+        nameBoxWrapRef.current &&
+        target &&
+        !nameBoxWrapRef.current.contains(target)
+      ) {
+        setNameBoxMenuOpen(false)
+      }
     }
     const onKeyDown = (event: KeyboardEvent): void => {
       if (editorRootRef.current?.closest('[inert]')) return
@@ -1228,6 +1308,7 @@ export function SpreadsheetEditor({
         setFormatMenuOpen(false)
         setFreezeMenuOpen(false)
         setContextMenu(null)
+        setNameBoxMenuOpen(false)
       }
     }
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -1236,7 +1317,7 @@ export function SpreadsheetEditor({
       document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [colorMenu, bordersMenuOpen, formatMenuOpen, contextMenu, freezeMenuOpen])
+  }, [colorMenu, bordersMenuOpen, formatMenuOpen, contextMenu, freezeMenuOpen, nameBoxMenuOpen])
 
   // Finalize drag selection on window mouseup.
   useEffect(() => {
@@ -1887,6 +1968,10 @@ export function SpreadsheetEditor({
     setPendingValidationAlert(null)
     setDvDialogOpen(false)
     setCfDialogOpen(false)
+    setNameManagerOpen(false)
+    setNameBoxMenuOpen(false)
+    setNameBoxEditing(false)
+    setNameBoxError(null)
     setFreezeMenuOpen(false)
     setRenamingSheetIdx(null)
     if (viewportRef.current) {
@@ -1894,6 +1979,122 @@ export function SpreadsheetEditor({
       viewportRef.current.scrollTop = 0
     }
   }, [commitInlineEdit, persistActiveSheet])
+
+  const jumpToTarget = useCallback(
+    (sheetIndex: number, range: CellRange): void => {
+      const currentWb = historyRef.current.present
+      const clampedSheet = clampSheetIndex(currentWb, sheetIndex)
+      if (clampedSheet !== safeSheetIndexRef.current) {
+        switchSheet(clampedSheet)
+      }
+      const targetSheet = currentWb.sheets[clampedSheet]
+      const maxRowIdx = Math.max(MIN_ROWS, targetSheet?.rowCount ?? MIN_ROWS) - 1
+      const maxColIdx = Math.max(MIN_COLS, targetSheet?.colCount ?? MIN_COLS) - 1
+      const startRow = Math.max(0, Math.min(range.startRow, maxRowIdx))
+      const endRow = Math.max(startRow, Math.min(range.endRow, maxRowIdx))
+      const startCol = Math.max(0, Math.min(range.startCol, maxColIdx))
+      const endCol = Math.max(startCol, Math.min(range.endCol, maxColIdx))
+      setAnchor({ row: startRow, col: startCol })
+      setFocusCell({ row: endRow, col: endCol })
+      setNameBoxMenuOpen(false)
+      setNameBoxEditing(false)
+      setNameBoxError(null)
+      requestAnimationFrame(() => {
+        scrollCellIntoView(startRow, startCol)
+        viewportRef.current?.focus()
+      })
+    },
+    [switchSheet, scrollCellIntoView]
+  )
+
+  const matchingDefinedName = useMemo(
+    () => findMatchingDefinedNameForSelection(workbook, safeSheetIndex, selection, anchor),
+    [workbook, safeSheetIndex, selection, anchor]
+  )
+
+  const displayedNameBoxValue = matchingDefinedName?.name ?? formatRangeRef(selection)
+
+  useEffect(() => {
+    if (!nameBoxEditing) {
+      setNameBoxDraft(displayedNameBoxValue)
+      setNameBoxError(null)
+    }
+  }, [displayedNameBoxValue, nameBoxEditing])
+
+  const visibleSheetDefinedNames = useMemo(() => {
+    const list = (workbook.definedNames ?? []).filter(
+      (dn) =>
+        isVisibleDefinedName(dn) &&
+        (dn.localSheetId === undefined || dn.localSheetId === safeSheetIndex)
+    )
+    return list.slice().sort((a, b) => {
+      const cmp = a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+      if (cmp !== 0) return cmp
+      return (b.localSheetId ?? -1) - (a.localSheetId ?? -1)
+    })
+  }, [workbook.definedNames, safeSheetIndex])
+
+  const hasVisibleDefinedNames = useMemo(
+    () => (workbook.definedNames ?? []).some(isVisibleDefinedName),
+    [workbook.definedNames]
+  )
+
+  const handleNameBoxCommit = useCallback((): void => {
+    const trimmed = nameBoxDraft.trim()
+    if (!trimmed) {
+      setNameBoxEditing(false)
+      setNameBoxDraft(displayedNameBoxValue)
+      setNameBoxError(null)
+      viewportRef.current?.focus()
+      return
+    }
+
+    const currentWb = historyRef.current.present
+    const currentSheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+    const currentSelection = selectionRef.current
+
+    // 1. Existing visible defined name visible from current sheet
+    const existing = resolveDefinedNameForSheet(currentWb, trimmed, currentSheetIdx)
+    if (existing && isVisibleDefinedName(existing)) {
+      const navTarget = resolveDefinedNameTarget(currentWb, existing, currentSheetIdx, anchor)
+      if (navTarget) {
+        jumpToTarget(navTarget.sheetIndex, navTarget.range)
+      } else {
+        setNameBoxEditing(false)
+        setNameBoxError(null)
+        setNameManagerOpen(true)
+      }
+      return
+    }
+
+    // 2. Direct cell or range reference (with optional sheet prefix)
+    const refTarget = parseNameBoxRefTarget(trimmed, currentWb, currentSheetIdx)
+    if (refTarget) {
+      jumpToTarget(refTarget.sheetIndex, refTarget.range)
+      return
+    }
+
+    // 3. Valid new defined name -> create workbook-scoped name for current selection
+    const validation = validateDefinedName(trimmed)
+    if (!validation.valid) {
+      setNameBoxError(validation.error)
+      return
+    }
+
+    try {
+      const sheetName = currentWb.sheets[currentSheetIdx]!.name
+      const nextWb = defineName(currentWb, {
+        name: trimmed,
+        formula: formatDefinedNameFormulaForSelection(sheetName, currentSelection)
+      })
+      commitWorkbook(nextWb)
+      setNameBoxEditing(false)
+      setNameBoxError(null)
+      requestAnimationFrame(() => viewportRef.current?.focus())
+    } catch (err: unknown) {
+      setNameBoxError(err instanceof Error ? err.message : String(err))
+    }
+  }, [nameBoxDraft, displayedNameBoxValue, anchor, jumpToTarget, commitWorkbook])
 
   const switchSheetRef = useRef(switchSheet)
   switchSheetRef.current = switchSheet
@@ -3465,10 +3666,32 @@ export function SpreadsheetEditor({
                 setAutoFilterMenu(null)
                 setDvDropdown(null)
                 setFreezeMenuOpen(false)
+                setNameBoxMenuOpen(false)
                 setCfDialogOpen(true)
               }}
             >
               Cond. Format
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              active={hasVisibleDefinedNames || nameManagerOpen}
+              aria-label="Name Manager"
+              tooltip="Manage Named Ranges & Defined Formulas"
+              onClick={() => {
+                if (editingRef.current) commitInlineEdit()
+                setContextMenu(null)
+                setColorMenu(null)
+                setBordersMenuOpen(false)
+                setFormatMenuOpen(false)
+                setAutoFilterMenu(null)
+                setDvDropdown(null)
+                setFreezeMenuOpen(false)
+                setNameBoxMenuOpen(false)
+                setNameManagerOpen(true)
+              }}
+            >
+              Names
             </Button>
             <div className="sheet-toolbar-popover-wrap">
               <Button
@@ -3617,8 +3840,125 @@ export function SpreadsheetEditor({
       )}
 
       <div className="sheet-formula-bar">
-        <div className="sheet-name-box" aria-label="Selected cell range" title={formatRangeRef(selection)}>
-          {formatRangeRef(selection)}
+        <div ref={nameBoxWrapRef} className="sheet-name-box-wrap">
+          <div className={`sheet-name-box-control${nameBoxError ? ' invalid' : ''}`}>
+            <input
+              ref={nameBoxInputRef}
+              type="text"
+              className="sheet-name-box-input"
+              aria-label="Name Box"
+              aria-invalid={nameBoxError ? 'true' : undefined}
+              title={nameBoxError ?? `${displayedNameBoxValue} (${formatRangeRef(selection)})`}
+              value={nameBoxEditing ? nameBoxDraft : displayedNameBoxValue}
+              onFocus={(event) => {
+                setNameBoxEditing(true)
+                setNameBoxDraft(displayedNameBoxValue)
+                setNameBoxError(null)
+                event.currentTarget.select()
+              }}
+              onChange={(event) => {
+                setNameBoxEditing(true)
+                setNameBoxDraft(event.target.value)
+                if (nameBoxError) setNameBoxError(null)
+              }}
+              onBlur={(event) => {
+                if (
+                  nameBoxWrapRef.current &&
+                  event.relatedTarget &&
+                  nameBoxWrapRef.current.contains(event.relatedTarget as Node)
+                ) {
+                  return
+                }
+                if (!nameBoxError) {
+                  setNameBoxEditing(false)
+                  setNameBoxDraft(displayedNameBoxValue)
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  handleNameBoxCommit()
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  setNameBoxEditing(false)
+                  setNameBoxDraft(displayedNameBoxValue)
+                  setNameBoxError(null)
+                  viewportRef.current?.focus()
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="sheet-name-box-toggle"
+              aria-label="Defined names menu"
+              aria-expanded={nameBoxMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => {
+                setColorMenu(null)
+                setBordersMenuOpen(false)
+                setFormatMenuOpen(false)
+                setFreezeMenuOpen(false)
+                setContextMenu(null)
+                setNameBoxMenuOpen((prev) => !prev)
+              }}
+            >
+              <Icon name="chevronDown" size={12} />
+            </button>
+          </div>
+          {nameBoxError && (
+            <div className="sheet-name-box-error" role="alert">
+              {nameBoxError}
+            </div>
+          )}
+          {nameBoxMenuOpen && (
+            <div className="sheet-name-box-menu" role="menu">
+              {visibleSheetDefinedNames.length === 0 ? (
+                <div className="sheet-name-box-menu-empty">No defined names</div>
+              ) : (
+                visibleSheetDefinedNames.map((dn) => {
+                  const navTarget = resolveDefinedNameTarget(workbook, dn, safeSheetIndex, anchor)
+                  return (
+                    <button
+                      key={`${dn.localSheetId ?? 'wb'}:${dn.name.toLowerCase()}`}
+                      type="button"
+                      role="menuitem"
+                      className="sheet-context-item sheet-name-box-menu-item"
+                      onClick={() => {
+                        setNameBoxMenuOpen(false)
+                        if (navTarget) {
+                          jumpToTarget(navTarget.sheetIndex, navTarget.range)
+                        } else {
+                          setNameManagerOpen(true)
+                        }
+                      }}
+                    >
+                      <span className="sheet-name-box-item-main">
+                        <span className="sheet-name-box-item-name">{dn.name}</span>
+                        {dn.localSheetId !== undefined && (
+                          <span className="sheet-name-box-item-scope">Sheet</span>
+                        )}
+                      </span>
+                      <span className="sheet-name-box-item-formula" title={`=${dn.formula}`}>
+                        ={dn.formula}
+                      </span>
+                    </button>
+                  )
+                })
+              )}
+              <div className="sheet-context-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setNameBoxMenuOpen(false)
+                  setNameManagerOpen(true)
+                }}
+              >
+                Manage Names…
+              </button>
+            </div>
+          )}
         </div>
         <span className="sheet-fx-label" aria-hidden="true">
           fx
@@ -4148,6 +4488,33 @@ export function SpreadsheetEditor({
         }}
         onClose={() => {
           setCfDialogOpen(false)
+          requestAnimationFrame(() => viewportRef.current?.focus())
+        }}
+      />
+
+      <NameManagerDialog
+        open={nameManagerOpen}
+        workbook={workbook}
+        activeSheetIndex={safeSheetIndex}
+        selection={selection}
+        activeCellAnchor={anchor}
+        onDefine={(input) => {
+          const currentWb = historyRef.current.present
+          commitWorkbook(defineName(currentWb, input))
+        }}
+        onUpdate={(target, patch) => {
+          const currentWb = historyRef.current.present
+          commitWorkbook(updateDefinedName(currentWb, target, patch))
+        }}
+        onDelete={(name, localSheetId) => {
+          const currentWb = historyRef.current.present
+          commitWorkbook(deleteDefinedName(currentWb, name, localSheetId))
+        }}
+        onJumpTo={(sheetIdx, range) => {
+          jumpToTarget(sheetIdx, range)
+        }}
+        onClose={() => {
+          setNameManagerOpen(false)
           requestAnimationFrame(() => viewportRef.current?.focus())
         }}
       />

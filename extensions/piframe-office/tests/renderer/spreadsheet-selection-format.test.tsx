@@ -109,7 +109,7 @@ describe('SpreadsheetEditor click selection stability & number format display', 
     })
     await flushUi()
 
-    expect(host.querySelector('.sheet-name-box')?.textContent).toBe('C8')
+    expect((host.querySelector('input[aria-label="Name Box"]') as HTMLInputElement | null)?.value).toBe('C8')
 
     // Real click-and-drag from C8 up to C7 (pointer actually moves 26px with left button held) MUST select C7:C8
     act(() => {
@@ -129,7 +129,7 @@ describe('SpreadsheetEditor click selection stability & number format display', 
     })
     await flushUi()
 
-    expect(host.querySelector('.sheet-name-box')?.textContent).toBe('C7:C8')
+    expect((host.querySelector('input[aria-label="Name Box"]') as HTMLInputElement | null)?.value).toBe('C7:C8')
   })
 
   it('displays human-friendly labels for custom Excel number formats and uses a fixed-width toolbar select', async () => {

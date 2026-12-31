@@ -136,8 +136,8 @@ describe('SpreadsheetEditor Freeze Panes & Hidden Columns/Rows UI', () => {
     ).toBe(true)
 
     // Focus stepped away from hidden col 1
-    const nameBox = host.querySelector('.sheet-name-box')!
-    expect(nameBox.textContent).not.toContain('B')
+    const nameBox = host.querySelector('input[aria-label="Name Box"]') as HTMLInputElement
+    expect(nameBox.value).not.toContain('B')
 
     // Click A1 then ArrowRight -> lands directly on C1 (skips hidden col B)
     clickCell(host, 0, 0)
@@ -147,7 +147,7 @@ describe('SpreadsheetEditor Freeze Panes & Hidden Columns/Rows UI', () => {
       viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     })
     await flushUi()
-    expect(host.querySelector('.sheet-name-box')?.textContent).toBe('C1')
+    expect((host.querySelector('input[aria-label="Name Box"]') as HTMLInputElement | null)?.value).toBe('C1')
 
     // Right-click col A header -> Unhide columns restores col B
     const colAHeader = host.querySelector<HTMLElement>('.sheet-col-header[data-col-header="0"]')!
@@ -642,6 +642,6 @@ describe('SpreadsheetEditor Freeze Panes & Hidden Columns/Rows UI', () => {
       })
     }
     await flushUi()
-    expect(host.querySelector('.sheet-name-box')?.textContent).toBe('AA1')
+    expect((host.querySelector('input[aria-label="Name Box"]') as HTMLInputElement | null)?.value).toBe('AA1')
   })
 })
