@@ -165,6 +165,10 @@ export {
   setTableColumnTotal,
   convertTableToRange,
   deleteTable,
+  addChart,
+  updateChart,
+  moveResizeChart,
+  deleteChart,
   copyRangeWithFormulaShift,
   autoFitColumnWidths,
   serializeRangeToTsv,
@@ -172,6 +176,8 @@ export {
   type CellBatchInput,
   type CreateTableInput,
   type UpdateTablePatch,
+  type AddChartInput,
+  type UpdateChartPatch,
   type DefineNameInput,
   type UpdateDefinedNameTarget,
   type UpdateDefinedNamePatch,
@@ -236,3 +242,27 @@ export {
   type StructuredRefItem,
   type ParsedStructuredRefSpec
 } from './tables'
+
+export {
+  EMU_PER_PX,
+  MIN_CHART_WIDTH,
+  MIN_CHART_HEIGHT,
+  CHART_PALETTE_LIGHT,
+  CHART_PALETTE_DARK,
+  isExternalWorkbookFormula,
+  resolveChartData,
+  inferChartFromRange,
+  computeNiceAxisScale,
+  resolveChartPixelRect,
+  pixelRectToTwoCellAnchor,
+  cloneChart,
+  generateNextChartId,
+  shiftChartsForAxis,
+  renameSheetInCharts,
+  rewriteStructuredRefsInCharts,
+  convertTableStructuredRefsInCharts,
+  type ResolvedChartSeries,
+  type ResolvedChartData,
+  type NiceAxisScale,
+  type ChartPixelRect
+} from './charts'

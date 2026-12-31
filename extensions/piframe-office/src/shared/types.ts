@@ -428,6 +428,83 @@ export interface SpreadsheetTable {
   ooxmlAttrs?: Record<string, string>
 }
 
+export type SpreadsheetChartType =
+  | 'column'
+  | 'bar'
+  | 'line'
+  | 'area'
+  | 'pie'
+  | 'doughnut'
+  | 'scatter'
+  | 'combo'
+
+export type SpreadsheetChartGrouping = 'clustered' | 'stacked' | 'percentStacked' | 'standard'
+
+export type SpreadsheetChartLegendPosition = 'top' | 'bottom' | 'left' | 'right' | 'none'
+
+/** Cell-based anchor matching OOXML `<xdr:twoCellAnchor>` (offsets in pixels; 1 px = 9525 EMU). */
+export interface SpreadsheetChartAnchor {
+  fromCol: number
+  fromRow: number
+  fromColOffPx: number
+  fromRowOffPx: number
+  toCol: number
+  toRow: number
+  toColOffPx: number
+  toRowOffPx: number
+}
+
+export interface SpreadsheetChartSeries {
+  id: string
+  /** Static series name (used if `nameFormula` is omitted or fails to resolve). */
+  name?: string
+  /** Formula referencing series title cell, e.g. `'Sheet1'!$B$1` (without leading `=`). */
+  nameFormula?: string
+  /** Formula referencing category labels, e.g. `'Sheet1'!$A$2:$A$10`. */
+  categoriesFormula?: string
+  /** Formula referencing numeric Y values, e.g. `'Sheet1'!$B$2:$B$10`. */
+  valuesFormula?: string
+  /** Formula referencing numeric X values (Scatter charts only). */
+  xValuesFormula?: string
+  /** Per-series override used in `'combo'` charts (`'column' | 'line' | 'area'`). */
+  chartType?: 'column' | 'line' | 'area'
+  /** Optional explicit hex series fill/stroke color (e.g. `#2563EB`). */
+  color?: string
+  /** Smooth Bezier curves (Line / Scatter). */
+  smooth?: boolean
+  /** Render point markers (Line / Scatter). */
+  showMarkers?: boolean
+  /** Cached OOXML values used as fallback when formula is omitted or references an external workbook. */
+  cachedCategories?: string[]
+  cachedValues?: Array<number | null>
+  cachedXValues?: Array<number | null>
+}
+
+export interface SpreadsheetChart {
+  id: string
+  type: SpreadsheetChartType
+  grouping?: SpreadsheetChartGrouping
+  title?: string
+  anchor: SpreadsheetChartAnchor
+  series: SpreadsheetChartSeries[]
+  legendPosition?: SpreadsheetChartLegendPosition
+  xAxisTitle?: string
+  yAxisTitle?: string
+  showGridlines?: boolean
+  showDataLabels?: boolean
+  /** Skip hidden/filtered rows & columns when resolving series data (default: true). */
+  plotVisibleOnly?: boolean
+  /** Set when imported from an unsupported OOXML chart type (e.g. `bar3DChart`, `radarChart`, `chartEx`). */
+  unsupportedType?: string
+  /**
+   * Internal OOXML round-trip provenance for preserving unsupported and unmodified chart parts verbatim:
+   * - `ooxmlSourcePath`: original archive path (e.g. `xl/charts/chart1.xml`) in the source `.xlsx` ZIP
+   * - `ooxmlModified`: `false`/omitted while untouched; flipped to `true` on `updateChart` or formula mutation
+   */
+  ooxmlSourcePath?: string
+  ooxmlModified?: boolean
+}
+
 export interface SpreadsheetSheetData {
   name: string
   /** Cells keyed by A1 address (e.g. "A1"). */
@@ -451,6 +528,8 @@ export interface SpreadsheetSheetData {
   conditionalFormats?: SpreadsheetConditionalFormatRule[]
   /** Native Excel Tables (`<tableParts>`) on this sheet. */
   tables?: SpreadsheetTable[]
+  /** Embedded Excel charts (`xl/drawings/` + `xl/charts/`) on this sheet. */
+  charts?: SpreadsheetChart[]
 }
 
 export interface SpreadsheetDefinedName {

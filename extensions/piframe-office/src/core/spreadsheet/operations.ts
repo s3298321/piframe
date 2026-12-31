@@ -10,6 +10,12 @@ import type {
   SpreadsheetCellData,
   SpreadsheetCellStyle,
   SpreadsheetCellValue,
+  SpreadsheetChart,
+  SpreadsheetChartAnchor,
+  SpreadsheetChartGrouping,
+  SpreadsheetChartLegendPosition,
+  SpreadsheetChartSeries,
+  SpreadsheetChartType,
   SpreadsheetCfColorScaleStop,
   SpreadsheetCfValueObject,
   SpreadsheetConditionalFormatRule,
@@ -42,6 +48,15 @@ import {
   rewriteStructuredRefsInFormula,
   validateTableName
 } from './tables'
+import {
+  cloneChart,
+  convertTableStructuredRefsInCharts,
+  generateNextChartId,
+  inferChartFromRange,
+  renameSheetInCharts,
+  rewriteStructuredRefsInCharts,
+  shiftChartsForAxis
+} from './charts'
 import { parseFormula } from './formula-parser'
 import { formatCellDisplay, recalculateWorkbook } from './formulas'
 import {
@@ -834,6 +849,7 @@ export function renameSheet(
       oldName,
       trimmed
     )
+    const updatedCharts = renameSheetInCharts(sheet.charts, oldName, trimmed)
     const nextSheet: SpreadsheetSheetData = {
       ...sheet,
       name: idx === sheetIndex ? trimmed : sheet.name,
@@ -848,6 +864,11 @@ export function renameSheet(
       nextSheet.conditionalFormats = updatedConditionalFormats
     } else {
       delete nextSheet.conditionalFormats
+    }
+    if (updatedCharts) {
+      nextSheet.charts = updatedCharts
+    } else {
+      delete nextSheet.charts
     }
     return nextSheet
   })
@@ -979,6 +1000,25 @@ export function duplicateSheet(
       }
     }
     copiedSheet.tables = clonedTables
+  }
+
+  // Clone charts with fresh workbook-unique IDs, preserving ooxmlSourcePath provenance for raw copy on patch save
+  if (source.charts && source.charts.length > 0) {
+    let tempWb: SpreadsheetWorkbookData = {
+      ...wb,
+      sheets: [...wb.sheets, copiedSheet]
+    }
+    const clonedCharts: SpreadsheetChart[] = []
+    for (const srcChart of source.charts) {
+      const cloned = cloneChart(srcChart)
+      cloned.id = generateNextChartId(tempWb)
+      clonedCharts.push(cloned)
+      tempWb = {
+        ...tempWb,
+        sheets: [...tempWb.sheets.slice(0, -1), { ...copiedSheet, charts: clonedCharts }]
+      }
+    }
+    copiedSheet.charts = clonedCharts
   }
 
   const nextSheets = [
@@ -1464,6 +1504,14 @@ function shiftSheetAxis(
         false,
         targetName
       )
+      const shiftedOtherCharts = shiftChartsForAxis(
+        sheet.charts,
+        axis,
+        atIndex,
+        delta,
+        false,
+        targetName
+      )
       const nextOtherSheet: SpreadsheetSheetData = { ...sheet, cells: updatedCells }
       if (shiftedOtherValidations) {
         nextOtherSheet.dataValidations = shiftedOtherValidations
@@ -1474,6 +1522,11 @@ function shiftSheetAxis(
         nextOtherSheet.conditionalFormats = shiftedOtherCfs
       } else {
         delete nextOtherSheet.conditionalFormats
+      }
+      if (shiftedOtherCharts) {
+        nextOtherSheet.charts = shiftedOtherCharts
+      } else {
+        delete nextOtherSheet.charts
       }
       return nextOtherSheet
     }
@@ -1551,6 +1604,7 @@ function shiftSheetAxis(
       targetName
     )
     const shiftedTables = shiftTablesForAxis(sheet.tables, axis, atIndex, delta, shiftedCells)
+    const shiftedCharts = shiftChartsForAxis(sheet.charts, axis, atIndex, delta, true, targetName)
 
     const nextSheet: SpreadsheetSheetData = {
       ...sheet,
@@ -1565,6 +1619,11 @@ function shiftSheetAxis(
       nextSheet.tables = shiftedTables
     } else {
       delete nextSheet.tables
+    }
+    if (shiftedCharts && shiftedCharts.length > 0) {
+      nextSheet.charts = shiftedCharts
+    } else {
+      delete nextSheet.charts
     }
     if (shiftedAutoFilter) {
       nextSheet.autoFilter = shiftedAutoFilter
@@ -3252,11 +3311,15 @@ function rewriteStructuredRefsAcrossWorkbook(
       return tbl
     })
 
-    if (!cellsChanged && !tablesChanged) return sheet
+    const nextCharts = rewriteStructuredRefsInCharts(sheet.charts, options)
+    const chartsChanged = nextCharts !== undefined && sheet.charts !== undefined
+
+    if (!cellsChanged && !tablesChanged && !chartsChanged) return sheet
     return {
       ...sheet,
       ...(cellsChanged ? { cells: nextCells } : {}),
-      ...(tablesChanged && nextTables ? { tables: nextTables } : {})
+      ...(tablesChanged && nextTables ? { tables: nextTables } : {}),
+      ...(chartsChanged && nextCharts ? { charts: nextCharts } : {})
     }
   })
 
@@ -3835,8 +3898,17 @@ export function convertTableToRange(
           changed = true
         }
       }
+      const nextCharts = convertTableStructuredRefsInCharts(s.charts, wb, sIdx, sheetIndex, table)
+      if (nextCharts && s.charts) {
+        changed = true
+      }
       return changed
-        ? { ...s, cells: nextCells, ...(nextTables ? { tables: nextTables } : {}) }
+        ? {
+            ...s,
+            cells: nextCells,
+            ...(nextTables ? { tables: nextTables } : {}),
+            ...(nextCharts ? { charts: nextCharts } : {})
+          }
         : s
     }),
     ...(wb.definedNames && wb.definedNames.length > 0
@@ -4257,4 +4329,204 @@ function shiftTablesForAxis(
   }
 
   return out.length > 0 ? out : undefined
+}
+
+// =============================================================================
+// Embedded Chart CRUD
+// =============================================================================
+
+export interface AddChartInput {
+  type: SpreadsheetChartType
+  grouping?: SpreadsheetChartGrouping
+  title?: string
+  dataRange?: CellRange
+  seriesInRows?: boolean
+  series?: Array<Omit<SpreadsheetChartSeries, 'id'> & { id?: string }>
+  anchor?: SpreadsheetChartAnchor
+  legendPosition?: SpreadsheetChartLegendPosition
+  xAxisTitle?: string
+  yAxisTitle?: string
+  showGridlines?: boolean
+  showDataLabels?: boolean
+  plotVisibleOnly?: boolean
+}
+
+export type UpdateChartPatch = Partial<Omit<SpreadsheetChart, 'id'>>
+
+const DEFAULT_CHART_ANCHOR: SpreadsheetChartAnchor = {
+  fromCol: 1,
+  fromRow: 1,
+  fromColOffPx: 0,
+  fromRowOffPx: 0,
+  toCol: 6,
+  toRow: 13,
+  toColOffPx: 0,
+  toRowOffPx: 0
+}
+
+/** Add an embedded chart to `sheetIndex` (inferring series from `dataRange` if explicit `series` is omitted). */
+export function addChart(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  input: AddChartInput
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+
+  const inferred = input.dataRange
+    ? inferChartFromRange(wb, sheetIndex, input.dataRange, {
+        type: input.type,
+        grouping: input.grouping,
+        seriesInRows: input.seriesInRows,
+        title: input.title
+      })
+    : null
+
+  const rawSeries =
+    input.series && input.series.length > 0
+      ? input.series.map((s, idx) => ({
+          ...s,
+          id: s.id?.trim() || `s-${idx + 1}`
+        }))
+      : (inferred?.series ?? [])
+
+  const anchor: SpreadsheetChartAnchor = input.anchor
+    ? { ...input.anchor }
+    : inferred?.anchor
+      ? { ...inferred.anchor }
+      : { ...DEFAULT_CHART_ANCHOR }
+
+  const grouping: SpreadsheetChartGrouping | undefined =
+    input.grouping ??
+    inferred?.grouping ??
+    (input.type === 'column' || input.type === 'bar' || input.type === 'combo'
+      ? 'clustered'
+      : input.type === 'line' || input.type === 'area'
+        ? 'standard'
+        : undefined)
+
+  const newChart: SpreadsheetChart = {
+    id: generateNextChartId(wb),
+    type: input.type,
+    ...(grouping ? { grouping } : {}),
+    ...(input.title !== undefined && input.title.trim().length > 0 ? { title: input.title.trim() } : {}),
+    anchor,
+    series: rawSeries,
+    legendPosition:
+      input.legendPosition ??
+      (rawSeries.length > 1 || input.type === 'pie' || input.type === 'doughnut' ? 'bottom' : 'none'),
+    ...(input.xAxisTitle !== undefined && input.xAxisTitle.trim().length > 0
+      ? { xAxisTitle: input.xAxisTitle.trim() }
+      : {}),
+    ...(input.yAxisTitle !== undefined && input.yAxisTitle.trim().length > 0
+      ? { yAxisTitle: input.yAxisTitle.trim() }
+      : {}),
+    showGridlines: input.showGridlines ?? (input.type !== 'pie' && input.type !== 'doughnut'),
+    showDataLabels: input.showDataLabels ?? false,
+    plotVisibleOnly: input.plotVisibleOnly ?? true,
+    ooxmlModified: true
+  }
+
+  return replaceSheet(wb, sheetIndex, {
+    ...sheet,
+    charts: [...(sheet.charts ?? []), newChart]
+  })
+}
+
+/** Update an embedded chart's properties or series (clears stale caches on updated series and marks `ooxmlModified: true`). */
+export function updateChart(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  chartId: string,
+  patch: UpdateChartPatch
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  const existing = sheet?.charts
+  if (!sheet || !existing || existing.length === 0) return wb
+
+  const idx = existing.findIndex((c) => c.id === chartId)
+  if (idx < 0) return wb
+
+  const prev = existing[idx]!
+  const nextSeries = patch.series
+    ? patch.series.map((s, sIdx) => {
+        const cleaned: SpreadsheetChartSeries = {
+          ...s,
+          id: s.id?.trim() || `s-${sIdx + 1}`
+        }
+        delete cleaned.cachedCategories
+        delete cleaned.cachedValues
+        delete cleaned.cachedXValues
+        return cleaned
+      })
+    : prev.series.map((s) => ({ ...s }))
+
+  const nextChart: SpreadsheetChart = {
+    ...prev,
+    ...patch,
+    id: prev.id,
+    anchor: patch.anchor ? { ...patch.anchor } : { ...prev.anchor },
+    series: nextSeries,
+    ooxmlModified: true
+  }
+  if (patch.type !== undefined && prev.unsupportedType) {
+    delete nextChart.unsupportedType
+  }
+  if (nextChart.title !== undefined && nextChart.title.trim() === '') {
+    delete nextChart.title
+  }
+  if (nextChart.xAxisTitle !== undefined && nextChart.xAxisTitle.trim() === '') {
+    delete nextChart.xAxisTitle
+  }
+  if (nextChart.yAxisTitle !== undefined && nextChart.yAxisTitle.trim() === '') {
+    delete nextChart.yAxisTitle
+  }
+
+  const nextCharts = existing.slice()
+  nextCharts[idx] = nextChart
+  return replaceSheet(wb, sheetIndex, { ...sheet, charts: nextCharts })
+}
+
+/** Move or resize an embedded chart's anchor without altering `ooxmlModified` (keeps untouched ChartML verbatim). */
+export function moveResizeChart(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  chartId: string,
+  anchor: SpreadsheetChartAnchor
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  const existing = sheet?.charts
+  if (!sheet || !existing || existing.length === 0) return wb
+
+  const idx = existing.findIndex((c) => c.id === chartId)
+  if (idx < 0) return wb
+
+  const nextCharts = existing.slice()
+  nextCharts[idx] = {
+    ...existing[idx]!,
+    anchor: { ...anchor }
+  }
+  return replaceSheet(wb, sheetIndex, { ...sheet, charts: nextCharts })
+}
+
+/** Delete an embedded chart from `sheetIndex`. */
+export function deleteChart(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  chartId: string
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  const existing = sheet?.charts
+  if (!sheet || !existing || existing.length === 0) return wb
+
+  const remaining = existing.filter((c) => c.id !== chartId)
+  if (remaining.length === existing.length) return wb
+
+  const nextSheet: SpreadsheetSheetData = { ...sheet }
+  if (remaining.length > 0) {
+    nextSheet.charts = remaining
+  } else {
+    delete nextSheet.charts
+  }
+  return replaceSheet(wb, sheetIndex, nextSheet)
 }
