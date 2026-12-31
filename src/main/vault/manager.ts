@@ -59,6 +59,7 @@ import {
   writeVaultBytes,
   writeVaultText
 } from './files'
+import { applyGitignoreToTree } from './gitignore'
 import {
   getRealVaultRoot,
   normalizeRelPath,
@@ -632,6 +633,9 @@ export class VaultManager {
     const result = intercepted ?? writeVaultText(active.vaultPath, normalized, content, expectedHash)
     if (result.status === 'ok') {
       this.lastSelfWriteMtimeMs.set(normalized, result.mtimeMs)
+      if (path.posix.basename(normalized) === '.gitignore') {
+        this.emitWatchEvent({ type: 'tree-changed' })
+      }
     }
     return result
   }
@@ -654,6 +658,9 @@ export class VaultManager {
     const result = intercepted ?? writeVaultBytes(active.vaultPath, normalized, bytes, expectedHash)
     if (result.status === 'ok') {
       this.lastSelfWriteMtimeMs.set(normalized, result.mtimeMs)
+      if (path.posix.basename(normalized) === '.gitignore') {
+        this.emitWatchEvent({ type: 'tree-changed' })
+      }
     }
     return result
   }
@@ -888,7 +895,7 @@ export class VaultManager {
   private buildEffectiveTree(vaultPath: string): VaultTreeNode[] {
     const raw = buildVaultTree(vaultPath)
     if (!this.fileLayer) return raw
-    const transformed = this.fileLayer.transformTree(vaultPath, raw)
+    const transformed = applyGitignoreToTree(vaultPath, this.fileLayer.transformTree(vaultPath, raw))
     if (!this.fileLayer.getContextActions) return transformed
     const getActions = this.fileLayer.getContextActions
     const attachActions = (nodes: VaultTreeNode[]): VaultTreeNode[] =>

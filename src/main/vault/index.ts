@@ -60,6 +60,11 @@ export {
   type VaultFrameTrustRecord
 } from './frame-isolation'
 export {
+  applyGitignoreToTree,
+  parseGitignore,
+  type GitignoreRule
+} from './gitignore'
+export {
   VaultManager,
   type FileTreeContextActionProvider,
   type VaultManagerOptions

@@ -27,6 +27,7 @@ import type {
   FileWriteResult,
   VaultTreeNode
 } from '../../shared/types'
+import { applyGitignoreToTree } from './gitignore'
 import {
   getRealVaultRoot,
   isSymlinkEscapingVault,
@@ -689,7 +690,7 @@ function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): Vau
  */
 export function buildVaultTree(vaultPath: string): VaultTreeNode[] {
   const realRoot = getRealVaultRoot(vaultPath)
-  return scanDirectory(realRoot, '', realRoot)
+  return applyGitignoreToTree(realRoot, scanDirectory(realRoot, '', realRoot))
 }
 
 /** Builds a single VaultTreeNode for a file or folder at `relPath`. */

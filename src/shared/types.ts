@@ -193,6 +193,8 @@ export interface VaultTreeNode {
   badge?: string
   /** Whether this node is managed/protected by an active file layer. */
   protected?: boolean
+  /** Whether this node is matched by a `.gitignore` file (or inside an ignored folder). */
+  ignored?: boolean
   /** Optional context-menu actions contributed by an active file layer. */
   contextActions?: FileTreeContextAction[]
   children?: VaultTreeNode[]

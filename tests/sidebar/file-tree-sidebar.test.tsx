@@ -1380,4 +1380,104 @@ describe('FileTreeSidebar', () => {
       expect.objectContaining({ path: '', kind: 'folder' })
     )
   })
+
+  it('does not apply file-other dimming class to non-Markdown files', () => {
+    renderSidebar(true, { expandedFolders: ['.pi'] })
+
+    const gitignoreRow = container.querySelector<HTMLElement>('.writing-tree-row[data-tree-path=".gitignore"]')
+    const txtRow = container.querySelector<HTMLElement>('.writing-tree-row[data-tree-path="test.txt"]')
+    const jsonRow = container.querySelector<HTMLElement>('.writing-tree-row[data-tree-path=".pi/settings.json"]')
+    const folderRow = container.querySelector<HTMLElement>('.writing-tree-row[data-tree-path=".pi"]')
+
+    expect(gitignoreRow).not.toBeNull()
+    expect(txtRow).not.toBeNull()
+    expect(jsonRow).not.toBeNull()
+    expect(folderRow).not.toBeNull()
+
+    for (const row of [gitignoreRow!, txtRow!, jsonRow!, folderRow!]) {
+      expect(row.classList.contains('file-other')).toBe(false)
+      expect(row.classList.contains('ignored')).toBe(false)
+    }
+  })
+
+  it('applies the ignored class to gitignored folders, files, and sidebar search results', () => {
+    const ignoredTree: VaultTreeNode[] = [
+      {
+        path: 'dist',
+        name: 'dist',
+        kind: 'folder',
+        extension: '',
+        ignored: true,
+        children: [
+          {
+            path: 'dist/bundle.js',
+            name: 'bundle.js',
+            kind: 'file',
+            extension: 'js',
+            ignored: true
+          }
+        ]
+      },
+      {
+        path: 'debug.log',
+        name: 'debug.log',
+        kind: 'file',
+        extension: 'log',
+        ignored: true
+      },
+      {
+        path: 'notes.md',
+        name: 'notes.md',
+        kind: 'file',
+        extension: 'md'
+      }
+    ]
+
+    renderSidebar(true, { tree: ignoredTree, expandedFolders: ['dist'] })
+
+    expect(
+      container.querySelector('.writing-tree-row[data-tree-path="dist"]')?.classList.contains('ignored')
+    ).toBe(true)
+    expect(
+      container
+        .querySelector('.writing-tree-row[data-tree-path="dist/bundle.js"]')
+        ?.classList.contains('ignored')
+    ).toBe(true)
+    expect(
+      container
+        .querySelector('.writing-tree-row[data-tree-path="debug.log"]')
+        ?.classList.contains('ignored')
+    ).toBe(true)
+    expect(
+      container
+        .querySelector('.writing-tree-row[data-tree-path="notes.md"]')
+        ?.classList.contains('ignored')
+    ).toBe(false)
+
+    // Open search and verify search results preserve ignored class
+    const searchToggle = container.querySelector<HTMLButtonElement>('button.sidebar-search-toggle')!
+    act(() => {
+      searchToggle.click()
+    })
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    act(() => {
+      nativeSetter?.call(input, 'd')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    expect(
+      container.querySelector('.writing-search-row[data-search-path="dist"]')?.classList.contains('ignored')
+    ).toBe(true)
+    expect(
+      container
+        .querySelector('.writing-search-row[data-search-path="debug.log"]')
+        ?.classList.contains('ignored')
+    ).toBe(true)
+    expect(
+      container
+        .querySelector('.writing-search-row[data-search-path="notes.md"]')
+        ?.classList.contains('ignored')
+    ).toBe(false)
+  })
 })

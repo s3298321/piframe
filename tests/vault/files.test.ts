@@ -234,4 +234,40 @@ describe('vault/files', () => {
     expect(() => copyVaultEntry(vaultDir, 'src', 'src')).toThrow()
     expect(() => copyVaultEntry(vaultDir, 'src', 'src/sub')).toThrow()
   })
+
+  it('annotates gitignored files, folders, and descendants from root and nested .gitignore without a .git directory', () => {
+    mkdirSync(path.join(vaultDir, 'node_modules/pkg'), { recursive: true })
+    mkdirSync(path.join(vaultDir, 'sub/cache'), { recursive: true })
+    writeFileSync(path.join(vaultDir, '.gitignore'), 'node_modules/\n*.log\n', 'utf8')
+    writeFileSync(path.join(vaultDir, 'node_modules/pkg/index.js'), 'export {}', 'utf8')
+    writeFileSync(path.join(vaultDir, 'debug.log'), 'log', 'utf8')
+    writeFileSync(path.join(vaultDir, 'notes.md'), '# Notes', 'utf8')
+    writeFileSync(path.join(vaultDir, 'sub/.gitignore'), 'cache/\n!keep.log\n', 'utf8')
+    writeFileSync(path.join(vaultDir, 'sub/cache/item.json'), '{}', 'utf8')
+    writeFileSync(path.join(vaultDir, 'sub/keep.log'), 'keep', 'utf8')
+    writeFileSync(path.join(vaultDir, 'sub/drop.log'), 'drop', 'utf8')
+
+    const tree = buildVaultTree(vaultDir)
+    const find = (nodes: typeof tree, target: string): (typeof tree)[number] | undefined => {
+      for (const n of nodes) {
+        if (n.path === target) return n
+        if (n.children) {
+          const hit = find(n.children, target)
+          if (hit) return hit
+        }
+      }
+      return undefined
+    }
+
+    expect(find(tree, 'node_modules')?.ignored).toBe(true)
+    expect(find(tree, 'node_modules/pkg')?.ignored).toBe(true)
+    expect(find(tree, 'node_modules/pkg/index.js')?.ignored).toBe(true)
+    expect(find(tree, 'debug.log')?.ignored).toBe(true)
+    expect(find(tree, 'notes.md')?.ignored).toBeUndefined()
+    expect(find(tree, 'sub')?.ignored).toBeUndefined()
+    expect(find(tree, 'sub/cache')?.ignored).toBe(true)
+    expect(find(tree, 'sub/cache/item.json')?.ignored).toBe(true)
+    expect(find(tree, 'sub/keep.log')?.ignored).toBeUndefined()
+    expect(find(tree, 'sub/drop.log')?.ignored).toBe(true)
+  })
 })
