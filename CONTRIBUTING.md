@@ -18,7 +18,7 @@ If you have an extension idea, a workflow question, or want to sanity-check a la
 
 ## Local development setup
 
-Requires **Node.js 22.19 or later** (`.nvmrc` is included).
+Requires **Node.js 24 or later** (`.nvmrc` is included).
 
 ```bash
 npm install

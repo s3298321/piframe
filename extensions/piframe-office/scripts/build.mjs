@@ -31,7 +31,7 @@ await build({
   build: {
     outDir,
     emptyOutDir: false,
-    target: 'node22',
+    target: 'node24',
     minify: true,
     ssr: resolve(rootDir, 'src/main/index.ts'),
     rollupOptions: {
@@ -130,7 +130,7 @@ await build({
   build: {
     outDir,
     emptyOutDir: false,
-    target: 'node22',
+    target: 'node24',
     minify: true,
     ssr: resolve(rootDir, 'src/pi/index.ts'),
     rollupOptions: {
