@@ -25,6 +25,8 @@ import {
 } from '@earendil-works/pi-coding-agent'
 import type {
   ChatAttachment,
+  ChatAttachmentCleanupResult,
+  ChatAttachmentStorageStats,
   ChatBlockResponse,
   ChatQuote,
   ExtensionCommandInfo,
@@ -94,8 +96,10 @@ import { SessionSearchIndex } from './session-search'
 import {
   buildMessagesFromBranch,
   convertRawAgentMessage,
+  type ExtractInlineAttachmentsOptions,
   extractFullToolResultText,
   findToolResultOutputInBranch,
+  formatAttachmentsPrefix,
   type RawSessionEntry,
   readSessionMessagesFromDisk,
   readToolResultOutputFromDisk
@@ -142,6 +146,8 @@ export interface PiSdkServiceOptions {
   generateTitle?: PiThreadTitleGenerator
   /** Optional override for ephemeral chat-media temp directory. */
   chatMediaDir?: string
+  /** Optional override for `~/.piframe` root (used for persisted chat attachments). */
+  piframeHomeDir?: string
   /** Optional debounce interval (ms) for watching Pi's sessions directory. */
   sessionsWatchDebounceMs?: number
   /** Optional fetch implementation override (used by subscription limits refresh tests). */
@@ -415,7 +421,8 @@ function extractToolCallsFromAssistantMessage(
 /** Maps a raw live `AgentMessage` into a UI `PiChatMessage`, preserving assistant `toolCalls` and live tool results/details. */
 export function mapAgentMessage(
   raw: unknown,
-  activeTools?: ReadonlyMap<string, PiToolActivity>
+  activeTools?: ReadonlyMap<string, PiToolActivity>,
+  attachmentOptions?: ExtractInlineAttachmentsOptions
 ): PiChatMessage | null {
   if (!isRecord(raw) || typeof raw.role !== 'string') return null
   const role = raw.role
@@ -424,7 +431,7 @@ export function mapAgentMessage(
   }
   const timestamp = typeof raw.timestamp === 'number' ? raw.timestamp : Date.now()
   const id = typeof raw.id === 'string' ? raw.id : `live-${role}-${timestamp}-${randomUUID().slice(0, 6)}`
-  if (role === 'user') return convertRawAgentMessage(raw, id, timestamp)
+  if (role === 'user') return convertRawAgentMessage(raw, id, timestamp, attachmentOptions)
   const text = extractTextFromContent(raw.content)
   const thinking = role === 'assistant' ? extractThinkingFromContent(raw.content) : undefined
   const toolCalls =
@@ -513,6 +520,7 @@ export class PiSdkService {
   private readonly authManager: PiAuthManager
   private readonly extensionManager: PiframeExtensionManager
   private readonly agentDir: string
+  private readonly piframeHomeDir?: string
   private readonly openExternal?: (url: string) => Promise<void> | void
   private readonly generateTitleOverride?: PiThreadTitleGenerator
   private readonly media: ChatMediaStore
@@ -544,9 +552,14 @@ export class PiSdkService {
     this.authManager = options.authManager
     this.extensionManager = options.extensionManager
     this.agentDir = ensurePiAgentPaths(options.agentDir).agentDir
+    this.piframeHomeDir = options.piframeHomeDir
     this.openExternal = options.openExternal
     this.generateTitleOverride = options.generateTitle
-    this.media = new ChatMediaStore(options.chatMediaDir, options.normalizeImage)
+    this.media = new ChatMediaStore(
+      options.chatMediaDir,
+      options.normalizeImage,
+      options.piframeHomeDir
+    )
     this.subscriptionLimits = new SubscriptionLimitsTracker({
       fetchImpl: options.fetchImpl
     })
@@ -1321,10 +1334,19 @@ export class PiSdkService {
     this.assertSessionAccessible(sessionId, windowId)
     const file = this.resolveSessionFile(sessionId)
     if (!file) return []
+    const vaultPath = this.requireVaultPath()
     const manager = this.sessions.get(sessionId)?.sessionManager ?? this.registry.opened.get(sessionId)
     const messages = manager
-      ? buildMessagesFromBranch(manager.getBranch() as unknown as RawSessionEntry[])
-      : readSessionMessagesFromDisk(file, { id: sessionId, vault: this.requireVaultPath() })
+      ? buildMessagesFromBranch(manager.getBranch() as unknown as RawSessionEntry[], {
+          vaultPath,
+          piframeHomeDir: this.piframeHomeDir,
+          checkDisk: true
+        })
+      : readSessionMessagesFromDisk(file, {
+          id: sessionId,
+          vault: vaultPath,
+          piframeHomeDir: this.piframeHomeDir
+        })
     if (this.thinkingDurations.size === 0) return messages
     return messages.map((msg) => {
       if (msg.role !== 'assistant' || !msg.thinking || msg.thinkingDurationMs !== undefined) {
@@ -1384,6 +1406,11 @@ export class PiSdkService {
     if (!managed || managed.persisted || this.repository.inspect(sessionId, file) !== 'missing') {
       this.repository.delete(sessionId, file)
     }
+    try {
+      this.media.cleanupSession(sessionId)
+    } catch {
+      // Best-effort cleanup of persisted session attachments.
+    }
     this.forgetSession(sessionId)
   }
 
@@ -1429,20 +1456,61 @@ export class PiSdkService {
   }
 
   // ===========================================================================
-  // Chat Media Staging
+  // Chat Media & File Attachment Staging / Cleanup
   // ===========================================================================
 
+  private getAttachmentVaultContext(): {
+    vaultPath: string | null
+    isProtectedVaultPath: (relPath: string) => boolean
+  } {
+    return {
+      vaultPath: this.vault.getVaultPath(),
+      isProtectedVaultPath: (relPath: string) =>
+        Boolean(this.vault.isProtectedDiskPath?.(relPath) || this.vault.isProtectedPath?.(relPath))
+    }
+  }
+
   async stageChatMedia(entries: MediaStagingInput[]): Promise<StagedChatMediaResult> {
-    return this.media.stage(entries)
+    return this.media.stage(entries, this.getAttachmentVaultContext())
   }
 
   async stageVaultChatMedia(relPath: string): Promise<StagedChatMediaResult> {
     const vaultPath = this.requireVaultPath()
-    return this.media.stageVault(vaultPath, relPath)
+    return this.media.stageVault(vaultPath, relPath, (rel) =>
+      Boolean(this.vault.isProtectedPath?.(rel) || this.vault.isProtectedDiskPath?.(rel))
+    )
   }
 
   async discardChatMedia(storageName: string): Promise<void> {
     this.media.discard(storageName)
+  }
+
+  getSessionAttachmentStats(sessionId: string): ChatAttachmentStorageStats {
+    return this.media.getSessionStats(sessionId)
+  }
+
+  cleanupSessionAttachments(sessionId: string): ChatAttachmentCleanupResult {
+    const result = this.media.cleanupSession(sessionId)
+    if (result.removedFiles > 0 || result.removedSessions > 0) {
+      this.emit({ sessionId, type: 'attachments_cleaned', scope: 'session' })
+    }
+    return result
+  }
+
+  getAllAttachmentStats(): ChatAttachmentStorageStats {
+    return this.media.getAllStats()
+  }
+
+  cleanupAllAttachments(): ChatAttachmentCleanupResult {
+    const result = this.media.cleanupAll()
+    if (result.removedFiles > 0 || result.removedSessions > 0) {
+      this.emit({ sessionId: '', type: 'attachments_cleaned', scope: 'all' })
+    }
+    return result
+  }
+
+  revealAttachment(filePath: string): string | null {
+    return this.media.resolveRevealablePath(filePath)
   }
 
   // ===========================================================================
@@ -1487,8 +1555,26 @@ export class PiSdkService {
       }
     }
 
-    const composed = quote ? `${formatQuotePrefix(quote)}${text}` : text
-    const images = attachments?.length ? this.media.prepare(attachments) : undefined
+    const imageAttachments = attachments?.filter((att) => att.kind === 'image') ?? []
+    const fileAttachments = attachments?.filter((att) => att.kind === 'file') ?? []
+    const images = imageAttachments.length > 0 ? this.media.prepare(imageAttachments) : undefined
+    const preparedFiles =
+      fileAttachments.length > 0
+        ? this.media.commitFiles(sessionId, fileAttachments, this.getAttachmentVaultContext())
+        : null
+
+    const filesPrefix =
+      preparedFiles && preparedFiles.files.length > 0
+        ? formatAttachmentsPrefix(
+            preparedFiles.files.map((item) => ({ source: item.source, path: item.path }))
+          )
+        : ''
+    const bodyWithQuote = quote ? `${formatQuotePrefix(quote)}${text}` : text
+    const composed = filesPrefix
+      ? bodyWithQuote
+        ? `${filesPrefix}\n\n${bodyWithQuote}`
+        : filesPrefix
+      : bodyWithQuote
 
     const isInitialTurn =
       !managed.hasAutoTitled &&
@@ -1496,18 +1582,35 @@ export class PiSdkService {
       !managed.pendingAutoTitle &&
       managed.session.messages.length === 0
 
-    if (managed.title === 'New chat' && text.trim().length > 0) {
-      const nextTitle = deriveTitleFromPrompt(text)
-      managed.title = nextTitle
-      managed.session.setSessionName(nextTitle)
+    if (managed.title === 'New chat') {
+      if (text.trim().length > 0) {
+        const nextTitle = deriveTitleFromPrompt(text)
+        managed.title = nextTitle
+        managed.session.setSessionName(nextTitle)
+      } else if (preparedFiles && preparedFiles.files.length > 0) {
+        const nextTitle =
+          preparedFiles.files.length === 1
+            ? deriveTitleFromPrompt(preparedFiles.files[0]!.name)
+            : `[Attached ${preparedFiles.files.length} files]`
+        managed.title = nextTitle
+        managed.session.setSessionName(nextTitle)
+      }
     }
 
     if (isInitialTurn) {
-      const initialUserMessage =
-        composed.trim() ||
-        (attachments && attachments.length > 0
-          ? `[Attached ${attachments.length} image${attachments.length === 1 ? '' : 's'}]`
-          : '')
+      let initialUserMessage = ''
+      if (text.trim().length > 0 || quote) {
+        initialUserMessage = composed.trim()
+      } else if (preparedFiles && preparedFiles.files.length > 0 && imageAttachments.length > 0) {
+        initialUserMessage = `[Attached ${imageAttachments.length} image${imageAttachments.length === 1 ? '' : 's'} and ${preparedFiles.files.length} file${preparedFiles.files.length === 1 ? '' : 's'}: ${preparedFiles.files.map((f) => f.name).join(', ')}]`
+      } else if (preparedFiles && preparedFiles.files.length > 0) {
+        initialUserMessage =
+          preparedFiles.files.length === 1
+            ? `[Attached file: ${preparedFiles.files[0]!.name}]`
+            : `[Attached ${preparedFiles.files.length} files: ${preparedFiles.files.map((f) => f.name).join(', ')}]`
+      } else if (imageAttachments.length > 0) {
+        initialUserMessage = `[Attached ${imageAttachments.length} image${imageAttachments.length === 1 ? '' : 's'}]`
+      }
       if (initialUserMessage) {
         managed.pendingAutoTitle = {
           initialUserMessage,
@@ -1527,23 +1630,30 @@ export class PiSdkService {
     })
     this.emit({ sessionId, type: 'session_updated', session: updated })
 
-    // Wait only for Pi's preflight when a failed send needs its staged images back.
+    // Wait only for Pi's preflight when a failed send needs its staged images or files back.
     // Once started, the rest of the turn is reported through stream events.
+    const waitForPreflight = Boolean(images || preparedFiles)
+    let preflightSettled = false
     return new Promise<void>((resolve, reject) => {
       void managed.session.prompt(composed, {
         ...(images ? { images } : {}),
         ...(streamingBehavior ? { streamingBehavior } : {}),
         preflightResult: disposition => {
-          if (images && attachments) {
+          preflightSettled = true
+          preparedFiles?.finalize()
+          if (images && imageAttachments.length > 0) {
             if (disposition === 'handled') {
-              for (const item of attachments) this.media.discard(item.storageName)
+              for (const item of imageAttachments) this.media.discard(item.storageName)
             } else {
-              this.media.accept(sessionId, attachments, images)
+              this.media.accept(sessionId, imageAttachments, images)
             }
           }
           resolve()
         }
       }).then(resolve, (err: unknown) => {
+        if (!preflightSettled) {
+          preparedFiles?.rollback()
+        }
         const message = err instanceof Error ? err.message : String(err)
         this.emit({ sessionId, type: 'error', message })
         if (this.sessions.get(sessionId) === managed) {
@@ -1552,7 +1662,7 @@ export class PiSdkService {
         }
         reject(err)
       })
-      if (!images) resolve()
+      if (!waitForPreflight) resolve()
     })
   }
 
@@ -3143,7 +3253,11 @@ export class PiSdkService {
     raw: unknown,
     activeTools?: ReadonlyMap<string, PiToolActivity>
   ): PiChatMessage | null {
-    return mapAgentMessage(raw, activeTools)
+    return mapAgentMessage(raw, activeTools, {
+      vaultPath: this.vault.getVaultPath(),
+      piframeHomeDir: this.piframeHomeDir,
+      checkDisk: true
+    })
   }
 
   private buildLiveState(managed: ManagedSession): PiLiveState {

@@ -1451,6 +1451,43 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.pi.discardMedia, async (_event, storageName: string) =>
     ensurePiService().discardChatMedia(storageName)
   )
+  ipcMain.handle(IPC_CHANNELS.pi.pickAttachments, async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: 'Attach Files',
+      properties: ['openFile', 'multiSelections']
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts)
+    if (result.canceled || result.filePaths.length === 0) {
+      return { attachments: [], rejected: [] }
+    }
+    return ensurePiService().stageChatMedia(
+      result.filePaths.map((sourcePath) => ({
+        name: basename(sourcePath),
+        sourcePath
+      }))
+    )
+  })
+  ipcMain.handle(IPC_CHANNELS.pi.getSessionAttachmentStats, async (_event, sessionId: string) =>
+    ensurePiService().getSessionAttachmentStats(sessionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.cleanupSessionAttachments, async (_event, sessionId: string) =>
+    ensurePiService().cleanupSessionAttachments(sessionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.getAllAttachmentStats, async () =>
+    ensurePiService().getAllAttachmentStats()
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.cleanupAllAttachments, async () =>
+    ensurePiService().cleanupAllAttachments()
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.revealAttachment, async (_event, filePath: string) => {
+    const resolved = ensurePiService().revealAttachment(filePath)
+    if (!resolved) return false
+    shell.showItemInFolder(resolved)
+    return true
+  })
   ipcMain.handle(
     IPC_CHANNELS.pi.sendMessage,
     async (

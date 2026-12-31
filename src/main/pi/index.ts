@@ -64,12 +64,27 @@ export {
   saveCustomProvider
 } from './custom-providers'
 export {
+  CHAT_ATTACHMENTS_DIRNAME,
+  ChatMediaStore,
+  cleanupAllAttachments,
   cleanupChatMediaStagingDir,
+  cleanupSessionAttachments,
+  type CommittedFileAttachment,
   discardChatMedia,
+  getAllAttachmentStats,
+  getChatAttachmentsRootDir,
+  getSessionAttachmentStats,
+  isValidDraftFileStorageName,
+  isValidSessionAttachmentId,
+  MAX_CHAT_FILE_BYTES,
   MAX_CHAT_IMAGE_BYTES,
   type MediaStagingInput,
+  type PreparedFileAttachments,
   readChatImageContents,
+  resolveRevealableAttachmentPath,
+  sanitizeAttachmentFileName,
   stageChatMediaEntries,
+  type StageChatMediaOptions,
   stageVaultChatMedia
 } from './media-attachments'
 export { PiPackageService, type PiPackageServiceOptions, resolveHostPath } from './packages'

@@ -1,41 +1,91 @@
 /**
- * Image-only chat attachment staging and base64 encoding for `prompt.images`.
+ * Chat attachment staging, base64 image encoding (`prompt.images`), and persisted
+ * per-session non-image file attachment storage (`~/.piframe/chat-attachments/<sessionId>/`).
  *
- * Staged images are stored ephemerally under `os.tmpdir()/piframe-chat-media/` so the
- * renderer can display composer thumbnails via `piframe-asset://chat-media/<storageName>`
- * without touching the opened folder. Once sent, base64 `ImageContent` is embedded directly
- * in Pi's JSONL session file and temporary staged files are cleaned up.
+ * - Images are staged ephemerally under `os.tmpdir()/piframe-chat-media-*` for composer
+ *   thumbnails (`piframe-asset://chat-media/<storageName>`), encoded to base64 on send,
+ *   and deleted once Pi embeds the preview.
+ * - Non-image vault files are referenced in place by vault-relative path (no copy).
+ * - External/pasted non-image files are staged ephemerally under
+ *   `<chatMediaStagingDir>/files/<id>/<sanitizedName>` (never served by `piframe-asset://`),
+ *   copied into `<piframeHome>/chat-attachments/<sessionId>/<id>/<sanitizedName>` on send,
+ *   and cleaned up via per-session or global cleanup controls (or session deletion).
  */
 
 import { randomUUID } from 'node:crypto'
 import {
+  chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
+  openSync,
+  readdirSync,
   readFileSync,
+  readSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync
 } from 'node:fs'
-import { basename, join } from 'node:path'
-import type { ChatAttachment, StagedChatMediaResult } from '../../shared/types'
+import { basename, join, resolve } from 'node:path'
+import type {
+  ChatAttachment,
+  ChatAttachmentCleanupResult,
+  ChatAttachmentStorageStats,
+  StagedChatMediaResult
+} from '../../shared/types'
 import {
   getChatMediaStagingDir,
+  getRealVaultRoot,
+  isPathInsideRoot,
   isValidChatMediaFileName,
   peekChatMediaStagingDir,
   resetChatMediaStagingDir,
   resolveVaultPath,
-  toChatMediaUrl
+  toChatMediaUrl,
+  toVaultRelPath
 } from '../vault/paths'
+import { resolvePiframeHomeDir } from '../vault/piframe-store'
 import type { ImageContent, PiImageNormalizer } from './types'
 
 export const MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024
+export const MAX_CHAT_FILE_BYTES = 100 * 1024 * 1024
+export const CHAT_ATTACHMENTS_DIRNAME = 'chat-attachments'
+
+const DRAFT_FILES_SUBDIR = 'files'
+const SESSION_ATTACHMENT_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/
+const DRAFT_ID_RE = /^[a-f0-9]{16,64}$/
+const PROTECTED_FILE_REJECT_REASON = 'Protected files cannot be attached directly to chat.'
+const MAX_SANITIZED_FILENAME_LEN = 180
 
 export interface MediaStagingInput {
   name?: string
   mimeType?: string
   sourcePath?: string
   bytes?: Uint8Array | ArrayBuffer
+}
+
+export interface StageChatMediaOptions {
+  stagingDirOverride?: string
+  vaultPath?: string | null
+  isProtectedVaultPath?: (relPath: string) => boolean
+}
+
+export interface CommittedFileAttachment {
+  id: string
+  name: string
+  source: 'staged' | 'vault'
+  path: string
+  size: number
+  draftStorageName?: string
+  committedDir?: string
+}
+
+export interface PreparedFileAttachments {
+  files: CommittedFileAttachment[]
+  finalize: () => void
+  rollback: () => void
 }
 
 interface ImageFormatInfo {
@@ -74,6 +124,67 @@ function getExtension(name: string): string {
 function normalizeMime(raw?: string): string {
   if (!raw) return ''
   return raw.split(';')[0]?.trim().toLowerCase() ?? ''
+}
+
+function ensurePrivateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  try {
+    chmodSync(dir, 0o700)
+  } catch {
+    // Ignore chmod errors on non-POSIX filesystems.
+  }
+}
+
+/** Sanitizes an attachment filename into a safe single-segment basename preserving extensions. */
+export function sanitizeAttachmentFileName(rawName: string): string {
+  if (typeof rawName !== 'string') return 'file'
+  const normalizedSlashes = rawName.replaceAll('\\', '/')
+  const segments = normalizedSlashes.split('/').filter((seg) => seg.length > 0)
+  const last = segments[segments.length - 1] ?? ''
+  // eslint-disable-next-line no-control-regex
+  const cleaned = last.replace(/[\x00-\x1f\x7f]/g, '').trim()
+  if (!cleaned || cleaned === '.' || cleaned === '..') return 'file'
+  if (cleaned.length <= MAX_SANITIZED_FILENAME_LEN) return cleaned
+
+  const dot = cleaned.lastIndexOf('.')
+  if (dot > 0 && dot < cleaned.length - 1) {
+    const ext = cleaned.slice(dot)
+    if (ext.length <= 24) {
+      const stemBudget = Math.max(1, MAX_SANITIZED_FILENAME_LEN - ext.length)
+      return `${cleaned.slice(0, stemBudget).trimEnd()}${ext}`
+    }
+  }
+  return cleaned.slice(0, MAX_SANITIZED_FILENAME_LEN).trimEnd() || 'file'
+}
+
+/** Returns true iff `id` is a safe single-segment session or attachment directory ID. */
+export function isValidSessionAttachmentId(id: string): boolean {
+  return typeof id === 'string' && SESSION_ATTACHMENT_ID_RE.test(id)
+}
+
+/** Returns true iff `storageName` is a valid staged non-image draft key (`<id>/<filename>`). */
+export function isValidDraftFileStorageName(storageName: string): boolean {
+  if (typeof storageName !== 'string') return false
+  const slash = storageName.indexOf('/')
+  if (slash <= 0 || slash !== storageName.lastIndexOf('/')) return false
+  const id = storageName.slice(0, slash)
+  const fileName = storageName.slice(slash + 1)
+  if (!DRAFT_ID_RE.test(id)) return false
+  if (
+    !fileName ||
+    fileName === '.' ||
+    fileName === '..' ||
+    fileName.includes('\\') ||
+    fileName.includes('\0')
+  ) {
+    return false
+  }
+  return true
+}
+
+/** Returns the root directory for persisted per-session chat attachments (`~/.piframe/chat-attachments`). */
+export function getChatAttachmentsRootDir(piframeHomeDirOverride?: string): string {
+  return join(resolvePiframeHomeDir(piframeHomeDirOverride), CHAT_ATTACHMENTS_DIRNAME)
 }
 
 function sniffImageFormat(header: Uint8Array): ImageFormatInfo | null {
@@ -141,6 +252,19 @@ function resolveImageFormat(
   return null
 }
 
+function readHeaderBytes(sourcePath: string, size: number): Uint8Array {
+  if (size <= 0) return new Uint8Array(0)
+  const len = Math.min(32, size)
+  const buf = Buffer.alloc(len)
+  const fd = openSync(sourcePath, 'r')
+  try {
+    const bytesRead = readSync(fd, buf, 0, len, 0)
+    return buf.subarray(0, bytesRead)
+  } finally {
+    closeSync(fd)
+  }
+}
+
 function normalizeBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
   if (input instanceof Uint8Array) return input
   if (input instanceof ArrayBuffer) return new Uint8Array(input)
@@ -153,28 +277,52 @@ function normalizeBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
 
 function ensureChatMediaDir(stagingDirOverride?: string): string {
   const dir = getChatMediaStagingDir(stagingDirOverride)
-  mkdirSync(dir, { recursive: true })
+  ensurePrivateDir(dir)
   return dir
 }
 
-/** Stages dropped/pasted image entries into the ephemeral OS temp chat-media directory. */
+function resolveStagingOptions(
+  stagingDirOrOptions?: string | StageChatMediaOptions
+): StageChatMediaOptions {
+  if (typeof stagingDirOrOptions === 'string') {
+    return { stagingDirOverride: stagingDirOrOptions }
+  }
+  return stagingDirOrOptions ?? {}
+}
+
+/**
+ * Stages dropped, pasted, or picked attachments:
+ * - Images: copied into ephemeral OS temp chat-media dir for base64 `prompt.images`.
+ * - Vault non-image files: referenced in place (`source: 'vault'`, no copy).
+ * - External/in-memory non-image files: copied into `<stagingDir>/files/<id>/<sanitizedName>`.
+ */
 export function stageChatMediaEntries(
   entries: readonly MediaStagingInput[],
-  stagingDirOverride?: string
+  stagingDirOrOptions?: string | StageChatMediaOptions
 ): StagedChatMediaResult {
+  const options = resolveStagingOptions(stagingDirOrOptions)
   const attachments: ChatAttachment[] = []
   const rejected: Array<{ name: string; reason: string }> = []
-  const mediaDir = ensureChatMediaDir(stagingDirOverride)
+
+  let realVaultRoot: string | null = null
+  if (options.vaultPath) {
+    try {
+      realVaultRoot = getRealVaultRoot(options.vaultPath)
+    } catch {
+      realVaultRoot = null
+    }
+  }
 
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]
     if (!entry) continue
-    const displayName =
+    const rawName =
       typeof entry.name === 'string' && entry.name.trim().length > 0
-        ? basename(entry.name.trim())
+        ? entry.name.trim()
         : entry.sourcePath
           ? basename(entry.sourcePath)
-          : `image-${i + 1}`
+          : `file-${i + 1}`
+    const displayName = sanitizeAttachmentFileName(rawName)
 
     let bytes: Uint8Array | null = null
     let sourcePath: string | null = null
@@ -184,6 +332,10 @@ export function stageChatMediaEntries(
       sourcePath = entry.sourcePath.trim()
       try {
         const stat = statSync(sourcePath)
+        if (stat.isDirectory()) {
+          rejected.push({ name: displayName, reason: 'Folders cannot be attached.' })
+          continue
+        }
         if (!stat.isFile()) {
           rejected.push({ name: displayName, reason: 'Not a regular file.' })
           continue
@@ -198,7 +350,7 @@ export function stageChatMediaEntries(
         bytes = normalizeBytes(entry.bytes)
         size = bytes.byteLength
       } catch {
-        rejected.push({ name: displayName, reason: 'Invalid image payload.' })
+        rejected.push({ name: displayName, reason: 'Invalid file payload.' })
         continue
       }
     } else {
@@ -206,87 +358,182 @@ export function stageChatMediaEntries(
       continue
     }
 
-    if (size === 0) {
-      rejected.push({ name: displayName, reason: 'File is empty.' })
-      continue
-    }
-    if (size > MAX_CHAT_IMAGE_BYTES) {
-      rejected.push({
-        name: displayName,
-        reason: `Image exceeds maximum size (${Math.round(MAX_CHAT_IMAGE_BYTES / (1024 * 1024))} MB).`
-      })
-      continue
+    // Detect if sourcePath resolves inside the open vault.
+    let vaultRelPath: string | null = null
+    if (sourcePath && realVaultRoot) {
+      try {
+        const realSource = realpathSync(sourcePath)
+        const rel = toVaultRelPath(realVaultRoot, realSource)
+        if (rel !== null && rel.length > 0) {
+          if (options.isProtectedVaultPath?.(rel)) {
+            rejected.push({ name: displayName, reason: PROTECTED_FILE_REJECT_REASON })
+            continue
+          }
+          vaultRelPath = rel
+        }
+      } catch {
+        // Treat as external if realpath fails.
+      }
     }
 
     let header: Uint8Array
     try {
-      header = bytes ? bytes.subarray(0, 32) : readFileSync(sourcePath!).subarray(0, 32)
+      header = bytes ? bytes.subarray(0, 32) : readHeaderBytes(sourcePath!, size)
     } catch {
-      rejected.push({ name: displayName, reason: 'Could not read image header.' })
+      rejected.push({ name: displayName, reason: 'Could not read file header.' })
       continue
     }
 
-    const format = resolveImageFormat(displayName, entry.mimeType, header)
-    if (!format) {
-      rejected.push({
+    const imageFormat = resolveImageFormat(displayName, entry.mimeType, header)
+    if (imageFormat) {
+      if (size === 0) {
+        rejected.push({ name: displayName, reason: 'File is empty.' })
+        continue
+      }
+      if (size > MAX_CHAT_IMAGE_BYTES) {
+        rejected.push({
+          name: displayName,
+          reason: `Image exceeds maximum size (${Math.round(MAX_CHAT_IMAGE_BYTES / (1024 * 1024))} MB).`
+        })
+        continue
+      }
+
+      const mediaDir = ensureChatMediaDir(options.stagingDirOverride)
+      const id = randomUUID().replace(/-/g, '')
+      const storageName = `${id}.${imageFormat.ext}`
+      const destPath = join(mediaDir, storageName)
+
+      try {
+        if (sourcePath) {
+          copyFileSync(sourcePath, destPath)
+        } else if (bytes) {
+          writeFileSync(destPath, bytes)
+        }
+      } catch {
+        rejected.push({ name: displayName, reason: 'Failed to stage image attachment.' })
+        continue
+      }
+
+      attachments.push({
+        id,
+        kind: 'image',
         name: displayName,
-        reason: 'Only image attachments (PNG, JPEG, WebP, GIF, BMP, AVIF) are supported.'
+        mimeType: imageFormat.mimeType,
+        size,
+        storageName,
+        url: toChatMediaUrl(storageName)
       })
       continue
     }
 
+    // Non-image file inside the open vault: reference in place without copying.
+    const normalizedMime = normalizeMime(entry.mimeType)
+    if (vaultRelPath !== null) {
+      attachments.push({
+        id: randomUUID().replace(/-/g, ''),
+        kind: 'file',
+        source: 'vault',
+        name: displayName,
+        mimeType: normalizedMime,
+        size,
+        filePath: vaultRelPath,
+        storageName: '',
+        url: ''
+      })
+      continue
+    }
+
+    // External or in-memory non-image file: stage ephemerally under `<stagingDir>/files/<id>/<sanitizedName>`.
+    if (size > MAX_CHAT_FILE_BYTES) {
+      rejected.push({
+        name: displayName,
+        reason: `File exceeds maximum size (${Math.round(MAX_CHAT_FILE_BYTES / (1024 * 1024))} MB).`
+      })
+      continue
+    }
+
+    const mediaDir = ensureChatMediaDir(options.stagingDirOverride)
     const id = randomUUID().replace(/-/g, '')
-    const storageName = `${id}.${format.ext}`
-    const destPath = join(mediaDir, storageName)
+    const draftDir = join(mediaDir, DRAFT_FILES_SUBDIR, id)
+    const storageName = `${id}/${displayName}`
+    const destPath = join(draftDir, displayName)
 
     try {
+      ensurePrivateDir(draftDir)
       if (sourcePath) {
         copyFileSync(sourcePath, destPath)
       } else if (bytes) {
         writeFileSync(destPath, bytes)
       }
     } catch {
-      rejected.push({ name: displayName, reason: 'Failed to stage image attachment.' })
+      try {
+        rmSync(draftDir, { recursive: true, force: true })
+      } catch {
+        // Best-effort cleanup.
+      }
+      rejected.push({ name: displayName, reason: 'Failed to stage file attachment.' })
       continue
     }
 
     attachments.push({
       id,
-      kind: 'image',
+      kind: 'file',
+      source: 'staged',
       name: displayName,
-      mimeType: format.mimeType,
+      mimeType: normalizedMime,
       size,
       storageName,
-      url: toChatMediaUrl(storageName)
+      url: ''
     })
   }
 
   return { attachments, rejected }
 }
 
-/** Stages an existing image file from the vault into the ephemeral OS temp chat-media directory. */
+/** Stages an existing file from the vault (images are staged for base64; non-images are referenced in place). */
 export function stageVaultChatMedia(
   vaultPath: string,
   relPath: string,
-  stagingDirOverride?: string
+  stagingDirOrOptions?: string | StageChatMediaOptions
 ): StagedChatMediaResult {
+  const options = resolveStagingOptions(stagingDirOrOptions)
+  if (options.isProtectedVaultPath?.(relPath)) {
+    return {
+      attachments: [],
+      rejected: [{ name: sanitizeAttachmentFileName(relPath), reason: PROTECTED_FILE_REJECT_REASON }]
+    }
+  }
   const absPath = resolveVaultPath(vaultPath, relPath, { mustExist: true })
-  return stageChatMediaEntries(
-    [{ name: basename(absPath), sourcePath: absPath }],
-    stagingDirOverride
-  )
+  return stageChatMediaEntries([{ name: basename(absPath), sourcePath: absPath }], {
+    ...options,
+    vaultPath
+  })
 }
 
-/** Removes a previously staged image from the per-process OS temp chat-media directory. */
+/** Removes a previously staged draft image or draft non-image file from the per-process OS temp dir. */
 export function discardChatMedia(storageName: string, stagingDirOverride?: string): void {
-  if (!isValidChatMediaFileName(storageName)) return
+  if (typeof storageName !== 'string' || !storageName) return
   const dir = peekChatMediaStagingDir(stagingDirOverride)
   if (!dir) return
-  const target = join(dir, storageName)
-  try {
-    if (existsSync(target)) rmSync(target, { force: true })
-  } catch {
-    // Best-effort cleanup.
+
+  if (isValidChatMediaFileName(storageName)) {
+    const target = join(dir, storageName)
+    try {
+      if (existsSync(target)) rmSync(target, { force: true })
+    } catch {
+      // Best-effort cleanup.
+    }
+    return
+  }
+
+  if (isValidDraftFileStorageName(storageName)) {
+    const id = storageName.slice(0, storageName.indexOf('/'))
+    const targetDir = join(dir, DRAFT_FILES_SUBDIR, id)
+    try {
+      if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true })
+    } catch {
+      // Best-effort cleanup.
+    }
   }
 }
 
@@ -337,44 +584,392 @@ export function readChatImageContents(
   return out
 }
 
+function measureDirFiles(dir: string): { fileCount: number; totalBytes: number } {
+  let fileCount = 0
+  let totalBytes = 0
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return { fileCount: 0, totalBytes: 0 }
+  }
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      const sub = measureDirFiles(full)
+      fileCount += sub.fileCount
+      totalBytes += sub.totalBytes
+    } else if (entry.isFile()) {
+      try {
+        const st = statSync(full)
+        fileCount += 1
+        totalBytes += st.size
+      } catch {
+        // Ignore racing deletions.
+      }
+    }
+  }
+  return { fileCount, totalBytes }
+}
+
+function removeDirIfEmpty(dir: string): void {
+  try {
+    if (existsSync(dir) && readdirSync(dir).length === 0) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  } catch {
+    // Best-effort cleanup.
+  }
+}
+
+/** Returns file count and total bytes stored for a single session under `~/.piframe/chat-attachments/<sessionId>`. */
+export function getSessionAttachmentStats(
+  sessionId: string,
+  piframeHomeDirOverride?: string
+): ChatAttachmentStorageStats {
+  if (!isValidSessionAttachmentId(sessionId)) {
+    return { fileCount: 0, totalBytes: 0, sessionCount: 0 }
+  }
+  const sessionDir = join(getChatAttachmentsRootDir(piframeHomeDirOverride), sessionId)
+  if (!existsSync(sessionDir)) {
+    return { fileCount: 0, totalBytes: 0, sessionCount: 0 }
+  }
+  const { fileCount, totalBytes } = measureDirFiles(sessionDir)
+  return {
+    fileCount,
+    totalBytes,
+    sessionCount: fileCount > 0 ? 1 : 0
+  }
+}
+
+/** Removes all persisted chat attachments for a single session. */
+export function cleanupSessionAttachments(
+  sessionId: string,
+  piframeHomeDirOverride?: string
+): ChatAttachmentCleanupResult {
+  if (!isValidSessionAttachmentId(sessionId)) {
+    return { removedFiles: 0, freedBytes: 0, removedSessions: 0 }
+  }
+  const sessionDir = join(getChatAttachmentsRootDir(piframeHomeDirOverride), sessionId)
+  if (!existsSync(sessionDir)) {
+    return { removedFiles: 0, freedBytes: 0, removedSessions: 0 }
+  }
+  const { fileCount, totalBytes } = measureDirFiles(sessionDir)
+  try {
+    rmSync(sessionDir, { recursive: true, force: true })
+  } catch {
+    return { removedFiles: 0, freedBytes: 0, removedSessions: 0 }
+  }
+  return {
+    removedFiles: fileCount,
+    freedBytes: totalBytes,
+    removedSessions: fileCount > 0 ? 1 : 0
+  }
+}
+
+/** Returns aggregate file count, session count, and bytes across all sessions under `~/.piframe/chat-attachments/`. */
+export function getAllAttachmentStats(piframeHomeDirOverride?: string): ChatAttachmentStorageStats {
+  const rootDir = getChatAttachmentsRootDir(piframeHomeDirOverride)
+  if (!existsSync(rootDir)) {
+    return { fileCount: 0, totalBytes: 0, sessionCount: 0 }
+  }
+  let entries
+  try {
+    entries = readdirSync(rootDir, { withFileTypes: true })
+  } catch {
+    return { fileCount: 0, totalBytes: 0, sessionCount: 0 }
+  }
+  let fileCount = 0
+  let totalBytes = 0
+  let sessionCount = 0
+  for (const entry of entries) {
+    if (entry.isSymbolicLink() || !entry.isDirectory()) continue
+    if (!isValidSessionAttachmentId(entry.name)) continue
+    const measured = measureDirFiles(join(rootDir, entry.name))
+    if (measured.fileCount > 0) {
+      fileCount += measured.fileCount
+      totalBytes += measured.totalBytes
+      sessionCount += 1
+    }
+  }
+  return { fileCount, totalBytes, sessionCount }
+}
+
+/** Removes all persisted chat attachments across all sessions. */
+export function cleanupAllAttachments(piframeHomeDirOverride?: string): ChatAttachmentCleanupResult {
+  const rootDir = getChatAttachmentsRootDir(piframeHomeDirOverride)
+  if (!existsSync(rootDir)) {
+    return { removedFiles: 0, freedBytes: 0, removedSessions: 0 }
+  }
+  let entries
+  try {
+    entries = readdirSync(rootDir, { withFileTypes: true })
+  } catch {
+    return { removedFiles: 0, freedBytes: 0, removedSessions: 0 }
+  }
+  let removedFiles = 0
+  let freedBytes = 0
+  let removedSessions = 0
+  for (const entry of entries) {
+    if (entry.isSymbolicLink() || !entry.isDirectory()) continue
+    if (!isValidSessionAttachmentId(entry.name)) continue
+    const sessionDir = join(rootDir, entry.name)
+    const measured = measureDirFiles(sessionDir)
+    try {
+      rmSync(sessionDir, { recursive: true, force: true })
+      removedFiles += measured.fileCount
+      freedBytes += measured.totalBytes
+      if (measured.fileCount > 0) removedSessions += 1
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+  return { removedFiles, freedBytes, removedSessions }
+}
+
+/**
+ * Validates that `filePath` is an existing regular file strictly inside
+ * `<piframeHome>/chat-attachments/` (blocking traversal and symlink escapes).
+ */
+export function resolveRevealableAttachmentPath(
+  filePath: string,
+  piframeHomeDirOverride?: string
+): string | null {
+  if (typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0')) return null
+  const rootDir = getChatAttachmentsRootDir(piframeHomeDirOverride)
+  if (!existsSync(rootDir)) return null
+  try {
+    const realRoot = realpathSync(rootDir)
+    const candidate = resolve(filePath)
+    const realTarget = realpathSync(candidate)
+    if (!isPathInsideRoot(realRoot, realTarget) || realTarget === realRoot) return null
+    const st = statSync(realTarget)
+    if (!st.isFile()) return null
+    return realTarget
+  } catch {
+    return null
+  }
+}
+
 /** Drafts belong to the vault service. Only accepted prompts belong to a session. */
 export class ChatMediaStore {
   private readonly drafts = new Set<string>()
   private readonly pending = new Map<string, Map<string, string>>()
 
-  constructor(private readonly dir?: string, private readonly normalize?: PiImageNormalizer) {}
+  constructor(
+    private readonly dir?: string,
+    private readonly normalize?: PiImageNormalizer,
+    private readonly piframeHomeDir?: string
+  ) {}
 
   private remember(result: StagedChatMediaResult): StagedChatMediaResult {
-    for (const attachment of result.attachments) this.drafts.add(attachment.storageName)
+    for (const attachment of result.attachments) {
+      if (attachment.storageName) this.drafts.add(attachment.storageName)
+    }
     return result
   }
 
-  stage(entries: MediaStagingInput[]): StagedChatMediaResult {
-    return this.remember(stageChatMediaEntries(entries, this.dir))
+  stage(
+    entries: MediaStagingInput[],
+    vaultContext?: Pick<StageChatMediaOptions, 'vaultPath' | 'isProtectedVaultPath'>
+  ): StagedChatMediaResult {
+    return this.remember(
+      stageChatMediaEntries(entries, {
+        stagingDirOverride: this.dir,
+        ...vaultContext
+      })
+    )
   }
 
-  stageVault(vault: string, file: string): StagedChatMediaResult {
-    return this.remember(stageVaultChatMedia(vault, file, this.dir))
+  stageVault(
+    vault: string,
+    file: string,
+    isProtectedVaultPath?: (relPath: string) => boolean
+  ): StagedChatMediaResult {
+    return this.remember(
+      stageVaultChatMedia(vault, file, {
+        stagingDirOverride: this.dir,
+        isProtectedVaultPath
+      })
+    )
   }
 
   discard(name: string): void {
+    if (!name) return
     this.drafts.delete(name)
     discardChatMedia(name, this.dir)
   }
 
   prepare(attachments: ChatAttachment[]): ImageContent[] {
-    const images = readChatImageContents(attachments, this.normalize, this.dir)
-    if (images.length !== attachments.length) {
+    const imageAttachments = attachments.filter((att) => att.kind === 'image')
+    const images = readChatImageContents(imageAttachments, this.normalize, this.dir)
+    if (images.length !== imageAttachments.length) {
       throw new Error('An attached image is unavailable. Remove it or attach it again.')
     }
     return images
   }
 
+  /**
+   * Copies staged draft non-image files into `~/.piframe/chat-attachments/<sessionId>/<attId>/<name>`
+   * and re-validates vault file references. Call `finalize()` once Pi preflight accepts the prompt
+   * (deleting drafts) or `rollback()` on failure (removing copied session files, keeping drafts).
+   */
+  commitFiles(
+    sessionId: string,
+    attachments: readonly ChatAttachment[],
+    vaultContext?: Pick<StageChatMediaOptions, 'vaultPath' | 'isProtectedVaultPath'>
+  ): PreparedFileAttachments {
+    const fileAttachments = attachments.filter((att) => att.kind === 'file')
+    if (fileAttachments.length === 0) {
+      return { files: [], finalize: () => {}, rollback: () => {} }
+    }
+    if (!isValidSessionAttachmentId(sessionId)) {
+      throw new Error('Invalid session identifier for file attachments.')
+    }
+
+    const rootDir = getChatAttachmentsRootDir(this.piframeHomeDir)
+    const sessionDir = join(rootDir, sessionId)
+    const committed: CommittedFileAttachment[] = []
+    const createdDirs: string[] = []
+
+    const rollback = (): void => {
+      for (const dir of createdDirs) {
+        try {
+          rmSync(dir, { recursive: true, force: true })
+        } catch {
+          // Best-effort rollback.
+        }
+      }
+      removeDirIfEmpty(sessionDir)
+    }
+
+    try {
+      for (const att of fileAttachments) {
+        if (att.source === 'vault') {
+          if (!vaultContext?.vaultPath || !att.filePath) {
+            throw new Error(`Attached vault file "${att.name}" is unavailable.`)
+          }
+          if (vaultContext.isProtectedVaultPath?.(att.filePath)) {
+            throw new Error(PROTECTED_FILE_REJECT_REASON)
+          }
+          const absPath = resolveVaultPath(vaultContext.vaultPath, att.filePath, {
+            mustExist: true
+          })
+          const realVaultRoot = getRealVaultRoot(vaultContext.vaultPath)
+          const realSource = realpathSync(absPath)
+          const normalizedRel = toVaultRelPath(realVaultRoot, realSource)
+          if (!normalizedRel) {
+            throw new Error(`Attached vault file "${att.name}" is unavailable.`)
+          }
+          if (vaultContext.isProtectedVaultPath?.(normalizedRel)) {
+            throw new Error(PROTECTED_FILE_REJECT_REASON)
+          }
+          const st = statSync(realSource)
+          if (!st.isFile()) {
+            throw new Error(`Attached vault file "${att.name}" is not a regular file.`)
+          }
+          committed.push({
+            id: att.id,
+            name: att.name,
+            source: 'vault',
+            path: normalizedRel,
+            size: st.size
+          })
+          continue
+        }
+
+        // Staged external file: copy from ephemeral draft to persisted session directory.
+        if (!isValidDraftFileStorageName(att.storageName)) {
+          throw new Error(`Attached file "${att.name}" is unavailable. Remove it or attach it again.`)
+        }
+        const stagingDir = peekChatMediaStagingDir(this.dir)
+        if (!stagingDir) {
+          throw new Error(`Attached file "${att.name}" is unavailable. Remove it or attach it again.`)
+        }
+        const draftPath = join(stagingDir, DRAFT_FILES_SUBDIR, att.storageName)
+        if (!existsSync(draftPath)) {
+          throw new Error(`Attached file "${att.name}" is unavailable. Remove it or attach it again.`)
+        }
+        const draftStat = statSync(draftPath)
+        if (!draftStat.isFile()) {
+          throw new Error(`Attached file "${att.name}" is unavailable. Remove it or attach it again.`)
+        }
+
+        const attDirId = isValidSessionAttachmentId(att.id)
+          ? att.id
+          : randomUUID().replace(/-/g, '')
+        const safeName = sanitizeAttachmentFileName(att.name || basename(draftPath))
+        ensurePrivateDir(rootDir)
+        ensurePrivateDir(sessionDir)
+        const destDir = join(sessionDir, attDirId)
+        ensurePrivateDir(destDir)
+        createdDirs.push(destDir)
+        const destPath = join(destDir, safeName)
+        copyFileSync(draftPath, destPath)
+
+        committed.push({
+          id: attDirId,
+          name: safeName,
+          source: 'staged',
+          path: destPath,
+          size: draftStat.size,
+          draftStorageName: att.storageName,
+          committedDir: destDir
+        })
+      }
+    } catch (err) {
+      rollback()
+      throw err
+    }
+
+    let settled = false
+    return {
+      files: committed,
+      finalize: () => {
+        if (settled) return
+        settled = true
+        for (const item of committed) {
+          if (item.draftStorageName) {
+            this.discard(item.draftStorageName)
+          }
+        }
+      },
+      rollback: () => {
+        if (settled) return
+        settled = true
+        rollback()
+      }
+    }
+  }
+
+  getSessionStats(sessionId: string): ChatAttachmentStorageStats {
+    return getSessionAttachmentStats(sessionId, this.piframeHomeDir)
+  }
+
+  cleanupSession(sessionId: string): ChatAttachmentCleanupResult {
+    return cleanupSessionAttachments(sessionId, this.piframeHomeDir)
+  }
+
+  getAllStats(): ChatAttachmentStorageStats {
+    return getAllAttachmentStats(this.piframeHomeDir)
+  }
+
+  cleanupAll(): ChatAttachmentCleanupResult {
+    return cleanupAllAttachments(this.piframeHomeDir)
+  }
+
+  resolveRevealablePath(filePath: string): string | null {
+    return resolveRevealableAttachmentPath(filePath, this.piframeHomeDir)
+  }
+
   // A queued steer may be accepted long before its user message is displayed.
   accept(id: string, attachments: ChatAttachment[], images: ImageContent[]): void {
+    const imageAttachments = attachments.filter((att) => att.kind === 'image')
+    if (imageAttachments.length === 0) return
     const pending = this.pending.get(id) ?? new Map<string, string>()
     this.pending.set(id, pending)
-    attachments.forEach(({ storageName }, i) => {
+    imageAttachments.forEach(({ storageName }, i) => {
       this.drafts.delete(storageName)
       pending.set(storageName, images[i]!.data)
     })

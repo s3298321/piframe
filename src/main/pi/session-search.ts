@@ -9,7 +9,13 @@ import type {
   PiSessionSearchMatchSource,
   PiSessionSummary
 } from '../../shared/types'
-import { cwdMatches, extractTextFromContent, parseSessionJsonl, type RawSessionEntry } from './session-store'
+import {
+  cwdMatches,
+  extractInlineAttachmentsFromPrompt,
+  extractTextFromContent,
+  parseSessionJsonl,
+  type RawSessionEntry
+} from './session-store'
 
 interface IndexedMessage {
   text: string
@@ -38,7 +44,10 @@ function indexBranchMessages(branch: readonly RawSessionEntry[]): {
     if (entry.type !== 'message') continue
     const raw = entry.message as Record<string, unknown> | undefined
     if (!raw || (raw.role !== 'user' && raw.role !== 'assistant')) continue
-    const collapsed = extractTextFromContent(raw.content).replace(/\s+/g, ' ').trim()
+    const rawText = extractTextFromContent(raw.content)
+    const stripped =
+      raw.role === 'user' ? extractInlineAttachmentsFromPrompt(rawText).text : rawText
+    const collapsed = stripped.replace(/\s+/g, ' ').trim()
     if (!collapsed) continue
     messages.push({
       text: collapsed,

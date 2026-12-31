@@ -355,6 +355,22 @@ export class VaultManager {
     }
   }
 
+  isProtectedDiskPath(diskRelPath: string): boolean {
+    if (!this.active || !this.fileLayer) return false
+    try {
+      const normalized = normalizeRelPath(diskRelPath)
+      if (this.fileLayer.isMetadataPath(normalized)) return true
+      if (this.fileLayer.isProtectedPath(this.active.vaultPath, normalized)) return true
+      const logical = this.fileLayer.toLogicalPath(normalized)
+      if (logical !== null && this.fileLayer.isProtectedPath(this.active.vaultPath, logical)) {
+        return true
+      }
+      return false
+    } catch {
+      return false
+    }
+  }
+
   readAssetForProtocol(relPath: string): VaultFileLayerAssetResult | null {
     if (!this.active || !this.fileLayer?.readAssetBytes) return null
     return this.fileLayer.readAssetBytes(this.active.vaultPath, relPath)

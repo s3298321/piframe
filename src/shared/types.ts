@@ -379,7 +379,8 @@ export interface PiToolActivity {
   childTools?: PiToolActivity[]
 }
 
-export type ChatAttachmentKind = 'image'
+export type ChatAttachmentKind = 'image' | 'file'
+export type ChatAttachmentSource = 'staged' | 'vault'
 
 export interface ChatAttachment {
   /** Unique attachment ID (also filename stem in the ephemeral chat-media temp dir). */
@@ -387,14 +388,32 @@ export interface ChatAttachment {
   kind: ChatAttachmentKind
   /** Display filename shown in composer previews and sent messages. */
   name: string
-  /** Normalized MIME type (e.g. "image/png"). */
+  /** Normalized MIME type (e.g. "image/png" or "" when unknown). */
   mimeType: string
   /** File size in bytes. */
   size: number
-  /** Stored filename inside the ephemeral chat-media temp dir (e.g. "<uuid>.png"). */
+  /** Ephemeral draft key (`<id>.<ext>` for images or `<id>/<name>` for staged file drafts), or `""` for vault/history items. */
   storageName: string
-  /** `piframe-asset://chat-media/<storageName>` URL (or data URL fallback) for UI display. */
+  /** `piframe-asset://chat-media/<storageName>` (or data URL) for images; `""` for `kind: 'file'`. */
   url: string
+  /** Present on `kind: 'file'`: `'staged'` (copied into `~/.piframe/chat-attachments/`) or `'vault'` (referenced in place). */
+  source?: ChatAttachmentSource
+  /** Present on `kind: 'file'`: absolute path for committed staged files, or vault-relative POSIX path for vault files. */
+  filePath?: string
+  /** Present on historical `kind: 'file'` items when the file has been cleaned up or removed from disk. */
+  missing?: boolean
+}
+
+export interface ChatAttachmentStorageStats {
+  fileCount: number
+  totalBytes: number
+  sessionCount: number
+}
+
+export interface ChatAttachmentCleanupResult {
+  removedFiles: number
+  freedBytes: number
+  removedSessions: number
 }
 
 export interface StagedChatMediaResult {
@@ -1098,6 +1117,7 @@ export type PiStreamEvent =
   | { sessionId: string; type: 'state_changed'; state: PiLiveState }
   | { sessionId: string; type: 'environment_changed'; environment: PiEnvironmentInfo }
   | { sessionId: string; type: 'extensions_changed'; extensions: PiframeExtensionDescriptor[] }
+  | { sessionId: string; type: 'attachments_cleaned'; scope: 'session' | 'all' }
   | { sessionId: string; type: 'error'; message: string }
 
 // =============================================================================

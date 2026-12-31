@@ -32,8 +32,10 @@ import type {
 import {
   isValidChatMediaFileName,
   peekChatMediaStagingDir,
+  resolveVaultPath,
   toChatMediaUrl
 } from '../vault/paths'
+import { resolveRevealableAttachmentPath } from './media-attachments'
 
 const VALID_THINKING_LEVELS = new Set<PiThinkingLevel>([
   'off',
@@ -305,9 +307,122 @@ function parseTimestampMs(raw: unknown, fallback: number): number {
   return fallback
 }
 
+export interface PromptFileAttachmentEntry {
+  source: 'staged' | 'vault'
+  path: string
+}
+
+export interface ExtractInlineAttachmentsOptions {
+  vaultPath?: string | null
+  piframeHomeDir?: string
+  checkDisk?: boolean
+}
+
+const ATTACHED_FILES_HEADER = '[Attached files]'
+const ATTACHED_FILE_LINE_RE = /^- \[(attached|vault)\] (.+)$/
+
+/**
+ * Formats attached non-image files into a deterministic, human-readable prompt header block
+ * compatible with vanilla `pi` CLI and round-trip parseable by `extractInlineAttachmentsFromPrompt`.
+ */
+export function formatAttachmentsPrefix(files: readonly PromptFileAttachmentEntry[]): string {
+  if (files.length === 0) return ''
+  const lines = [ATTACHED_FILES_HEADER]
+  for (const file of files) {
+    const tag = file.source === 'vault' ? 'vault' : 'attached'
+    lines.push(`- [${tag}] ${file.path}`)
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Parses a leading `[Attached files]` block back into `ChatAttachment[]` (`kind: 'file'`)
+ * and returns the remaining prompt text (which may start with a quote block or user message).
+ */
+export function extractInlineAttachmentsFromPrompt(
+  prompt: string,
+  entryId = 'msg',
+  options?: ExtractInlineAttachmentsOptions
+): { text: string; attachments: ChatAttachment[] } {
+  const normalized = prompt.replace(/\r\n/g, '\n')
+  if (!normalized.startsWith(`${ATTACHED_FILES_HEADER}\n`)) {
+    return { text: prompt, attachments: [] }
+  }
+
+  const lines = normalized.split('\n')
+  const attachments: ChatAttachment[] = []
+  let idx = 1
+  while (idx < lines.length) {
+    const match = ATTACHED_FILE_LINE_RE.exec(lines[idx]!)
+    if (!match) break
+    const tag = match[1]!
+    const rawPath = match[2]!
+    const source: 'staged' | 'vault' = tag === 'vault' ? 'vault' : 'staged'
+    const name = path.basename(rawPath) || rawPath
+
+    let size = 0
+    let missing: boolean | undefined
+    if (options?.checkDisk) {
+      if (source === 'staged') {
+        const revealed = resolveRevealableAttachmentPath(rawPath, options.piframeHomeDir)
+        if (revealed) {
+          try {
+            size = statSync(revealed).size
+            missing = false
+          } catch {
+            size = 0
+            missing = true
+          }
+        } else {
+          size = 0
+          missing = true
+        }
+      } else if (options.vaultPath) {
+        try {
+          const abs = resolveVaultPath(options.vaultPath, rawPath, { mustExist: true })
+          const st = statSync(abs)
+          if (st.isFile()) {
+            size = st.size
+            missing = false
+          } else {
+            missing = true
+          }
+        } catch {
+          missing = true
+        }
+      }
+    }
+
+    attachments.push({
+      id: `${entryId}-file-${attachments.length + 1}`,
+      kind: 'file',
+      source,
+      name,
+      mimeType: '',
+      size,
+      filePath: rawPath,
+      storageName: '',
+      url: '',
+      ...(missing !== undefined ? { missing } : {})
+    })
+    idx += 1
+  }
+
+  if (attachments.length === 0) {
+    return { text: prompt, attachments: [] }
+  }
+
+  if (idx < lines.length && lines[idx] === '') {
+    idx += 1
+  }
+  const rest = lines.slice(idx).join('\n')
+  return { text: rest, attachments }
+}
+
 export function deriveFallbackTitleFromText(text: string): string {
+  const { text: withoutAttachments, attachments } = extractInlineAttachmentsFromPrompt(text)
   // Strip any leading `[Selected excerpt ...]` or `[Quoted from ...]` + blockquote prefix.
-  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  const lines = withoutAttachments.replace(/\r\n/g, '\n').split('\n')
   let idx = 0
   if (
     lines[0]?.startsWith('[Selected excerpt from ') ||
@@ -319,7 +434,16 @@ export function deriveFallbackTitleFromText(text: string): string {
     }
   }
   const body = lines.slice(idx).join(' ').replace(/\s+/g, ' ').trim()
-  const candidate = body || text.replace(/\s+/g, ' ').trim()
+  let candidate = body
+  if (!candidate && attachments.length > 0) {
+    candidate =
+      attachments.length === 1
+        ? attachments[0]!.name
+        : `[Attached ${attachments.length} files]`
+  }
+  if (!candidate) {
+    candidate = withoutAttachments.replace(/\s+/g, ' ').trim()
+  }
   if (!candidate) return 'New chat'
   if (candidate.length <= MAX_FALLBACK_TITLE_CHARS) return candidate
   return `${candidate.slice(0, MAX_FALLBACK_TITLE_CHARS - 1).trimEnd()}…`
@@ -568,15 +692,21 @@ function isVoiceApiName(api: unknown): boolean {
 export function convertRawAgentMessage(
   raw: Record<string, unknown>,
   entryId: string,
-  fallbackTimestamp: number
+  fallbackTimestamp: number,
+  options?: ExtractInlineAttachmentsOptions
 ): PiChatMessage | null {
   const role = raw.role
   const timestamp = parseTimestampMs(raw.timestamp, fallbackTimestamp)
 
   if (role === 'user') {
     const rawText = extractTextFromContent(raw.content)
-    const { text, quote } = extractInlineQuoteFromPrompt(rawText)
-    const attachments: ChatAttachment[] = []
+    const { text: withoutFiles, attachments: fileAttachments } = extractInlineAttachmentsFromPrompt(
+      rawText,
+      entryId,
+      options
+    )
+    const { text, quote } = extractInlineQuoteFromPrompt(withoutFiles)
+    const attachments: ChatAttachment[] = [...fileAttachments]
     if (Array.isArray(raw.content)) {
       let imgIdx = 0
       for (const block of raw.content) {
@@ -666,7 +796,10 @@ export function convertRawAgentMessage(
 }
 
 /** Converts an active branch of raw JSONL entries into `PiChatMessage[]` for the chat UI. */
-export function buildMessagesFromBranch(branch: readonly RawSessionEntry[]): PiChatMessage[] {
+export function buildMessagesFromBranch(
+  branch: readonly RawSessionEntry[],
+  options?: ExtractInlineAttachmentsOptions
+): PiChatMessage[] {
   const messages: PiChatMessage[] = []
   const toolByCallId = new Map<string, PiToolActivity>()
   let pendingDisplay: DisplayRecord | null = null
@@ -715,7 +848,7 @@ export function buildMessagesFromBranch(branch: readonly RawSessionEntry[]): PiC
       continue
     }
 
-    const converted = convertRawAgentMessage(msgObj, entryId, entryTs)
+    const converted = convertRawAgentMessage(msgObj, entryId, entryTs, options)
     if (!converted) continue
 
     if (converted.role === 'user' && pendingDisplay) {
@@ -1021,7 +1154,8 @@ export function findToolResultOutputInBranch(
 
 /** Reads and parses all UI messages for a session file directly from disk. */
 export function readSessionMessagesFromDisk(
-  sessionFile: string, expected?: { id: string; vault: string }
+  sessionFile: string,
+  expected?: { id: string; vault: string; piframeHomeDir?: string }
 ): PiChatMessage[] {
   if (!sessionFile || !existsSync(sessionFile)) return []
   try {
@@ -1030,7 +1164,11 @@ export function readSessionMessagesFromDisk(
     if (expected && (parsed.header?.id !== expected.id || !cwdMatches(parsed.header.cwd, expected.vault))) {
       return []
     }
-    return buildMessagesFromBranch(parsed.branch)
+    return buildMessagesFromBranch(parsed.branch, {
+      vaultPath: expected?.vault ?? parsed.header?.cwd ?? null,
+      piframeHomeDir: expected?.piframeHomeDir,
+      checkDisk: true
+    })
   } catch {
     return []
   }

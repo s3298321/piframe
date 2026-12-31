@@ -2598,6 +2598,128 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(document.body.textContent).toContain('Demo Extension Settings Loaded')
   })
 
+  it('displays global Chat Attachments stats in Settings -> Chat (even when vault overrides are blocked) and confirms before Clean up all', async () => {
+    const getAllAttachmentStats = vi.fn(async () => ({
+      fileCount: 4,
+      totalBytes: 3 * 1024 * 1024,
+      sessionCount: 2
+    }))
+    const cleanupAllAttachments = vi.fn(async () => ({
+      removedFiles: 4,
+      freedBytes: 3 * 1024 * 1024,
+      removedSessions: 2
+    }))
+
+    ;(window as unknown as { piframe: Record<string, unknown> }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => ({
+          agentDir: '/tmp/pi',
+          sdkVersion: '1.11.0',
+          trust: { state: 'denied', detectedPaths: ['.pi/settings.json'] },
+          loadedExtensionCount: 0,
+          loadedSkillCount: 0,
+          loadedPromptCount: 0,
+          diagnostics: []
+        })),
+        listProviders: vi.fn(async () => []),
+        listModels: vi.fn(async () => []),
+        listCustomProviders: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        listBuiltinExtensions: vi.fn(async () => []),
+        listSkills: vi.fn(async () => []),
+        listCommands: vi.fn(async () => []),
+        getAllAttachmentStats,
+        cleanupAllAttachments,
+        onEvent: vi.fn(() => () => {}),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        onPackageProgress: vi.fn(() => () => {})
+      },
+      vault: {
+        getScopedSettings: vi.fn(async () => ({
+          settings: DEFAULT_VAULT_SETTINGS,
+          globalSettings: DEFAULT_VAULT_SETTINGS,
+          overriddenKeys: [],
+          providerOverridesAllowed: false
+        }))
+      },
+      voice: { listProviders: vi.fn(async () => []) },
+      dictation: { listProviders: vi.fn(async () => []) },
+      extensions: { list: vi.fn(async () => []) },
+      app: { openExternal: vi.fn(async () => undefined) }
+    }
+
+    const onClose = vi.fn()
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="chat"
+          vaultPath="/tmp/vault"
+          theme="bond"
+          settings={DEFAULT_VAULT_SETTINGS}
+          onThemeChange={vi.fn(async () => undefined)}
+          onUpdateSettings={vi.fn(async () => undefined)}
+          onClose={onClose}
+        />
+      )
+    })
+    await flushReact()
+
+    expect(getAllAttachmentStats).toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Chat Attachments')
+    expect(document.body.textContent).toContain('4 files across 2 sessions')
+
+    const cleanAllBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === 'Clean up all'
+    )!
+    expect(cleanAllBtn).toBeDefined()
+    expect(cleanAllBtn.disabled).toBe(false)
+
+    // Clicking opens ConfirmDialog; Escape closes ONLY ConfirmDialog, NOT SettingsModal
+    await act(async () => {
+      cleanAllBtn.click()
+    })
+    await flushReact()
+    expect(document.body.querySelector('[role="alertdialog"], [role="dialog"]')).not.toBeNull()
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(cleanupAllAttachments).not.toHaveBeenCalled()
+
+    // Clicking opens ConfirmDialog; Cancel does not delete
+    await act(async () => {
+      cleanAllBtn.click()
+    })
+    await flushReact()
+    const cancelBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === 'Cancel'
+    )!
+    expect(cancelBtn).toBeDefined()
+    await act(async () => {
+      cancelBtn.click()
+    })
+    expect(cleanupAllAttachments).not.toHaveBeenCalled()
+
+    // Confirming cleans up all attachments and updates display
+    await act(async () => {
+      cleanAllBtn.click()
+    })
+    await flushReact()
+    const confirmBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button, [role="dialog"] button')
+    ).find((btn) => btn.textContent?.trim() === 'Clean up all' && btn !== cleanAllBtn)!
+    expect(confirmBtn).toBeDefined()
+    await act(async () => {
+      confirmBtn.click()
+    })
+    await flushReact()
+
+    expect(cleanupAllAttachments).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('No stored chat attachments')
+    expect(cleanAllBtn.disabled).toBe(true)
+  })
+
   it('lists Dictionary immediately after Appearance with no vault scope switch and renders DictionarySettingsTab', async () => {
     ;(window as unknown as { piframe: Record<string, unknown> }).piframe = {
       pi: {

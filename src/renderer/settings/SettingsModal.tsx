@@ -5,6 +5,7 @@ import {
   DEFAULT_THREAD_TITLE_GENERATION_SETTINGS,
   type AppRuntimeInfo,
   type BuiltinSettingsTab,
+  type ChatAttachmentStorageStats,
   type CustomProviderApi,
   type CustomProviderConfig,
   type DictationProviderInfo,
@@ -42,6 +43,7 @@ import {
 } from '../../core'
 import { Button, IconButton, SettingsHeader, SettingsScopeSwitch, Switch } from '@piframe/ui/react'
 import ActionButton, { Icon, type ActionIcon } from '../components/ActionButton'
+import ConfirmDialog from '../components/ConfirmDialog'
 import PiframeLogo from '../components/PiframeLogo'
 import { ProviderLogo } from '../components/ProviderLogo'
 import { formatDownloadSize, useAppUpdate } from '../components/useAppUpdate'
@@ -241,6 +243,9 @@ export default function SettingsModal({
   const [models, setModels] = useState<PiModelInfo[]>([])
   const [voiceProviders, setVoiceProviders] = useState<VoiceProviderInfo[]>([])
   const [dictationProviders, setDictationProviders] = useState<DictationProviderInfo[]>([])
+  const [attachmentStats, setAttachmentStats] = useState<ChatAttachmentStorageStats | null>(null)
+  const [cleaningAttachments, setCleaningAttachments] = useState(false)
+  const [confirmCleanAllAttachments, setConfirmCleanAllAttachments] = useState(false)
   const [customProviders, setCustomProviders] = useState<CustomProviderConfig[]>([])
   const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({})
   const [activeOAuth, setActiveOAuth] = useState<ActiveOAuthUi | null>(null)
@@ -273,6 +278,69 @@ export default function SettingsModal({
     hide?: ReturnType<typeof setTimeout>
     remove?: ReturnType<typeof setTimeout>
   }>({})
+
+  const formatAttachmentBytes = useCallback((bytes: number): string => {
+    if (bytes >= 1024 * 1024) {
+      const mb = bytes / (1024 * 1024)
+      return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`
+    }
+    if (bytes >= 1024) {
+      return `${Math.max(1, Math.round(bytes / 1024))} KB`
+    }
+    return `${bytes} B`
+  }, [])
+
+  useEffect(() => {
+    if (tab !== 'chat') return
+    let cancelled = false
+    const refresh = (): void => {
+      const getter = window.piframe?.pi?.getAllAttachmentStats
+      if (typeof getter !== 'function') {
+        setAttachmentStats({ fileCount: 0, totalBytes: 0, sessionCount: 0 })
+        return
+      }
+      void getter()
+        .then((stats) => {
+          if (!cancelled) setAttachmentStats(stats)
+        })
+        .catch(() => undefined)
+    }
+    refresh()
+    const unsub =
+      typeof window.piframe?.pi?.onEvent === 'function'
+        ? window.piframe.pi.onEvent((event) => {
+            if (event.type === 'attachments_cleaned') {
+              refresh()
+            }
+          })
+        : null
+    return () => {
+      cancelled = true
+      unsub?.()
+    }
+  }, [tab])
+
+  const handleConfirmCleanAllAttachments = useCallback(async (): Promise<void> => {
+    setConfirmCleanAllAttachments(false)
+    const cleaner = window.piframe?.pi?.cleanupAllAttachments
+    if (typeof cleaner !== 'function') return
+    setCleaningAttachments(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await cleaner()
+      setAttachmentStats({ fileCount: 0, totalBytes: 0, sessionCount: 0 })
+      setNotice(
+        res.removedFiles > 0
+          ? `Cleaned up ${res.removedFiles} attached ${res.removedFiles === 1 ? 'file' : 'files'} across ${res.removedSessions} ${res.removedSessions === 1 ? 'session' : 'sessions'} (${formatAttachmentBytes(res.freedBytes)}).`
+          : 'No stored chat attachments to clean up.'
+      )
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setCleaningAttachments(false)
+    }
+  }, [formatAttachmentBytes])
 
   const clearInstallFeedbackTimers = useCallback(() => {
     if (installFeedbackTimersRef.current.hide) {
@@ -577,14 +645,16 @@ export default function SettingsModal({
     return off
   }, [refreshAll, onPiStateChanged])
 
-  // Close on Escape
+  // Close on Escape (ignore when a nested confirmation dialog handled it)
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !event.defaultPrevented && !confirmCleanAllAttachments) {
+        onClose()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, confirmCleanAllAttachments])
 
   // --- Provider Actions ---
 
@@ -2656,6 +2726,39 @@ export default function SettingsModal({
                     </div>
                   </>
                 )}
+
+                <div className="settings-divider" />
+                <div className="settings-section settings-chat-attachments-section">
+                  <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
+                    <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                      <div className="settings-card-title-row">
+                        <strong>Chat Attachments</strong>
+                      </div>
+                      <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+                        External files attached to chats are copied globally to{' '}
+                        <code>~/.piframe/chat-attachments/</code>. Cleaning them up frees disk space
+                        without touching vault files or chat transcripts.
+                      </p>
+                      <p className="meta" style={{ margin: '0.35rem 0 0' }}>
+                        {attachmentStats && attachmentStats.fileCount > 0
+                          ? `${attachmentStats.fileCount} ${attachmentStats.fileCount === 1 ? 'file' : 'files'} across ${attachmentStats.sessionCount} ${attachmentStats.sessionCount === 1 ? 'session' : 'sessions'} · ${formatAttachmentBytes(attachmentStats.totalBytes)}`
+                          : 'No stored chat attachments'}
+                      </p>
+                    </div>
+                    <ActionButton
+                      icon="trash"
+                      className="secondary"
+                      disabled={
+                        cleaningAttachments ||
+                        !attachmentStats ||
+                        attachmentStats.fileCount === 0
+                      }
+                      onClick={() => setConfirmCleanAllAttachments(true)}
+                    >
+                      Clean up all
+                    </ActionButton>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -3120,6 +3223,22 @@ export default function SettingsModal({
           </div>
         </div>
       </div>
+      {confirmCleanAllAttachments && (
+        <ConfirmDialog
+          request={{
+            title: 'Clean up all chat attachments?',
+            detail:
+              'All copied external files attached across every chat session will be permanently removed from disk. Vault files and chat transcripts will not be affected.',
+            confirmLabel: 'Clean up all',
+            cancelLabel: 'Cancel',
+            danger: true
+          }}
+          onResult={(confirmed) => {
+            setConfirmCleanAllAttachments(false)
+            if (confirmed) void handleConfirmCleanAllAttachments()
+          }}
+        />
+      )}
     </div>
   )
 

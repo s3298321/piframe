@@ -3482,12 +3482,25 @@ button.settings-switch.checked .settings-switch-thumb {
   line-height: 1.25;
 }
 
-.sidechat-session-compact-row {
+.sidechat-session-compact-row,
+.sidechat-session-attachments-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
   margin-top: 0.15rem;
+}
+
+.sidechat-session-attachments-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  min-width: 0;
+  font-size: 0.82rem;
+}
+
+.sidechat-session-attachments-meta .meta {
+  font-size: 0.72rem;
 }
 
 .sidechat-session-checkbox {

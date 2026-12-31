@@ -277,6 +277,15 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.pi.stageVaultMedia, relPath),
     discardMedia: (storageName: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.discardMedia, storageName),
+    pickAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.pi.pickAttachments),
+    getSessionAttachmentStats: (sessionId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.getSessionAttachmentStats, sessionId),
+    cleanupSessionAttachments: (sessionId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.cleanupSessionAttachments, sessionId),
+    getAllAttachmentStats: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getAllAttachmentStats),
+    cleanupAllAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.pi.cleanupAllAttachments),
+    revealAttachment: (filePath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.revealAttachment, filePath),
     sendMessage: (
       sessionId: string,
       text: string,
