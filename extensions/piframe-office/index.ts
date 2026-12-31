@@ -8,6 +8,7 @@
 
 export {
   createExcelEditTool,
+  createExcelOpenSheetTool,
   createExcelReadTool,
   createWordEditTool,
   createWordReadTool,

@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 describe('full repo dev environment end-to-end scaffold', () => {
-  it('registers all 12 repo extensions, seeds all fixtures & Pi sessions, persists edits, and publishes dev-fixtures for example vaults', async () => {
+  it('registers all 14 repo extensions, seeds all fixtures & Pi sessions, persists edits, and publishes dev-fixtures for example vaults', async () => {
     const devTarget = path.join(mkdtempSync(path.join(tmpdir(), 'piframe-e2e-dev-')), 'env')
     tempDirs.push(path.dirname(devTarget))
 
@@ -23,15 +23,17 @@ describe('full repo dev environment end-to-end scaffold', () => {
     })
 
     expect(envResult.created).toBe(true)
-    expect(envResult.extensions).toHaveLength(12)
+    expect(envResult.extensions).toHaveLength(14)
     expect(envResult.extensions).toContain('piframe-ask-questions')
     expect(envResult.extensions).toContain('piframe-calendar')
+    expect(envResult.extensions).toContain('piframe-email')
+    expect(envResult.extensions).toContain('piframe-html')
     expect(envResult.extensions).not.toContain('piframe-awareness')
 
     const piSettings = JSON.parse(
       readFileSync(path.join(envResult.piAgentDir, 'settings.json'), 'utf8')
     ) as { packages: string[] }
-    expect(piSettings.packages).toHaveLength(12)
+    expect(piSettings.packages).toHaveLength(14)
 
     // Pre-trusted vault and blank auth/models
     expect(new ProjectTrustStore(envResult.piAgentDir).get(envResult.vaultDir)).toBe(true)
@@ -47,6 +49,11 @@ describe('full repo dev environment end-to-end scaffold', () => {
       'code/config.json',
       'code/Makefile',
       'diagrams/system-overview.svg',
+      'web/index.html',
+      'web/about.html',
+      'web/styles.css',
+      'web/app.js',
+      'web/data.json',
       'notebooks/data-exploration.ipynb',
       'documents/project-brief.docx',
       'spreadsheets/budget-tracker.xlsx',

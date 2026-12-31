@@ -228,7 +228,10 @@ export function createCodeEditor(options: CodeEditorOptions): CodeEditorHandle {
       history(),
       EditorState.readOnly.of(readOnly),
       EditorView.editable.of(!readOnly),
-      EditorView.contentAttributes.of({ 'aria-label': options.filePath }),
+      EditorView.contentAttributes.of({
+        'aria-label': options.filePath,
+        spellcheck: 'false'
+      }),
       ...(langExt ? [langExt] : []),
       indentUnit.of(detectedIndent),
       EditorState.tabSize.of(4),

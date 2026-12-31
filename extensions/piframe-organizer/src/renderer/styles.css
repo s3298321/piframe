@@ -751,7 +751,7 @@
   color: var(--fg);
   font-size: 0.72rem;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.35;
   min-width: 0;
 }
 
@@ -812,7 +812,7 @@
   font-family: inherit;
   font-size: 0.72rem;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.35;
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -1282,14 +1282,14 @@
   border: 1px solid var(--org-popup-divider, var(--border));
   border-radius: var(--pf-radius-sm, 5px);
   background: var(--org-popup-surface, var(--chip-bg));
-  padding: 0.08rem 0.12rem 0.08rem 0.1rem;
+  padding: 0 0.12rem 0 0.1rem;
   max-width: 100%;
 }
 
 .org-assoc-row .org-assoc-chip {
   border: 0;
   background: transparent;
-  padding: 0.15rem 0.35rem;
+  padding: 0 0.35rem;
 }
 
 .org-assoc-table-wrap {
@@ -1517,7 +1517,6 @@
 .org-journal-history {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
   min-width: 0;
 }
 
@@ -1526,6 +1525,67 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.org-journal-history-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex: none;
+}
+
+.org-journal-search-shell {
+  flex: none;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  margin-bottom: 0;
+  transition:
+    grid-template-rows 220ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1)),
+    opacity 180ms ease,
+    margin-bottom 220ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1)),
+    visibility 0s linear 220ms;
+}
+
+.org-journal-search-shell[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  margin-bottom: 0.6rem;
+  transition:
+    grid-template-rows 220ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1)),
+    opacity 180ms ease,
+    margin-bottom 220ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1)),
+    visibility 0s linear 0s;
+}
+
+.org-journal-search-shell-inner {
+  overflow: hidden;
+  min-height: 0;
+  padding: 3px;
+  margin: -3px;
+  transform: translateY(-6px) scale(0.985);
+  transition: transform 220ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1));
+}
+
+.org-journal-search-shell[data-open='true'] .org-journal-search-shell-inner {
+  transform: translateY(0) scale(1);
+}
+
+.org-journal-search-shell .pf-search {
+  width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .org-journal-search-shell,
+  .org-journal-search-shell[data-open='true'],
+  .org-journal-search-shell-inner {
+    transition: none;
+  }
 }
 
 .org-journal-list {

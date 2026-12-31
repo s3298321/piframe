@@ -1,0 +1,69 @@
+{
+  "name": "piframe-html",
+  "version": "0.1.0",
+  "description": "HTML file viewer and code editor extension for Pi and piframe",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://piframe.dev/extensions/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s3298321/piframe.git",
+    "directory": "extensions/piframe-html"
+  },
+  "bugs": {
+    "url": "https://github.com/s3298321/piframe/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "index.ts",
+    "dist/piframe/",
+    "dev-fixtures/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "topics": [
+      "Coding",
+      "Writing"
+    ],
+    "fileHandlers": [
+      {
+        "id": "html-viewer",
+        "label": "HTML Viewer",
+        "extensions": [
+          ".html",
+          ".htm"
+        ],
+        "entry": "./dist/piframe/html-viewer.mjs"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "vite build",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.0",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/language": "^6.12.4",
+    "@codemirror/state": "^6.7.4",
+    "@codemirror/view": "^6.44.4",
+    "@lezer/highlight": "^1.2.3",
+    "@piframe/ui": "file:../../packages/piframe-ui",
+    "@types/node": "^22.20.0",
+    "jsdom": "^31.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

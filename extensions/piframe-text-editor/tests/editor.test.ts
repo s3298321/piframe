@@ -562,4 +562,17 @@ describe('piframe-text-editor mount lifecycle', () => {
     cleanupParked()
     container.removeAttribute('inert')
   })
+
+  it('disables browser spellcheck on plain text and code editors', async () => {
+    const mock = createMockContext({
+      filePath: 'notes.txt',
+      content: 'teh misspelled word\n'
+    })
+    const cleanup = mount(container, mock.ctx)
+    await flushMicrotasks()
+
+    const contentDom = container.querySelector<HTMLElement>('.cm-content')
+    expect(contentDom?.getAttribute('spellcheck')).toBe('false')
+    cleanup()
+  })
 })

@@ -1345,6 +1345,107 @@ describe('piframe-calendar settings tab', () => {
       }
     ])
   })
+
+  it('warns in SyncStatusPopover and SettingsApp when sync is enabled with zero linked calendars, and allows enabling saved disabled links', async () => {
+    const { default: mountWorkspace } = await import('../src/renderer/index')
+    const { default: mountSettings } = await import('../src/renderer/settings')
+
+    const unlinkedStatus: CalendarSyncStatusSnapshot = {
+      ...DEFAULT_SYNC_STATUS,
+      state: 'idle',
+      enabled: true,
+      serverName: 'composio',
+      linkedCalendarCount: 0,
+      lastSyncedAt: null
+    }
+
+    const wsHarness = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'calendar.getSnapshot') {
+          return makeSnapshot({ syncStatus: unlinkedStatus })
+        }
+        if (method === 'calendar.setActiveContext') return null
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountWorkspace(container, wsHarness.ctx)
+      await flushMicrotasks()
+    })
+
+    const syncTrigger = container.querySelector<HTMLButtonElement>('button[aria-label^="Sync status:"]')
+    expect(syncTrigger?.getAttribute('aria-label')).toContain('Not linked')
+
+    await act(async () => {
+      syncTrigger!.click()
+      await flushMicrotasks()
+    })
+
+    const popover = document.body.querySelector('.cal-popover')!
+    expect(popover.textContent).toContain('Not linked')
+    expect(popover.textContent).not.toContain('Synced')
+    expect(popover.textContent?.toLowerCase()).toContain('no calendars linked')
+    const popoverSyncNow = findButtonByText(popover, 'Sync Now')
+    expect(popoverSyncNow?.disabled).toBe(true)
+
+    act(() => {
+      cleanup?.()
+      cleanup = null
+    })
+
+    // Settings tab with sync enabled and a saved disabled link -> warns & offers Link button to enable it
+    const settingsHarness = createMockSettingsContext({
+      vaultPath: '/tmp/test-vault',
+      projectTrusted: true,
+      project: {
+        'sync.enabled': true,
+        'sync.mcp.serverName': 'composio',
+        'sync.linkedCalendars': [
+          {
+            localCalendarId: 'personal',
+            remoteCalendarId: 'primary',
+            remoteCalendarName: 'Primary',
+            enabled: false
+          }
+        ]
+      },
+      rpcImpl: (method) => {
+        if (method === 'calendar.listMcpServers') return []
+        if (method === 'calendar.getSyncStatus') return unlinkedStatus
+        if (method === 'calendar.getSyncLogs') return []
+        if (method === 'calendar.getSnapshot') return makeSnapshot()
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountSettings(container, settingsHarness.ctx)
+      await flushMicrotasks()
+    })
+
+    expect(container.textContent).toContain('No calendars linked')
+    const settingsSyncNow = findButtonByText(container, 'Sync Now')
+    expect(settingsSyncNow?.disabled).toBe(true)
+
+    const savedRow = container.querySelector('.cal-link-row')!
+    const enableBtn = findButtonByText(savedRow, 'Link')
+    expect(enableBtn).toBeDefined()
+
+    await act(async () => {
+      enableBtn!.click()
+      await flushMicrotasks()
+    })
+
+    expect(settingsHarness.projectMap.get('sync.linkedCalendars')).toEqual([
+      {
+        localCalendarId: 'personal',
+        remoteCalendarId: 'primary',
+        remoteCalendarName: 'Primary',
+        enabled: true
+      }
+    ])
+  })
 })
 
 describe('piframe-calendar stylesheet rules', () => {

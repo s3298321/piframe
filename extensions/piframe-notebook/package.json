@@ -1,6 +1,6 @@
 {
   "name": "piframe-notebook",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Python Jupyter notebook (.ipynb) viewer, editor, and kernel runner extension for Pi and piframe (uses existing Python environments only)",
   "type": "module",
   "license": "MIT",

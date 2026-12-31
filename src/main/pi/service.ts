@@ -80,6 +80,11 @@ import {
   updateCodemodeSettings
 } from './builtin-settings'
 import { fetchOfficialExtensionCatalog } from './catalog'
+import {
+  bumpPiExtensionReloadGeneration,
+  ensurePiExtensionReloadHookInstalled,
+  registerPiExtensionReloadRoots
+} from './extension-reload-hook'
 import { ChatMediaStore, type MediaStagingInput } from './media-attachments'
 import { PiMcpService } from './mcp-service'
 import { PiPackageService, resolveHostPath } from './packages'
@@ -517,6 +522,8 @@ export class PiSdkService {
 
   private packageService: PiPackageService | null = null
   private resourceLoader: DefaultResourceLoader | null = null
+  private resourceLoaderVaultPath: string | null = null
+  private pendingExtensionCacheReset = false
   private resourcesReadyPromise: Promise<void> | null = null
   private unsubPkgProgress: (() => void) | null = null
 
@@ -647,6 +654,8 @@ export class PiSdkService {
   /** Initializes or refreshes `DefaultResourceLoader` and `PiframeExtensionManager`. */
   async ensureResourcesLoaded(forceReload = false): Promise<void> {
     if (forceReload) {
+      this.pendingExtensionCacheReset = true
+      bumpPiExtensionReloadGeneration()
       this.resourcesReadyPromise = null
     }
     if (!this.resourcesReadyPromise) {
@@ -700,6 +709,14 @@ export class PiSdkService {
     if (this.disposed) return
     const configuredPackages = pkgSvc.listConfiguredPackages()
 
+    ensurePiExtensionReloadHookInstalled()
+    registerPiExtensionReloadRoots([
+      this.agentDir,
+      vaultPath ? path.join(vaultPath, '.pi') : null,
+      ...configuredPackages.flatMap((pkg) => [pkg.installedPath, pkg.resolvedPath]),
+      ...(resolvedPaths?.extensions.map((res) => res.path) ?? [])
+    ])
+
     const extensions = await this.extensionManager.reload({
       agentDir: this.agentDir,
       vaultPath,
@@ -710,13 +727,34 @@ export class PiSdkService {
     if (this.disposed) return
 
     if (vaultPath) {
-      const loader = this.createResourceLoader(vaultPath, pkgSvc.getSettingsManager())
-      await loader.reload()
-      if (this.disposed) return
-      this.resourceLoader = loader
+      const canReuseLoader =
+        this.resourceLoader !== null && this.resourceLoaderVaultPath === vaultPath
+      if (canReuseLoader && this.resourceLoader) {
+        // Reusing the loaded DefaultResourceLoader ensures `reload()` invokes Pi SDK's
+        // `clearExtensionCache()` (which only runs when `this.loaded === true`), so updated
+        // extensions are re-imported through our cache-busting ESM hook instead of returning
+        // stale factories from Pi's module-level extensionCache.
+        await this.resourceLoader.reload()
+        if (this.disposed) return
+        this.pendingExtensionCacheReset = false
+      } else {
+        const loader = this.createResourceLoader(vaultPath, pkgSvc.getSettingsManager())
+        await loader.reload()
+        if (this.disposed) return
+        if (this.pendingExtensionCacheReset) {
+          // A global package may have been updated while no vault was open; a second reload
+          // now that `loader.loaded === true` guarantees Pi SDK's `extensionCache` is flushed.
+          await loader.reload()
+          if (this.disposed) return
+          this.pendingExtensionCacheReset = false
+        }
+        this.resourceLoader = loader
+        this.resourceLoaderVaultPath = vaultPath
+      }
       this.repository.configure(vaultPath)
     } else {
       this.resourceLoader = null
+      this.resourceLoaderVaultPath = null
       this.repository.stop()
     }
 
@@ -2467,6 +2505,8 @@ export class PiSdkService {
     await this.mcpService.dispose()
     await this.disposeActiveSessions()
     this.resourceLoader = null
+    this.resourceLoaderVaultPath = null
+    this.pendingExtensionCacheReset = false
     this.packageService = null
     this.resourcesReadyPromise = null
   }

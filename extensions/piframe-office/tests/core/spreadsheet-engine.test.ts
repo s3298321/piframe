@@ -11,14 +11,18 @@ import {
   colLettersToIndex,
   createHistory,
   deleteCol,
+  deleteCols,
   deleteRow,
+  deleteRows,
   deleteSheet,
   duplicateSheet,
   formatCellDisplay,
   formatCellRef,
   formatRangeRef,
   insertCol,
+  insertCols,
   insertRow,
+  insertRows,
   normalizeRange,
   parseCellRef,
   parseRangeRef,
@@ -31,6 +35,7 @@ import {
   reorderSheet,
   serializeRangeToTsv,
   setCellInput,
+  setCellsBatch,
   setColWidth,
   setRowHeight,
   shiftFormulaRefs,
@@ -459,5 +464,98 @@ describe('immutable workbook operations', () => {
     history = pushHistory(history, wbBranch)
     expect(canRedo(history)).toBe(false)
     expect(history.present.sheets[0]!.cells.A1?.value).toBe(99)
+  })
+
+  it('batches cell inputs/styles and shifts multi-row/col inserts and deletes across cells, merges, dimensions, and AutoFilters in one pass', () => {
+    let wb = makeWorkbook([
+      makeSheet(
+        'Data',
+        {
+          A1: { value: 'H1' },
+          B1: { value: 'H2' },
+          C1: { value: 'H3' },
+          A2: { value: 10 },
+          A5: { value: 40 },
+          B6: { formula: '=SUM(A2:A5)' }
+        },
+        {
+          merges: [
+            { startRow: 1, startCol: 1, endRow: 3, endCol: 1 }, // B2:B4 -> fully inside rows 2..4 (0-based 1..3)
+            { startRow: 0, startCol: 2, endRow: 4, endCol: 2 } // C1:C5 -> shrinks to C1:C2
+          ],
+          rowHeights: { 0: 24, 2: 30, 5: 40 },
+          hiddenRows: [2, 5],
+          autoFilter: {
+            range: { startRow: 0, startCol: 0, endRow: 5, endCol: 2 },
+            columns: { 0: { kind: 'values', values: ['10'] }, 2: { kind: 'values', values: ['x'] } },
+            sort: { col: 2, direction: 'asc', kind: 'value' }
+          }
+        }
+      ),
+      makeSheet('Summary', {
+        A1: { formula: '=Data!A5' }
+      })
+    ])
+
+    // Deferred batch write does not calculate until recalculated explicitly.
+    wb = setCellsBatch(
+      wb,
+      0,
+      [
+        { row: 1, col: 0, rawInput: '15', stylePatch: { bold: true } },
+        { row: 4, col: 0, rawInput: '45' }
+      ],
+      { recalculate: false }
+    )
+    expect(wb.sheets[0]!.cells.A2?.value).toBe(15)
+    expect(wb.sheets[0]!.cells.A2?.style?.bold).toBe(true)
+    expect(wb.sheets[0]!.cells.B6?.value).toBeUndefined()
+
+    // Insert 2 rows at row 1 then delete them back to verify round-trip multi-row insert.
+    wb = insertRows(wb, 0, 1, 2, { recalculate: false })
+    expect(wb.sheets[0]!.cells.A7?.value).toBe(45)
+    wb = deleteRows(wb, 0, 1, 2, { recalculate: false })
+    expect(wb.sheets[0]!.cells.A5?.value).toBe(45)
+
+    // Delete 3 rows at 0-based row 1 (Excel rows 2..4) in a single pass.
+    wb = deleteRows(wb, 0, 1, 3)
+    const dataSheet = wb.sheets[0]!
+    expect(dataSheet.cells.A2?.value).toBe(45) // formerly A5
+    expect(dataSheet.cells.B3?.formula).toBe('=SUM(A2:A2)') // formerly B6 (=SUM(A2:A5))
+    expect(dataSheet.cells.B3?.value).toBe(45)
+    expect(wb.sheets[1]!.cells.A1?.formula).toBe('=Data!A2')
+    expect(wb.sheets[1]!.cells.A1?.value).toBe(45)
+    expect(dataSheet.merges).toEqual([{ startRow: 0, startCol: 2, endRow: 1, endCol: 2 }])
+    expect(dataSheet.rowHeights).toEqual({ 0: 24, 2: 40 })
+    expect(dataSheet.hiddenRows).toEqual([2])
+    expect(dataSheet.autoFilter?.range).toEqual({ startRow: 0, startCol: 0, endRow: 2, endCol: 2 })
+
+    // Insert 2 columns at col 1 (B), then delete 2 columns at col 1 (B).
+    const withCols = insertCols(wb, 0, 1, 2)
+    expect(withCols.sheets[0]!.autoFilter?.range).toEqual({
+      startRow: 0,
+      startCol: 0,
+      endRow: 2,
+      endCol: 4
+    })
+    expect(withCols.sheets[0]!.autoFilter?.sort).toEqual({ col: 4, direction: 'asc', kind: 'value' })
+    expect(withCols.sheets[0]!.autoFilter?.columns[4]).toEqual({ kind: 'values', values: ['x'] })
+
+    const restoredCols = deleteCols(withCols, 0, 1, 2)
+    expect(restoredCols.sheets[0]!.autoFilter?.range).toEqual({
+      startRow: 0,
+      startCol: 0,
+      endRow: 2,
+      endCol: 2
+    })
+    expect(restoredCols.sheets[0]!.autoFilter?.sort).toEqual({
+      col: 2,
+      direction: 'asc',
+      kind: 'value'
+    })
+    expect(restoredCols.sheets[0]!.autoFilter?.columns[2]).toEqual({
+      kind: 'values',
+      values: ['x']
+    })
   })
 })

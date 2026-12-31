@@ -4071,4 +4071,194 @@ describe('OrganizerApp Workspace UI', () => {
       act(() => unmount())
     }
   })
+
+  it('gives association and goal chips descender-safe line-height and zero vertical chip padding so letters like g/y/p are not clipped', () => {
+    const css = readFileSync(
+      path.resolve(__dirname, '../src/renderer/styles.css'),
+      'utf8'
+    )
+
+    const assocChipBlock = css.match(/\.org-assoc-chip,\s*\n\.org-assoc-chip-measure\s*\{([^}]*)\}/)
+    expect(assocChipBlock).toBeTruthy()
+    const assocLineHeight = assocChipBlock![1].match(/line-height:\s*([0-9.]+)\s*;/)
+    expect(assocLineHeight).toBeTruthy()
+    expect(Number(assocLineHeight![1])).toBeGreaterThanOrEqual(1.3)
+
+    const goalPillBlock = css.match(/\.org-goal-pill\s*\{([^}]*)\}/)
+    expect(goalPillBlock).toBeTruthy()
+    const goalLineHeight = goalPillBlock![1].match(/line-height:\s*([0-9.]+)\s*;/)
+    expect(goalLineHeight).toBeTruthy()
+    expect(Number(goalLineHeight![1])).toBeGreaterThanOrEqual(1.3)
+
+    const assocRowBlock = css.match(/\.org-assoc-row\s*\{([^}]*)\}/)
+    expect(assocRowBlock).toBeTruthy()
+    expect(assocRowBlock![1]).toMatch(/padding:\s*0\s+/)
+
+    const assocRowChipBlock = css.match(/\.org-assoc-row\s+\.org-assoc-chip\s*\{([^}]*)\}/)
+    expect(assocRowChipBlock).toBeTruthy()
+    expect(assocRowChipBlock![1]).toMatch(/padding:\s*0\s+/)
+  })
+
+  it('toggles slide-down journal search to the left of + in all card types with journals, filters entries, and Escape closes only search', async () => {
+    const css = readFileSync(
+      path.resolve(__dirname, '../src/renderer/styles.css'),
+      'utf8'
+    )
+    expect(css).toMatch(/\.org-journal-search-shell\s*\{[^}]*grid-template-rows:\s*0fr;/s)
+    expect(css).toMatch(/\.org-journal-search-shell\[data-open='true'\]\s*\{[^}]*grid-template-rows:\s*1fr;/s)
+    expect(css).toMatch(/\.org-journal-search-shell-inner\s*\{[^}]*transform:\s*translateY\(-6px\)\s*scale\(0\.985\);/s)
+
+    const snap = makeBaseSnapshot()
+    snap.purposes[0]!.journal = [
+      { id: 'pj1', timestamp: '2026-04-10T09:00:00.000Z', text: 'Quarterly reflection\nHidden second-line insight' },
+      { id: 'pj2', timestamp: '2026-05-15T14:30:00.000Z', text: 'Reviewed long-term focus' }
+    ]
+    snap.goals[0]!.journal = [
+      { id: 'gj1', timestamp: '2026-06-01T12:00:00.000Z', text: 'Goal checkpoint alpha' }
+    ]
+    snap.tacticals[0]!.journal = [
+      { id: 'tj1', timestamp: '2026-07-02T08:00:00.000Z', text: 'Started prototype\nDeep benchmark numbers' },
+      { id: 'tj2', timestamp: '2026-08-20T16:45:00.000Z', text: 'Shipped polish pass' }
+    ]
+
+    const harness = makeHarness({
+      snapshot: snap,
+      purposesEnabled: true,
+      strategicGoalsEnabled: true
+    })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    try {
+      // 1. Tactical card detail modal: verify search button placement, slide-down, filtering, clear, and Escape
+      const tacticalBtn = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.org-card-title-btn')
+      ).find((b) => b.textContent?.includes('Build Kanban UI'))!
+      act(() => {
+        tacticalBtn.click()
+      })
+      await flush()
+
+      const history = container.querySelector<HTMLElement>('.org-journal-history')!
+      expect(history).toBeTruthy()
+      const actionButtons = Array.from(
+        history.querySelectorAll<HTMLButtonElement>('.org-journal-history-actions button')
+      )
+      expect(actionButtons.map((b) => b.getAttribute('aria-label'))).toEqual([
+        'Search journal entries',
+        'New journal entry'
+      ])
+
+      const searchToggle = actionButtons[0]!
+      const searchShell = history.querySelector<HTMLElement>('.org-journal-search-shell')!
+      expect(searchShell.getAttribute('data-open')).toBe('false')
+      expect(searchShell.getAttribute('aria-hidden')).toBe('true')
+      expect(searchToggle.getAttribute('aria-expanded')).toBe('false')
+
+      // Open slide-down search -> input focuses automatically
+      act(() => {
+        searchToggle.click()
+      })
+      await flush()
+
+      expect(searchShell.getAttribute('data-open')).toBe('true')
+      expect(searchShell.getAttribute('aria-hidden')).toBeNull()
+      expect(searchToggle.getAttribute('aria-expanded')).toBe('true')
+      const searchInput = history.querySelector<HTMLInputElement>(
+        'input[aria-label="Search journal entries"]'
+      )!
+      expect(searchInput).toBeTruthy()
+      expect(document.activeElement).toBe(searchInput)
+
+      // Matches text on lines beyond the first-line preview
+      act(() => {
+        setInputValue(searchInput, 'benchmark numbers')
+      })
+      await flush()
+      expect(
+        Array.from(history.querySelectorAll('.org-journal-entry-text')).map((el) => el.textContent)
+      ).toEqual(['Started prototype…'])
+
+      // Non-matching query shows empty search message
+      act(() => {
+        setInputValue(searchInput, 'no-such-journal-term')
+      })
+      await flush()
+      expect(history.querySelector('.org-journal-empty')?.textContent).toBe(
+        'No matching journal entries.'
+      )
+
+      // Clear button resets query and keeps focus in the search input
+      const clearBtn = history.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]')!
+      expect(clearBtn).toBeTruthy()
+      act(() => {
+        clearBtn.click()
+      })
+      await flush()
+      expect(searchInput.value).toBe('')
+      expect(document.activeElement).toBe(searchInput)
+      expect(history.querySelectorAll('.org-journal-entry')).toHaveLength(2)
+
+      // Filter again, then press Escape -> closes ONLY journal search, restores all entries, keeps modal open
+      act(() => {
+        setInputValue(searchInput, 'polish')
+      })
+      await flush()
+      expect(history.querySelectorAll('.org-journal-entry')).toHaveLength(1)
+
+      act(() => {
+        searchInput.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        )
+      })
+      await flush()
+
+      expect(searchShell.getAttribute('data-open')).toBe('false')
+      expect(history.querySelectorAll('.org-journal-entry')).toHaveLength(2)
+      expect(container.querySelector('.org-detail-dialog')).toBeTruthy()
+
+      // Close tactical modal
+      act(() => {
+        container.querySelector<HTMLButtonElement>('.org-detail-header button[aria-label="Close"]')!.click()
+      })
+      await flush()
+
+      // 2. Strategic Goal card also has the journal search button to the left of +
+      const goalCard = container.querySelector<HTMLButtonElement>('.org-goal-card')!
+      act(() => {
+        goalCard.click()
+      })
+      await flush()
+      const goalHistoryBtns = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.org-journal-history-actions button')
+      )
+      expect(goalHistoryBtns.map((b) => b.getAttribute('aria-label'))).toEqual([
+        'Search journal entries',
+        'New journal entry'
+      ])
+      act(() => {
+        container.querySelector<HTMLButtonElement>('.org-detail-header button[aria-label="Close"]')!.click()
+      })
+      await flush()
+
+      // 3. Purpose card also has the journal search button to the left of +
+      const purposeCard = container.querySelector<HTMLButtonElement>('.org-purpose-card')!
+      act(() => {
+        purposeCard.click()
+      })
+      await flush()
+      const purposeHistoryBtns = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.org-journal-history-actions button')
+      )
+      expect(purposeHistoryBtns.map((b) => b.getAttribute('aria-label'))).toEqual([
+        'Search journal entries',
+        'New journal entry'
+      ])
+    } finally {
+      act(() => unmount())
+    }
+  })
 })

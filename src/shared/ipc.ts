@@ -17,6 +17,8 @@ import type {
   DictationTranscribeArgs,
   DictationTranscribeResult,
   DiscoveredEndpointModel,
+  EditorContextMenuAction,
+  EditorContextMenuPayload,
   ExtensionCommandInfo,
   ExtensionDialogResponse,
   ExtensionSecretStatus,
@@ -71,6 +73,8 @@ import type {
   PiframeSettingsScope,
   ResolvedPiframeSettings,
   SessionClaimResult,
+  SpellcheckAddWordResult,
+  SpellcheckState,
   StagedChatMediaResult,
   TerminalCreateOptions,
   TerminalDataEvent,
@@ -276,6 +280,15 @@ export const IPC_CHANNELS = {
     onExit: 'terminal:exit',
     onToggle: 'terminal:toggle',
     setVisibility: 'terminal:setVisibility'
+  },
+  spellcheck: {
+    getState: 'spellcheck:getState',
+    setEnabled: 'spellcheck:setEnabled',
+    addWord: 'spellcheck:addWord',
+    removeWord: 'spellcheck:removeWord',
+    executeContextAction: 'spellcheck:executeContextAction',
+    onChanged: 'spellcheck:changed',
+    onContextMenu: 'spellcheck:contextMenu'
   }
 } as const
 
@@ -571,6 +584,15 @@ export interface PiframeApi {
     onData: (handler: (event: TerminalDataEvent) => void) => () => void
     onExit: (handler: (event: TerminalExitEvent) => void) => () => void
     onToggle: (handler: () => void) => () => void
+  }
+  spellcheck: {
+    getState: () => Promise<SpellcheckState>
+    setEnabled: (enabled: boolean) => Promise<SpellcheckState>
+    addWord: (word: string) => Promise<SpellcheckAddWordResult>
+    removeWord: (word: string) => Promise<SpellcheckState>
+    executeContextAction: (action: EditorContextMenuAction) => Promise<void>
+    onChanged: (handler: (state: SpellcheckState) => void) => () => void
+    onContextMenu: (handler: (payload: EditorContextMenuPayload) => void) => () => void
   }
 }
 

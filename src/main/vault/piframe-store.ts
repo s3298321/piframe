@@ -80,7 +80,10 @@ export interface WorkspaceUiState {
 }
 
 const GLOBAL_SETTING_KEYS = new Set<PiframeSettingKey>(PIFRAME_SETTING_KEYS)
-const GLOBAL_ONLY_SETTING_KEYS = new Set<PiframeSettingKey>(['onboardingCompleted'])
+const GLOBAL_ONLY_SETTING_KEYS = new Set<PiframeSettingKey>([
+  'onboardingCompleted',
+  'spellcheckEnabled'
+])
 
 const TRUST_REQUIRED = new Set<PiframeSettingKey>(PROVIDER_SETTING_KEYS)
 
@@ -143,7 +146,8 @@ export function defaultGlobalSettings(): GlobalPiframeSettings {
     voiceId: DEFAULT_VAULT_SETTINGS.voiceId,
     dictationProvider: DEFAULT_VAULT_SETTINGS.dictationProvider,
     dictationModel: DEFAULT_VAULT_SETTINGS.dictationModel,
-    onboardingCompleted: DEFAULT_VAULT_SETTINGS.onboardingCompleted
+    onboardingCompleted: DEFAULT_VAULT_SETTINGS.onboardingCompleted,
+    spellcheckEnabled: DEFAULT_VAULT_SETTINGS.spellcheckEnabled
   }
 }
 
@@ -244,7 +248,8 @@ export function mergeVaultSettings(
     voiceId: effectiveGlobal.voiceId,
     dictationProvider: effectiveGlobal.dictationProvider,
     dictationModel: effectiveGlobal.dictationModel,
-    onboardingCompleted: effectiveGlobal.onboardingCompleted
+    onboardingCompleted: effectiveGlobal.onboardingCompleted,
+    spellcheckEnabled: effectiveGlobal.spellcheckEnabled
   }
 
   return {
@@ -374,6 +379,7 @@ function sanitizeGlobalSettingValue<K extends PiframeSettingKey>(
       return { ok: false }
     case 'showHiddenFiles':
     case 'onboardingCompleted':
+    case 'spellcheckEnabled':
       if (typeof value === 'boolean') {
         return { ok: true, value: value as GlobalPiframeSettings[K] }
       }

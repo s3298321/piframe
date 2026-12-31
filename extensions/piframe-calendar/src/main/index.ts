@@ -163,6 +163,7 @@ function disabledSyncStatus(serverName: string | null = null): CalendarSyncStatu
     connectUrl: null,
     nextRetryAt: null,
     pendingOutboxCount: 0,
+    linkedCalendarCount: 0,
     lastSummary: null
   }
 }

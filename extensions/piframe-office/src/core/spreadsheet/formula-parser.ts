@@ -37,10 +37,12 @@ type TokenKind =
   | 'boolean'
   | 'error'
   | 'sheet'
+  | 'sheetRange'
   | 'cell'
   | 'colRef'
   | 'rowRef'
   | 'ident'
+  | 'structuredRef'
   | 'op'
   | 'lparen'
   | 'rparen'
@@ -55,11 +57,14 @@ type TokenKind =
 interface Token {
   kind: TokenKind
   text: string
+  endSheet?: string
+  spec?: string
   numValue?: number
   boolValue?: boolean
   row?: number
   col?: number
   pos: number
+  hasLeadingSpace: boolean
 }
 
 const AST_CACHE_LIMIT = 2048
@@ -82,16 +87,48 @@ export function parseFormula(expression: string): FormulaNode {
   return ast
 }
 
+function scanStructuredBracketSpec(
+  input: string,
+  openIdx: number
+): { spec: string; nextIdx: number } {
+  const len = input.length
+  let depth = 1
+  let j = openIdx + 1
+  while (j < len) {
+    const c = input[j]!
+    if (c === "'" && j + 1 < len) {
+      j += 2
+      continue
+    }
+    if (c === '[') depth++
+    else if (c === ']') {
+      depth--
+      if (depth === 0) {
+        return { spec: input.slice(openIdx + 1, j), nextIdx: j + 1 }
+      }
+    }
+    j++
+  }
+  throw makeError(FORMULA_ERRORS.ERROR)
+}
+
 function tokenizeFormula(input: string): Token[] {
   const tokens: Token[] = []
   const len = input.length
   let i = 0
+  let sawSpace = false
+
+  const pushTok = (tok: Omit<Token, 'hasLeadingSpace'>): void => {
+    tokens.push({ ...tok, hasLeadingSpace: sawSpace })
+    sawSpace = false
+  }
 
   while (i < len) {
     const ch = input[i]!
 
-    // Skip whitespace
+    // Track whitespace for range intersection operator
     if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      sawSpace = true
       i++
       continue
     }
@@ -120,11 +157,11 @@ function tokenizeFormula(input: string): Token[] {
       if (!closed) {
         throw makeError(FORMULA_ERRORS.ERROR)
       }
-      tokens.push({ kind: 'string', text: value, pos: start })
+      pushTok({ kind: 'string', text: value, pos: start })
       continue
     }
 
-    // Quoted sheet name: 'My Sheet'! with '' escape
+    // Quoted sheet name (or quoted 3D sheet range): 'My Sheet'! or 'Q1 Sales:Q3 Sales'!
     if (ch === "'") {
       const start = i
       i++
@@ -149,11 +186,11 @@ function tokenizeFormula(input: string): Token[] {
         throw makeError(FORMULA_ERRORS.ERROR)
       }
       i++ // consume '!'
-      tokens.push({ kind: 'sheet', text: name, pos: start })
+      pushTok({ kind: 'sheet', text: name, pos: start })
       continue
     }
 
-    // Error literal: #DIV/0!, #N/A, #NAME?, #NULL!, #NUM!, #REF!, #VALUE!, #CYCLE!
+    // Error literal: #DIV/0!, #N/A, #NAME?, #NULL!, #NUM!, #REF!, #VALUE!, #CALC!, #CYCLE!
     if (ch === '#') {
       const start = i
       i++
@@ -164,7 +201,7 @@ function tokenizeFormula(input: string): Token[] {
       }
       const raw = input.slice(start, i).toUpperCase()
       if (raw === '#N/A' || ERROR_CODE_RE.test(raw)) {
-        tokens.push({ kind: 'error', text: raw, pos: start })
+        pushTok({ kind: 'error', text: raw, pos: start })
         continue
       }
       throw makeError(FORMULA_ERRORS.ERROR)
@@ -194,14 +231,14 @@ function tokenizeFormula(input: string): Token[] {
       if (!Number.isFinite(numValue)) {
         throw makeError(FORMULA_ERRORS.NUM)
       }
-      tokens.push({ kind: 'number', text: raw, numValue, pos: start })
+      pushTok({ kind: 'number', text: raw, numValue, pos: start })
       continue
     }
 
     // Two-character comparison operators: <>, <=, >=
     const two = input.slice(i, i + 2)
     if (two === '<>' || two === '<=' || two === '>=') {
-      tokens.push({ kind: 'op', text: two, pos: i })
+      pushTok({ kind: 'op', text: two, pos: i })
       i += 2
       continue
     }
@@ -218,75 +255,119 @@ function tokenizeFormula(input: string): Token[] {
       ch === '<' ||
       ch === '>'
     ) {
-      tokens.push({ kind: 'op', text: ch, pos: i })
+      pushTok({ kind: 'op', text: ch, pos: i })
       i++
       continue
     }
     if (ch === '%') {
-      tokens.push({ kind: 'percent', text: '%', pos: i })
+      pushTok({ kind: 'percent', text: '%', pos: i })
       i++
       continue
     }
     if (ch === '(') {
-      tokens.push({ kind: 'lparen', text: '(', pos: i })
+      pushTok({ kind: 'lparen', text: '(', pos: i })
       i++
       continue
     }
     if (ch === ')') {
-      tokens.push({ kind: 'rparen', text: ')', pos: i })
+      pushTok({ kind: 'rparen', text: ')', pos: i })
       i++
       continue
     }
     if (ch === '{') {
-      tokens.push({ kind: 'lbrace', text: '{', pos: i })
+      pushTok({ kind: 'lbrace', text: '{', pos: i })
       i++
       continue
     }
     if (ch === '}') {
-      tokens.push({ kind: 'rbrace', text: '}', pos: i })
+      pushTok({ kind: 'rbrace', text: '}', pos: i })
       i++
       continue
     }
     if (ch === ',') {
-      tokens.push({ kind: 'comma', text: ',', pos: i })
+      pushTok({ kind: 'comma', text: ',', pos: i })
       i++
       continue
     }
     if (ch === ';') {
-      tokens.push({ kind: 'semi', text: ';', pos: i })
+      pushTok({ kind: 'semi', text: ';', pos: i })
       i++
       continue
     }
     if (ch === ':') {
-      tokens.push({ kind: 'colon', text: ':', pos: i })
+      pushTok({ kind: 'colon', text: ':', pos: i })
       i++
       continue
     }
 
-    // Identifier, cell reference, anchored col/row reference, boolean, or unquoted sheet prefix
-    if (isIdentStart(ch)) {
+    // Implicit structured reference: [@Price], [[#Headers],[Amount]]
+    if (ch === '[') {
       const start = i
-      i++
-      while (i < len && isIdentPart(input[i]!)) i++
+      const scanned = scanStructuredBracketSpec(input, i)
+      i = scanned.nextIdx
+      pushTok({ kind: 'structuredRef', text: '', spec: scanned.spec, pos: start })
+      continue
+    }
+
+    // Identifier, cell reference, anchored col/row reference, boolean, or unquoted sheet/3D prefix
+    const startChar = readCodePointStr(input, i)
+    if (isIdentStart(startChar)) {
+      const start = i
+      i += startChar.length
+      while (i < len) {
+        const nextChar = readCodePointStr(input, i)
+        if (!isIdentPart(nextChar)) break
+        i += nextChar.length
+      }
       const raw = input.slice(start, i)
+
+      // Unquoted 3D sheet range prefix: Sheet1:Sheet3!
+      if (i < len && input[i] === ':') {
+        const secondStart = i + 1
+        if (secondStart < len) {
+          const secondFirst = readCodePointStr(input, secondStart)
+          if (isIdentStart(secondFirst)) {
+            let j = secondStart + secondFirst.length
+            while (j < len) {
+              const nc = readCodePointStr(input, j)
+              if (!isIdentPart(nc)) break
+              j += nc.length
+            }
+            if (j < len && input[j] === '!') {
+              const endSheet = input.slice(secondStart, j)
+              i = j + 1
+              pushTok({ kind: 'sheetRange', text: raw, endSheet, pos: start })
+              continue
+            }
+          }
+        }
+      }
 
       // Unquoted sheet prefix: Sheet2!
       if (i < len && input[i] === '!') {
         i++
-        tokens.push({ kind: 'sheet', text: raw, pos: start })
+        pushTok({ kind: 'sheet', text: raw, pos: start })
         continue
       }
 
       // If immediately followed by '(', it is ALWAYS a function call identifier (e.g. LOG10(, TRUE() )
       if (i < len && input[i] === '(') {
-        tokens.push({ kind: 'ident', text: raw, pos: start })
+        pushTok({ kind: 'ident', text: raw, pos: start })
+        continue
+      }
+
+      // If immediately followed by '[', it is a table-qualified structured reference (e.g. Sales[Amount])
+      if (i < len && input[i] === '[') {
+        const scanned = scanStructuredBracketSpec(input, i)
+        i = scanned.nextIdx
+        pushTok({ kind: 'structuredRef', text: raw, spec: scanned.spec, pos: start })
         continue
       }
 
       // Boolean literals
       const upper = raw.toUpperCase()
       if (upper === 'TRUE' || upper === 'FALSE') {
-        tokens.push({
+        pushTok({
           kind: 'boolean',
           text: upper,
           boolValue: upper === 'TRUE',
@@ -301,7 +382,7 @@ function tokenizeFormula(input: string): Token[] {
         const col = colLettersToIndex(cellMatch[2]!)
         const rowNum = Number(cellMatch[4]!)
         if (col >= 0 && col <= MAX_EXCEL_COL && rowNum >= 1 && rowNum <= MAX_EXCEL_ROW) {
-          tokens.push({ kind: 'cell', text: raw, row: rowNum - 1, col, pos: start })
+          pushTok({ kind: 'cell', text: raw, row: rowNum - 1, col, pos: start })
           continue
         }
       }
@@ -311,7 +392,7 @@ function tokenizeFormula(input: string): Token[] {
       if (colMatch) {
         const col = colLettersToIndex(colMatch[1]!)
         if (col >= 0 && col <= MAX_EXCEL_COL) {
-          tokens.push({ kind: 'colRef', text: raw, col, pos: start })
+          pushTok({ kind: 'colRef', text: raw, col, pos: start })
           continue
         }
       }
@@ -321,19 +402,19 @@ function tokenizeFormula(input: string): Token[] {
       if (rowMatch) {
         const rowNum = Number(rowMatch[1]!)
         if (rowNum >= 1 && rowNum <= MAX_EXCEL_ROW) {
-          tokens.push({ kind: 'rowRef', text: raw, row: rowNum - 1, pos: start })
+          pushTok({ kind: 'rowRef', text: raw, row: rowNum - 1, pos: start })
           continue
         }
       }
 
-      tokens.push({ kind: 'ident', text: raw, pos: start })
+      pushTok({ kind: 'ident', text: raw, pos: start })
       continue
     }
 
     throw makeError(FORMULA_ERRORS.ERROR)
   }
 
-  tokens.push({ kind: 'eof', text: '', pos: len })
+  pushTok({ kind: 'eof', text: '', pos: len })
   return tokens
 }
 
@@ -472,10 +553,24 @@ class FormulaParser {
         this.leaveDepth()
       }
     }
-    return this.parseRange()
+    return this.parseIntersection()
   }
 
-  // 8. Range operator: :
+  // 8. Range intersection operator: whitespace between reference expressions
+  private parseIntersection(): FormulaNode {
+    let left = this.parseRange()
+    while (
+      this.peek().hasLeadingSpace &&
+      canStartIntersectOperand(this.peek()) &&
+      isRefProducingNode(left)
+    ) {
+      const right = this.parseRange()
+      left = { type: 'intersect', left, right }
+    }
+    return left
+  }
+
+  // 9. Range operator: :
   private parseRange(): FormulaNode {
     let left = this.parsePrimary()
     while (this.peek().kind === 'colon') {
@@ -529,7 +624,22 @@ class FormulaParser {
     // Sheet prefix: Sheet2!A1, 'My Sheet'!A1:B5, Sheet2!C:C, Sheet2!1:10, Sheet2!#REF!
     if (tok.kind === 'sheet') {
       this.consume()
-      return this.parseSheetTarget(tok.text)
+      return this.parseSheetTarget(tok.text, undefined)
+    }
+
+    // 3D sheet range prefix: Sheet1:Sheet3!A1:B5
+    if (tok.kind === 'sheetRange') {
+      this.consume()
+      return this.parseSheetTarget(tok.text, tok.endSheet)
+    }
+
+    if (tok.kind === 'structuredRef') {
+      this.consume()
+      return {
+        type: 'structuredRef',
+        ...(tok.text ? { tableName: tok.text } : {}),
+        spec: tok.spec ?? ''
+      }
     }
 
     // Identifier or function call
@@ -571,19 +681,35 @@ class FormulaParser {
     throw makeError(FORMULA_ERRORS.ERROR)
   }
 
-  private parseSheetTarget(sheetName: string): FormulaNode {
+  private parseSheetTarget(sheetName: string, sheetEnd: string | undefined): FormulaNode {
     const next = this.peek()
     if (next.kind === 'cell') {
       this.consume()
-      return { type: 'cell', sheet: sheetName, row: next.row!, col: next.col! }
+      return {
+        type: 'cell',
+        sheet: sheetName,
+        ...(sheetEnd !== undefined ? { sheetEnd } : {}),
+        row: next.row!,
+        col: next.col!
+      }
     }
     if (next.kind === 'colRef') {
       this.consume()
-      return { type: 'colRef', sheet: sheetName, col: next.col! }
+      return {
+        type: 'colRef',
+        sheet: sheetName,
+        ...(sheetEnd !== undefined ? { sheetEnd } : {}),
+        col: next.col!
+      }
     }
     if (next.kind === 'rowRef') {
       this.consume()
-      return { type: 'rowRef', sheet: sheetName, row: next.row! }
+      return {
+        type: 'rowRef',
+        sheet: sheetName,
+        ...(sheetEnd !== undefined ? { sheetEnd } : {}),
+        row: next.row!
+      }
     }
     if (next.kind === 'error') {
       this.consume()
@@ -594,8 +720,16 @@ class FormulaParser {
       if (this.peek().kind === 'colon') {
         const col = tryParsePlainCol(next.text)
         if (col !== null) {
-          return { type: 'colRef', sheet: sheetName, col }
+          return {
+            type: 'colRef',
+            sheet: sheetName,
+            ...(sheetEnd !== undefined ? { sheetEnd } : {}),
+            col
+          }
         }
+      }
+      if (sheetEnd !== undefined) {
+        throw makeError(FORMULA_ERRORS.REF)
       }
       return { type: 'name', name: next.text, sheet: sheetName }
     }
@@ -603,7 +737,12 @@ class FormulaParser {
       const row = tryParsePlainRow(next.numValue!)
       if (row !== null) {
         this.consume()
-        return { type: 'rowRef', sheet: sheetName, row }
+        return {
+          type: 'rowRef',
+          sheet: sheetName,
+          ...(sheetEnd !== undefined ? { sheetEnd } : {}),
+          row
+        }
       }
     }
     throw makeError(FORMULA_ERRORS.REF)
@@ -678,10 +817,40 @@ class FormulaParser {
 
 function normalizeFunctionName(raw: string): string {
   const upper = raw.toUpperCase()
+  if (upper.startsWith('_XLFN._XLWS.')) {
+    return upper.slice(12)
+  }
   if (upper.startsWith('_XLFN.')) {
     return upper.slice(6)
   }
   return upper
+}
+
+function canStartIntersectOperand(tok: Token): boolean {
+  return (
+    tok.kind === 'cell' ||
+    tok.kind === 'colRef' ||
+    tok.kind === 'rowRef' ||
+    tok.kind === 'sheet' ||
+    tok.kind === 'sheetRange' ||
+    tok.kind === 'ident' ||
+    tok.kind === 'structuredRef' ||
+    tok.kind === 'lparen'
+  )
+}
+
+function isRefProducingNode(node: FormulaNode): boolean {
+  return (
+    node.type === 'cell' ||
+    node.type === 'colRef' ||
+    node.type === 'rowRef' ||
+    node.type === 'range' ||
+    node.type === 'intersect' ||
+    node.type === 'union' ||
+    node.type === 'name' ||
+    node.type === 'structuredRef' ||
+    node.type === 'call'
+  )
 }
 
 function tryParsePlainCol(text: string): number | null {
@@ -733,21 +902,55 @@ function coerceRangeEndpoints(
   return { left: l, right: r }
 }
 
+const UNICODE_IDENT_START_RE = /^[\p{L}_\\$]$/u
+const UNICODE_IDENT_PART_RE = /^[\p{L}\p{N}_.?\\$]$/u
+
+function readCodePointStr(input: string, index: number): string {
+  const cp = input.codePointAt(index)
+  if (cp === undefined) return ''
+  return cp > 0xffff ? input.slice(index, index + 2) : input[index]!
+}
+
 function isDigit(ch: string): boolean {
   const code = ch.charCodeAt(0)
   return code >= 48 && code <= 57
 }
 
 function isIdentStart(ch: string): boolean {
-  const code = ch.charCodeAt(0)
-  return (
-    (code >= 65 && code <= 90) || // A-Z
-    (code >= 97 && code <= 122) || // a-z
-    ch === '_' ||
-    ch === '$'
-  )
+  if (!ch) return false
+  if (ch.length === 1) {
+    const code = ch.charCodeAt(0)
+    if (
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      ch === '_' ||
+      ch === '$' ||
+      ch === '\\'
+    ) {
+      return true
+    }
+    if (code < 128) return false
+  }
+  return UNICODE_IDENT_START_RE.test(ch)
 }
 
 function isIdentPart(ch: string): boolean {
-  return isIdentStart(ch) || isDigit(ch) || ch === '.'
+  if (!ch) return false
+  if (ch.length === 1) {
+    const code = ch.charCodeAt(0)
+    if (
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      (code >= 48 && code <= 57) ||
+      ch === '_' ||
+      ch === '$' ||
+      ch === '.' ||
+      ch === '?' ||
+      ch === '\\'
+    ) {
+      return true
+    }
+    if (code < 128) return false
+  }
+  return UNICODE_IDENT_PART_RE.test(ch)
 }
