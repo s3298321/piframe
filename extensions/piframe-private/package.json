@@ -61,7 +61,7 @@
   },
   "devDependencies": {
     "@piframe/ui": "file:../../packages/piframe-ui",
-    "@types/node": "^22.20.0",
+    "@types/node": "^24.19.5",
     "jsdom": "^31.3.0",
     "typescript": "^5.9.3",
     "vite": "^8.4.5",

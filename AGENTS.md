@@ -110,7 +110,7 @@
 
 ## 7. Development, Build & Verification
 
-- **Node.js `>= 22.19.0` required:** Verify `node -v` before running Vite 8 / Vitest 5 / TypeScript; if the default shell resolves an older Node (e.g., v18), prepend Node 22+ (e.g., from `nvm`) to `PATH`.
+- **Node.js `>= 24.0.0` required:** Verify `node -v` before running Vite 8 / Vitest 5 / TypeScript; if the default shell resolves an older Node (e.g., v18), prepend Node 24+ (e.g., from `nvm`) to `PATH`.
 - **Verification commands:**
   - After editing `packages/piframe-ui`: `npm run build:ui && npm run test:ui`
   - After editing `packages/piframe-navigation`: `npm run build:navigation && npm run test:navigation`
