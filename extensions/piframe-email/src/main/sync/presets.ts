@@ -66,6 +66,9 @@ export interface EmailActionValues {
   skip?: number
   labelIds?: string[]
   includeSpamTrash?: boolean
+  includePayload?: boolean
+  verbose?: boolean
+  idsOnly?: boolean
   folder?: EmailFolder | string
   destinationId?: string
   to?: EmailAddress[]
@@ -719,6 +722,18 @@ export function buildEmailSchemaMappedArgs(
     if (values.includeSpamTrash !== undefined) {
       const key = resolveKey('includeSpamTrash', ['include_spam_trash', 'includeSpamTrash'])
       if (key) args[key] = values.includeSpamTrash
+    }
+    if (values.includePayload !== undefined && hasSchemaProps) {
+      const key = pickProp(props, ['include_payload', 'includePayload'], customArgMap?.includePayload)
+      if (key) args[key] = values.includePayload
+    }
+    if (values.verbose !== undefined && hasSchemaProps) {
+      const key = pickProp(props, ['verbose'], customArgMap?.verbose)
+      if (key) args[key] = values.verbose
+    }
+    if (values.idsOnly !== undefined && hasSchemaProps) {
+      const key = pickProp(props, ['ids_only', 'idsOnly'], customArgMap?.idsOnly)
+      if (key) args[key] = values.idsOnly
     }
     if (values.folder !== undefined) {
       const key = resolveKey('folder', ['folder', 'folder_id', 'folderId'])

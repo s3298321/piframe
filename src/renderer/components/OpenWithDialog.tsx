@@ -93,7 +93,7 @@ export default function OpenWithDialog({
           wrapperClassName="open-with-default-toggle"
           checked={setAsDefault}
           onChange={(event) => setSetAsDefault(event.target.checked)}
-          label={`Always use for ${overrideTargetLabel} in this vault`}
+          label={`Always use for ${overrideTargetLabel} in this project`}
         />
 
         <div className="pf-dialog-actions actions">

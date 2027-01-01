@@ -332,7 +332,7 @@ export function DraftView({
         <ConfirmDialog
           request={{
             title: 'Discard draft?',
-            detail: 'This draft will be permanently removed from this vault.',
+            detail: 'This draft will be permanently removed from this project.',
             confirmLabel: 'Discard',
             cancelLabel: 'Cancel',
             danger: true

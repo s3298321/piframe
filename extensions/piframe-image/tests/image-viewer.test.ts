@@ -50,7 +50,7 @@ function createMockContext(options: {
   const filePath = options.filePath ?? 'images/photo.png'
   let diskHash = options.hash ?? 'hash-v1'
   let diskSize = options.size ?? 1536
-  const baseAssetUrl = options.assetUrl ?? `piframe-asset://vault/${filePath}`
+  const baseAssetUrl = options.assetUrl ?? `piframe-asset://project/${filePath}`
 
   const externalListeners = new Set<() => void>()
   const themeListeners = new Set<(theme: ThemeState) => void>()
@@ -84,7 +84,7 @@ function createMockContext(options: {
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-image',
-    vaultPath: '/vault',
+    projectPath: '/project',
     filePath,
     externalChangeVersion: 0,
     theme: DEFAULT_THEME,
@@ -167,7 +167,7 @@ describe('piframe-image extension', () => {
     setViewportSize(scroller, 800, 600)
 
     const img = container.querySelector<HTMLImageElement>('.image-preview-img')!
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/photos/hero.jpeg?v=abc123')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/photos/hero.jpeg?v=abc123')
 
     triggerImageLoad(img, 1600, 1200)
 
@@ -454,7 +454,7 @@ describe('piframe-image extension', () => {
     await flushMicrotasks()
 
     const img = container.querySelector<HTMLImageElement>('.image-preview-img')!
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/locked.png?v=h-unlocked')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/locked.png?v=h-unlocked')
   })
 
   it('reloads on external hash changes while preserving zoom mode and backdrop, and skips unchanged hashes', async () => {
@@ -481,13 +481,13 @@ describe('piframe-image extension', () => {
     mock.emitExternalChange()
     await flushMicrotasks()
     expect(mock.getAssetUrl.mock.calls.length).toBe(assetCallsBefore)
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/art.png?v=v1')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/art.png?v=v1')
 
     // External change with NEW hash & new dimensions -> preserves 200% manual zoom & dark backdrop
     mock.setDiskFile('v2', 4096)
     mock.emitExternalChange()
     await flushMicrotasks()
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/art.png?v=v2')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/art.png?v=v2')
     triggerImageLoad(img, 400, 300)
 
     expect(zoomValueBtn.textContent).toBe('200%')
@@ -527,7 +527,7 @@ describe('piframe-image extension', () => {
     // Initial stat resolves with v1, img starts loading (not yet decoded)
     resolvers[0]!({ path: 'race.png', name: 'race.png', extension: 'png', size: 100, mtimeMs: 1, hash: 'v1' })
     await flushMicrotasks()
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/race.png?v=v1')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/race.png?v=v1')
 
     // Unchanged-hash external change arrives BEFORE initial img fires load
     mock.emitExternalChange()
@@ -547,12 +547,12 @@ describe('piframe-image extension', () => {
     // Request #2 resolves first with v3
     resolvers[3]!({ path: 'race.png', name: 'race.png', extension: 'png', size: 300, mtimeMs: 3, hash: 'v3' })
     await flushMicrotasks()
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/race.png?v=v3')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/race.png?v=v3')
 
     // Stale request #1 resolves later with v2 -> must be ignored!
     resolvers[2]!({ path: 'race.png', name: 'race.png', extension: 'png', size: 200, mtimeMs: 2, hash: 'v2' })
     await flushMicrotasks()
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/race.png?v=v3')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/race.png?v=v3')
   })
 
   it('discards out-of-order getAssetUrl resolutions, stale onload/onerror callbacks, and post-dispose loads', async () => {
@@ -585,23 +585,23 @@ describe('piframe-image extension', () => {
     expect(assetResolvers).toHaveLength(2)
 
     // Second getAssetUrl resolves first -> sets v=h2
-    assetResolvers[1]!('piframe-asset://vault/swap.png')
+    assetResolvers[1]!('piframe-asset://project/swap.png')
     await flushMicrotasks()
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/swap.png?v=h2')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/swap.png?v=h2')
     const staleOnLoad = img.onload
     const staleOnError = img.onerror
 
     // First (stale) getAssetUrl resolves later -> must NOT overwrite src
-    assetResolvers[0]!('piframe-asset://vault/stale.png')
+    assetResolvers[0]!('piframe-asset://project/stale.png')
     await flushMicrotasks()
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/swap.png?v=h2')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/swap.png?v=h2')
 
     // Start a third load -> bumps renderEpoch, then invoke stale onload/onerror from load #2
     mockRace.emitExternalChange()
     await flushMicrotasks()
-    assetResolvers[2]!('piframe-asset://vault/swap.png')
+    assetResolvers[2]!('piframe-asset://project/swap.png')
     await flushMicrotasks()
-    expect(img.getAttribute('src')).toBe('piframe-asset://vault/swap.png?v=h3')
+    expect(img.getAttribute('src')).toBe('piframe-asset://project/swap.png?v=h3')
 
     Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 999 })
     Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 999 })
@@ -644,7 +644,7 @@ describe('piframe-image extension', () => {
     await flushMicrotasks()
     const detachedImg = container3.querySelector<HTMLImageElement>('.image-preview-img')!
     cleanup3()
-    assetDisposeResolvers[0]!('piframe-asset://vault/gone2.png')
+    assetDisposeResolvers[0]!('piframe-asset://project/gone2.png')
     await flushMicrotasks()
     expect(detachedImg.getAttribute('src')).toBeNull()
     container3.remove()

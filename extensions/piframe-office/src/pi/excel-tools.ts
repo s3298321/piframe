@@ -84,7 +84,7 @@ import {
   type CellRange
 } from '../core/spreadsheet'
 import { isArrayValue, isRefValue } from '../core/spreadsheet/formula-types'
-import { readOfficeFile, writeOfficeSpreadsheet } from '../main/vault/office/index'
+import { readOfficeFile, writeOfficeSpreadsheet } from '../main/project/office/index'
 import {
   getLiveSpreadsheetView,
   getSpreadsheetDirtyInfo,
@@ -258,7 +258,7 @@ function parseRequiredRange(raw: unknown, label: string): CellRange {
 }
 
 interface PiframeHostBridge {
-  getVaultPath?: () => string | null
+  getProjectPath?: () => string | null
   emit?: (extensionId: string, event: string, payload?: unknown) => void
   navigation?: {
     openFile?: (
@@ -277,22 +277,22 @@ function safeRealpath(target: string): string {
   }
 }
 
-function getMatchingHostBridge(vaultPath: string): PiframeHostBridge | null {
+function getMatchingHostBridge(projectPath: string): PiframeHostBridge | null {
   const bridge = (globalThis as { __PIFRAME__?: PiframeHostBridge }).__PIFRAME__
-  if (!bridge || typeof bridge.getVaultPath !== 'function') return null
-  const hostVault = bridge.getVaultPath()
-  if (typeof hostVault !== 'string' || !hostVault.trim()) return null
-  if (safeRealpath(hostVault) !== safeRealpath(vaultPath)) return null
+  if (!bridge || typeof bridge.getProjectPath !== 'function') return null
+  const hostProject = bridge.getProjectPath()
+  if (typeof hostProject !== 'string' || !hostProject.trim()) return null
+  if (safeRealpath(hostProject) !== safeRealpath(projectPath)) return null
   return bridge
 }
 
 async function ensureSpreadsheetSaved(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   options?: { allowAutoSave?: boolean }
 ): Promise<void> {
-  await waitForInFlightSpreadsheetWrite(vaultPath, relPath)
-  const dirtyInfo = getSpreadsheetDirtyInfo(vaultPath, relPath)
+  await waitForInFlightSpreadsheetWrite(projectPath, relPath)
+  const dirtyInfo = getSpreadsheetDirtyInfo(projectPath, relPath)
   if (!dirtyInfo.dirty) return
 
   if (options?.allowAutoSave === false) {
@@ -310,7 +310,7 @@ async function ensureSpreadsheetSaved(
     )
   }
 
-  const bridge = getMatchingHostBridge(vaultPath)
+  const bridge = getMatchingHostBridge(projectPath)
   if (!bridge || typeof bridge.emit !== 'function') {
     throw new Error(
       `Cannot access "${relPath}": it has unsaved changes in the editor and cannot be saved automatically. Please save the file first.`
@@ -318,15 +318,15 @@ async function ensureSpreadsheetSaved(
   }
 
   const res = await requestSpreadsheetSave(
-    vaultPath,
+    projectPath,
     relPath,
     (event, payload) => {
       bridge.emit!('piframe-office', event, payload)
     },
     5000
   )
-  await waitForInFlightSpreadsheetWrite(vaultPath, relPath)
-  if (!res.ok || isSpreadsheetDirty(vaultPath, relPath)) {
+  await waitForInFlightSpreadsheetWrite(projectPath, relPath)
+  if (!res.ok || isSpreadsheetDirty(projectPath, relPath)) {
     throw new Error(
       `Cannot access "${relPath}" while it has unsaved changes: ${
         res.error ?? 'save did not complete'
@@ -1171,8 +1171,8 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
         const resolved = resolveToolFilePath(ctx, params?.path, EXCEL_EXTENSIONS, {
           mustExist: true
         })
-        await ensureSpreadsheetSaved(resolved.vaultPath, resolved.relPath)
-        const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
+        await ensureSpreadsheetSaved(resolved.projectPath, resolved.relPath)
+        const loaded = await readOfficeFile(resolved.projectPath, resolved.relPath)
         if (loaded.kind === 'binary') {
           return errorResult(
             `Workbook "${resolved.relPath}" exceeds the maximum readable size (${loaded.size} bytes).`
@@ -1187,7 +1187,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           Math.max(0, wb.activeSheetIndex ?? 0),
           Math.max(0, wb.sheets.length - 1)
         )
-        const liveView = getLiveSpreadsheetView(resolved.vaultPath, resolved.relPath)
+        const liveView = getLiveSpreadsheetView(resolved.projectPath, resolved.relPath)
         const uiActiveIdx = resolveLiveSheetIndex(wb, liveView)
         const defaultSheetIdx = uiActiveIdx ?? diskActiveIdx
         const uiActiveSheet =
@@ -2963,10 +2963,10 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
           let format: 'xlsx' | 'xls' = resolved.ext === 'xls' ? 'xls' : 'xlsx'
 
           if (existed) {
-            await ensureSpreadsheetSaved(resolved.vaultPath, resolved.relPath, {
+            await ensureSpreadsheetSaved(resolved.projectPath, resolved.relPath, {
               allowAutoSave: !dryRun
             })
-            const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
+            const loaded = await readOfficeFile(resolved.projectPath, resolved.relPath)
             if (loaded.kind !== 'spreadsheet') {
               return errorResult(`Cannot edit "${resolved.relPath}": file is not a readable spreadsheet.`)
             }
@@ -4605,7 +4605,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
           let nextHash = initialHash
           if (!dryRun) {
             const writeRes = await writeOfficeSpreadsheet(
-              resolved.vaultPath,
+              resolved.projectPath,
               resolved.relPath,
               wb,
               params.expectedHash ?? null
@@ -4625,12 +4625,12 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
           )
           if (!dryRun && explicitSetActiveSheet && wb.sheets[activeIdx]) {
             const targetSheetName = wb.sheets[activeIdx]!.name
-            setLiveSpreadsheetView(resolved.vaultPath, resolved.relPath, {
+            setLiveSpreadsheetView(resolved.projectPath, resolved.relPath, {
               sheetIndex: activeIdx,
               sheetName: targetSheetName,
               source: 'agent'
             })
-            getMatchingHostBridge(resolved.vaultPath)?.emit?.(
+            getMatchingHostBridge(resolved.projectPath)?.emit?.(
               'piframe-office',
               SPREADSHEET_SELECT_SHEET_EVENT,
               {
@@ -4741,8 +4741,8 @@ export function createExcelOpenSheetTool(): PiToolDefinition<
           return errorResult('"sheet" must be a sheet name or 0-based sheet index.')
         }
 
-        await ensureSpreadsheetSaved(resolved.vaultPath, resolved.relPath)
-        const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
+        await ensureSpreadsheetSaved(resolved.projectPath, resolved.relPath)
+        const loaded = await readOfficeFile(resolved.projectPath, resolved.relPath)
         if (loaded.kind !== 'spreadsheet') {
           return errorResult(`Cannot open sheet in "${resolved.relPath}": file is not a readable spreadsheet.`)
         }
@@ -4750,14 +4750,14 @@ export function createExcelOpenSheetTool(): PiToolDefinition<
         const sheetIndex = resolveSheetIndex(loaded.workbook, params.sheet)
         const sheetName = loaded.workbook.sheets[sheetIndex]!.name
 
-        const host = getMatchingHostBridge(resolved.vaultPath)
+        const host = getMatchingHostBridge(resolved.projectPath)
         if (!host?.navigation?.openFile) {
           return errorResult(
-            'Opening a specific spreadsheet tab requires the piframe desktop app with this vault open.'
+            'Opening a specific spreadsheet tab requires the piframe desktop app with this project open.'
           )
         }
 
-        setLiveSpreadsheetView(resolved.vaultPath, resolved.relPath, {
+        setLiveSpreadsheetView(resolved.projectPath, resolved.relPath, {
           sheetIndex,
           sheetName,
           source: 'agent'

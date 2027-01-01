@@ -68,7 +68,7 @@ function MarkdownPreview({ source }: { source: string }): JSX.Element {
 
 export function NotebookView({
   courseId,
-  vaultPath,
+  projectPath,
   active = true,
   appearance,
   readingScale,
@@ -78,7 +78,7 @@ export function NotebookView({
   navigate
 }: {
   courseId: string
-  vaultPath?: string
+  projectPath?: string
   active?: boolean
   appearance: 'dark' | 'light'
   readingScale: number
@@ -116,7 +116,7 @@ export function NotebookView({
   useEffect(() => {
     let alive = true
     restoredForRouteRef.current = null
-    const saved = loadViewState<NotebookViewSavedState>(vaultPath, routeKey)
+    const saved = loadViewState<NotebookViewSavedState>(projectPath, routeKey)
     const load = async (): Promise<void> => {
       try {
         const [c, p, doc, st] = await Promise.all([
@@ -184,23 +184,23 @@ export function NotebookView({
       window.clearTimeout(saveTimer.current)
       window.clearTimeout(scrollSaveTimer.current)
     }
-  }, [client, courseId, vaultPath, routeKey, navigate])
+  }, [client, courseId, projectPath, routeKey, navigate])
 
   useLayoutEffect(() => {
     if (!course || !progress || !cells) return
     if (restoredForRouteRef.current === routeKey) return
     restoredForRouteRef.current = routeKey
-    const saved = loadViewState<NotebookViewSavedState>(vaultPath, routeKey)
+    const saved = loadViewState<NotebookViewSavedState>(projectPath, routeKey)
     if (scrollRef.current && typeof saved.scrollTop === 'number' && saved.scrollTop > 0) {
       scrollRef.current.scrollTop = saved.scrollTop
     }
-  }, [course, progress, cells, vaultPath, routeKey])
+  }, [course, progress, cells, projectPath, routeKey])
 
   useEffect(() => {
     if (activeCellId) {
-      saveViewState<NotebookViewSavedState>(vaultPath, routeKey, { activeCellId })
+      saveViewState<NotebookViewSavedState>(projectPath, routeKey, { activeCellId })
     }
-  }, [vaultPath, routeKey, activeCellId])
+  }, [projectPath, routeKey, activeCellId])
 
   const handleCellEditorSelection = useCallback(
     (cellId: string, selection: CodeTextSelection | null): void => {
@@ -577,7 +577,7 @@ export function NotebookView({
             const top = e.currentTarget.scrollTop
             window.clearTimeout(scrollSaveTimer.current)
             scrollSaveTimer.current = window.setTimeout(() => {
-              saveViewState<NotebookViewSavedState>(vaultPath, routeKey, { scrollTop: top })
+              saveViewState<NotebookViewSavedState>(projectPath, routeKey, { scrollTop: top })
             }, 150)
           }}
         >

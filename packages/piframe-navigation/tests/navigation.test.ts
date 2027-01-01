@@ -3,6 +3,7 @@ import {
   createWorkspaceNavigationTool,
   getHostNavigationBridge,
   navigateWorkspace,
+  resolveHostNavigation,
   resolveSessionId,
   subscribeWorkspaceNavigation,
   type ExtensionNavigationApi,
@@ -21,10 +22,10 @@ describe('@piframe/navigation', () => {
     expect(resolveSessionId({})).toBeUndefined()
   })
 
-  it('matches host navigation bridge only when vaultPath realpath matches ctx.cwd', () => {
+  it('matches host navigation bridge only when projectPath realpath matches ctx.cwd', () => {
     const bridge = {
-      apiVersion: 1,
-      getVaultPath: () => '/tmp/vault-a',
+      apiVersion: 2,
+      getProjectPath: () => '/tmp/project-a',
       navigation: {
         listWorkspaces: () => [],
         getActiveWorkspace: () => null,
@@ -35,9 +36,10 @@ describe('@piframe/navigation', () => {
     } as unknown as HostNavigationBridge
     ;(globalThis as { __PIFRAME__?: HostNavigationBridge }).__PIFRAME__ = bridge
 
-    expect(getHostNavigationBridge({ cwd: '/tmp/vault-a' })?.vaultPath).toBe('/tmp/vault-a')
-    expect(getHostNavigationBridge({ cwd: '/tmp/vault-b' })).toBeNull()
-    expect(getHostNavigationBridge(undefined)?.vaultPath).toBe('/tmp/vault-a')
+    expect(resolveHostNavigation({ cwd: '/tmp/project-a' })?.projectPath).toBe('/tmp/project-a')
+    expect(getHostNavigationBridge({ cwd: '/tmp/project-a' })?.projectPath).toBe('/tmp/project-a')
+    expect(resolveHostNavigation({ cwd: '/tmp/project-b' })).toBeNull()
+    expect(resolveHostNavigation(undefined)?.projectPath).toBe('/tmp/project-a')
   })
 
   it('createWorkspaceNavigationTool returns host_unavailable error in standalone pi CLI without calling prepare after bridge check or cleanly before dispatch', async () => {
@@ -52,17 +54,17 @@ describe('@piframe/navigation', () => {
       extensionLabel: 'Demo',
       prepare
     })
-    const res = await tool.execute('tc-1', {}, undefined, undefined, { cwd: '/tmp/vault-a' })
+    const res = await tool.execute('tc-1', {}, undefined, undefined, { cwd: '/tmp/project-a' })
     expect(res.isError).toBe(true)
-    expect(res.content[0]?.text).toContain('piframe desktop app')
+    expect(res.content[0]?.text).toContain('piframe desktop app with this project open.')
     expect(prepare).not.toHaveBeenCalled()
   })
 
   it('createWorkspaceNavigationTool runs prepare validation before dispatching and aborts without touching UI on prepare error', async () => {
     const navigateWorkspaceMock = vi.fn()
     ;(globalThis as { __PIFRAME__?: unknown }).__PIFRAME__ = {
-      apiVersion: 1,
-      getVaultPath: () => '/tmp/vault-a',
+      apiVersion: 2,
+      getProjectPath: () => '/tmp/project-a',
       navigation: { navigateWorkspace: navigateWorkspaceMock }
     }
     const tool = createWorkspaceNavigationTool({
@@ -79,7 +81,7 @@ describe('@piframe/navigation', () => {
       }
     })
 
-    const bad = await tool.execute('tc-1', {}, undefined, undefined, { cwd: '/tmp/vault-a' })
+    const bad = await tool.execute('tc-1', {}, undefined, undefined, { cwd: '/tmp/project-a' })
     expect(bad.isError).toBe(true)
     expect(bad.content[0]?.text).toBe('Item not found.')
     expect(navigateWorkspaceMock).not.toHaveBeenCalled()
@@ -90,7 +92,7 @@ describe('@piframe/navigation', () => {
       { id: 'x1' },
       undefined,
       undefined,
-      { cwd: '/tmp/vault-a', ui: { piframe: { sessionId: 's-42' } } }
+      { cwd: '/tmp/project-a', ui: { piframe: { sessionId: 's-42' } } }
     )
     expect(ok.isError).toBeFalsy()
     expect(navigateWorkspaceMock).toHaveBeenCalledWith(
@@ -131,21 +133,21 @@ describe('@piframe/navigation', () => {
 
   it('navigateWorkspace returns ok: false when host bridge is unavailable and forwards sessionId and timeoutMs when available', async () => {
     const missing = await navigateWorkspace(
-      { cwd: '/tmp/vault-a' },
+      { cwd: '/tmp/project-a' },
       { extensionId: 'piframe-demo', workspaceId: 'demo', action: 'open' }
     )
     expect(missing.ok).toBe(false)
-    expect(missing.error).toContain('piframe desktop app')
+    expect(missing.error).toContain('piframe desktop app with this project open.')
 
     const navigateWorkspaceMock = vi.fn().mockResolvedValueOnce({ ok: true, state: { tab: 'home' } })
     ;(globalThis as { __PIFRAME__?: unknown }).__PIFRAME__ = {
-      apiVersion: 1,
-      getVaultPath: () => '/tmp/vault-a',
+      apiVersion: 2,
+      getProjectPath: () => '/tmp/project-a',
       navigation: { navigateWorkspace: navigateWorkspaceMock }
     }
 
     const res = await navigateWorkspace<{ tab: string }>(
-      { cwd: '/tmp/vault-a', ui: { piframe: { sessionId: 'sess-9' } } },
+      { cwd: '/tmp/project-a', ui: { piframe: { sessionId: 'sess-9' } } },
       { extensionId: 'piframe-demo', workspaceId: 'demo', action: 'open', payload: { tab: 'home' } },
       { timeoutMs: 2500 }
     )
@@ -159,8 +161,8 @@ describe('@piframe/navigation', () => {
   it('createWorkspaceNavigationTool handles prepare throw, dispatch failure, formatSuccess, and defaults', async () => {
     const navigateWorkspaceMock = vi.fn()
     ;(globalThis as { __PIFRAME__?: unknown }).__PIFRAME__ = {
-      apiVersion: 1,
-      getVaultPath: () => '/tmp/vault-a',
+      apiVersion: 2,
+      getProjectPath: () => '/tmp/project-a',
       navigation: { navigateWorkspace: navigateWorkspaceMock }
     }
 
@@ -187,12 +189,12 @@ describe('@piframe/navigation', () => {
       openWorldHint: false
     })
 
-    const thrown = await tool.execute('tc-1', { fail: true }, undefined, undefined, { cwd: '/tmp/vault-a' })
+    const thrown = await tool.execute('tc-1', { fail: true }, undefined, undefined, { cwd: '/tmp/project-a' })
     expect(thrown.isError).toBe(true)
     expect(thrown.content[0]?.text).toBe('Boom in prepare')
 
     navigateWorkspaceMock.mockResolvedValueOnce({ ok: false, error: 'Workspace failed to mount' })
-    const failed = await tool.execute('tc-2', { mode: 'edit' }, undefined, undefined, { cwd: '/tmp/vault-a' })
+    const failed = await tool.execute('tc-2', { mode: 'edit' }, undefined, undefined, { cwd: '/tmp/project-a' })
     expect(failed.isError).toBe(true)
     expect(failed.content[0]?.text).toBe('Workspace failed to mount')
     expect(navigateWorkspaceMock).toHaveBeenCalledWith(
@@ -201,7 +203,7 @@ describe('@piframe/navigation', () => {
     )
 
     navigateWorkspaceMock.mockResolvedValueOnce({ ok: true, state: { active: 'edit' } })
-    const ok = await tool.execute('tc-3', { mode: 'edit' }, undefined, undefined, { cwd: '/tmp/vault-a' })
+    const ok = await tool.execute('tc-3', { mode: 'edit' }, undefined, undefined, { cwd: '/tmp/project-a' })
     expect(ok.isError).toBeFalsy()
     expect(ok.content[0]?.text).toBe('Navigated (go): {"active":"edit"}')
   })

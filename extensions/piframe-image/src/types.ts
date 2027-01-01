@@ -49,7 +49,7 @@ export interface FileHandlerHeaderApi {
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly filePath: string
   readonly externalChangeVersion: number
   readonly theme: ThemeState

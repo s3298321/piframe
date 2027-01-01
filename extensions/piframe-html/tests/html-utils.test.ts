@@ -27,17 +27,17 @@ describe('html-utils', () => {
   })
 
   it('builds cache-busted asset URLs while preserving or replacing query parameters', () => {
-    expect(buildCacheBustedAssetUrl('piframe-asset://vault/site/index.html', 3)).toBe(
-      'piframe-asset://vault/site/index.html?v=3'
+    expect(buildCacheBustedAssetUrl('piframe-asset://project/site/index.html', 3)).toBe(
+      'piframe-asset://project/site/index.html?v=3'
     )
-    expect(buildCacheBustedAssetUrl('piframe-asset://vault/site/index.html?foo=1', 4)).toBe(
-      'piframe-asset://vault/site/index.html?foo=1&v=4'
+    expect(buildCacheBustedAssetUrl('piframe-asset://project/site/index.html?foo=1', 4)).toBe(
+      'piframe-asset://project/site/index.html?foo=1&v=4'
     )
-    expect(buildCacheBustedAssetUrl('piframe-asset://vault/site/index.html?foo=1&v=2', 5)).toBe(
-      'piframe-asset://vault/site/index.html?foo=1&v=5'
+    expect(buildCacheBustedAssetUrl('piframe-asset://project/site/index.html?foo=1&v=2', 5)).toBe(
+      'piframe-asset://project/site/index.html?foo=1&v=5'
     )
-    expect(buildCacheBustedAssetUrl('piframe-asset://vault/site/index.html?v=1#top', 6)).toBe(
-      'piframe-asset://vault/site/index.html?v=6#top'
+    expect(buildCacheBustedAssetUrl('piframe-asset://project/site/index.html?v=1#top', 6)).toBe(
+      'piframe-asset://project/site/index.html?v=6#top'
     )
   })
 

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { recalculateWorkbook } from '../../src/core/spreadsheet/formulas'
-import { ZipArchive, el, getLocalName, getText, parseXml, serializeXml } from '../../src/main/vault/office/ooxml'
-import { findChildrenLocal, getAttrLocal } from '../../src/main/vault/office/xlsx/types'
-import { readXlsxBuffer } from '../../src/main/vault/office/spreadsheet-io'
-import { readXlsxWorkbook, writeXlsxWorkbook } from '../../src/main/vault/office/xlsx'
+import { ZipArchive, el, getLocalName, getText, parseXml, serializeXml } from '../../src/main/project/office/ooxml'
+import { findChildrenLocal, getAttrLocal } from '../../src/main/project/office/xlsx/types'
+import { readXlsxBuffer } from '../../src/main/project/office/spreadsheet-io'
+import { readXlsxWorkbook, writeXlsxWorkbook } from '../../src/main/project/office/xlsx'
 import type { SpreadsheetSheetData, SpreadsheetWorkbookData } from '../../src/shared/types'
 
 function makeSheet(

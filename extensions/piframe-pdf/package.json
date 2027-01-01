@@ -1,6 +1,6 @@
 {
   "name": "piframe-pdf",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "PDF viewer extension for Pi and piframe powered by PDF.js",
   "type": "module",
   "license": "MIT",
@@ -28,7 +28,7 @@
     ]
   },
   "piframe": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "topics": [
       "Science",
       "Research",
@@ -55,7 +55,7 @@
   },
   "devDependencies": {
     "@piframe/ui": "file:../../packages/piframe-ui",
-    "@types/node": "^22.20.0",
+    "@types/node": "^24.19.5",
     "jsdom": "^31.3.0",
     "pdfjs-dist": "^6.4.299",
     "typescript": "^5.9.3",

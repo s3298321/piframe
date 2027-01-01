@@ -164,10 +164,10 @@ function createMockWorkspaceContext(options: {
     kind: 'workspace',
     extensionId: EXTENSION_ID,
     workspaceId: 'calendar',
-    vaultPath: '/tmp/test-vault',
+    projectPath: '/tmp/test-project',
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     textScale: 1,
-    vault: {
+    project: {
       getTree: async () => [],
       watch: () => () => {}
     },
@@ -242,7 +242,7 @@ function createMockWorkspaceContext(options: {
 }
 
 function createMockSettingsContext(options: {
-  vaultPath: string | null
+  projectPath: string | null
   projectTrusted: boolean
   user?: Record<string, unknown>
   project?: Record<string, unknown>
@@ -269,7 +269,7 @@ function createMockSettingsContext(options: {
     extensionId: EXTENSION_ID,
     tabId: 'calendar',
     tabKey: 'ext:piframe-calendar:calendar',
-    vaultPath: options.vaultPath,
+    projectPath: options.projectPath,
     projectTrusted: options.projectTrusted,
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     rpc: {
@@ -774,7 +774,7 @@ describe('piframe-calendar workspace UI', () => {
     const settingsContainer = document.createElement('div')
     document.body.appendChild(settingsContainer)
     const stHarness = createMockSettingsContext({
-      vaultPath: '/tmp/test-vault',
+      projectPath: '/tmp/test-project',
       projectTrusted: true,
       rpcImpl: (method) => {
         if (method === 'calendar.listMcpServers') return []
@@ -975,7 +975,7 @@ describe('piframe-calendar settings tab', () => {
       }
     ]
     const harness = createMockSettingsContext({
-      vaultPath: '/tmp/test-vault',
+      projectPath: '/tmp/test-project',
       projectTrusted: true,
       user: { 'sync.mcp.serverName': 'composio-gcal' },
       rpcImpl: (method) => {
@@ -1025,12 +1025,12 @@ describe('piframe-calendar settings tab', () => {
     expect(container.textContent).toContain('Primary Calendar')
   })
 
-  it('disables vault-only sync toggle and linked calendars in Global scope and when no vault is open, and writes to project scope in trusted This Vault', async () => {
+  it('disables project-only sync toggle and linked calendars in Global scope and when no project is open, and writes to project scope in trusted This Project', async () => {
     const { default: mountSettings } = await import('../src/renderer/settings')
 
-    // Case A: Trusted vault open -> starts on This Vault ('project')
-    const vaultHarness = createMockSettingsContext({
-      vaultPath: '/tmp/test-vault',
+    // Case A: Trusted project open -> starts on This Project ('project')
+    const projectHarness = createMockSettingsContext({
+      projectPath: '/tmp/test-project',
       projectTrusted: true,
       project: {
         'sync.linkedCalendars': [
@@ -1052,23 +1052,23 @@ describe('piframe-calendar settings tab', () => {
     })
 
     await act(async () => {
-      cleanup = mountSettings(container, vaultHarness.ctx)
+      cleanup = mountSettings(container, projectHarness.ctx)
       await flushMicrotasks()
     })
 
-    const syncToggleVault = container.querySelector<HTMLButtonElement>(
+    const syncToggleProject = container.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Enable two-way sync"]'
     )
-    expect(syncToggleVault).not.toBeNull()
-    expect(syncToggleVault?.disabled).toBe(false)
+    expect(syncToggleProject).not.toBeNull()
+    expect(syncToggleProject?.disabled).toBe(false)
 
     await act(async () => {
-      syncToggleVault!.click()
+      syncToggleProject!.click()
       await flushMicrotasks()
     })
-    expect(vaultHarness.settingsSet).toHaveBeenCalledWith('sync.enabled', true, 'project')
+    expect(projectHarness.settingsSet).toHaveBeenCalledWith('sync.enabled', true, 'project')
 
-    // Switch to Global scope -> sync toggle & linked calendar controls disabled with vault-only explanation
+    // Switch to Global scope -> sync toggle & linked calendar controls disabled with project-only explanation
     const globalScopeBtn = findButtonByText(container, 'Global')
     expect(globalScopeBtn).toBeDefined()
     await act(async () => {
@@ -1085,16 +1085,16 @@ describe('piframe-calendar settings tab', () => {
     for (const el of [...linkSelectsGlobal, ...linkButtonsGlobal]) {
       expect(el.disabled).toBe(true)
     }
-    expect(container.textContent?.toLowerCase()).toContain('vault')
+    expect(container.textContent?.toLowerCase()).toContain('project')
 
-    // Unmount and mount with vaultPath: null
+    // Unmount and mount with projectPath: null
     act(() => {
       cleanup?.()
       cleanup = null
     })
 
-    const noVaultHarness = createMockSettingsContext({
-      vaultPath: null,
+    const noProjectHarness = createMockSettingsContext({
+      projectPath: null,
       projectTrusted: false,
       rpcImpl: (method) => {
         if (method === 'calendar.listMcpServers') return []
@@ -1105,24 +1105,24 @@ describe('piframe-calendar settings tab', () => {
     })
 
     await act(async () => {
-      cleanup = mountSettings(container, noVaultHarness.ctx)
+      cleanup = mountSettings(container, noProjectHarness.ctx)
       await flushMicrotasks()
     })
 
-    const syncToggleNoVault = container.querySelector<HTMLButtonElement>(
+    const syncToggleNoProject = container.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Enable two-way sync"]'
     )
-    expect(syncToggleNoVault?.disabled).toBe(true)
-    expect(container.textContent?.toLowerCase()).toContain('vault')
+    expect(syncToggleNoProject?.disabled).toBe(true)
+    expect(container.textContent?.toLowerCase()).toContain('project')
 
-    // Unmount and mount with untrusted vault (vaultPath set, projectTrusted: false)
+    // Unmount and mount with untrusted project (projectPath set, projectTrusted: false)
     act(() => {
       cleanup?.()
       cleanup = null
     })
 
     const untrustedHarness = createMockSettingsContext({
-      vaultPath: '/tmp/test-vault',
+      projectPath: '/tmp/test-project',
       projectTrusted: false,
       project: {
         'sync.linkedCalendars': [
@@ -1164,7 +1164,7 @@ describe('piframe-calendar settings tab', () => {
   it('skips redundant settings writes on blur when values are unchanged and blocks unsafe connectUrl schemes', async () => {
     const { default: mountSettings } = await import('../src/renderer/settings')
     const harness = createMockSettingsContext({
-      vaultPath: '/tmp/test-vault',
+      projectPath: '/tmp/test-project',
       projectTrusted: true,
       user: {
         'sync.mcp.serverName': 'bad-server',
@@ -1240,7 +1240,7 @@ describe('piframe-calendar settings tab', () => {
     const ensureCalls: unknown[] = []
 
     const harness = createMockSettingsContext({
-      vaultPath: '/tmp/test-vault',
+      projectPath: '/tmp/test-project',
       projectTrusted: true,
       user: { 'sync.mcp.serverName': 'composio-gcal' },
       project: {
@@ -1396,7 +1396,7 @@ describe('piframe-calendar settings tab', () => {
 
     // Settings tab with sync enabled and a saved disabled link -> warns & offers Link button to enable it
     const settingsHarness = createMockSettingsContext({
-      vaultPath: '/tmp/test-vault',
+      projectPath: '/tmp/test-project',
       projectTrusted: true,
       project: {
         'sync.enabled': true,

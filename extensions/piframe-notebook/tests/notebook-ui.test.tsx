@@ -75,13 +75,13 @@ function createMockContext(opts: MockContextOptions = {}) {
   let currentHash = opts.initialHash ?? 'hash-1'
   const environments: PythonEnvironment[] = opts.environments ?? [
     {
-      pythonPath: '/vault/.venv/bin/python3',
-      name: '.venv (Vault)',
+      pythonPath: '/project/.venv/bin/python3',
+      name: '.venv (Project)',
       pythonVersion: '3.11.6',
       kind: 'venv',
       status: 'ready',
       isVenv: true,
-      venvDir: '/vault/.venv'
+      venvDir: '/project/.venv'
     },
     {
       pythonPath: '/opt/homebrew/bin/python3',
@@ -143,14 +143,14 @@ function createMockContext(opts: MockContextOptions = {}) {
       case 'env.discover':
         return {
           environments: [...environments],
-          vaultDefaultPath: selectedEnv?.pythonPath ?? null
+          projectDefaultPath: selectedEnv?.pythonPath ?? null
         } satisfies NotebookEnvDiscoveryResult
       case 'env.getSelection':
         return {
           pythonPath: selectedEnv?.pythonPath ?? null,
           source: selectedEnv ? 'notebook' : 'none',
           environment: selectedEnv,
-          vaultDefaultPath: selectedEnv?.pythonPath ?? null
+          projectDefaultPath: selectedEnv?.pythonPath ?? null
         } satisfies NotebookEnvSelection
       case 'env.select': {
         const pyPath = p.pythonPath as string | null
@@ -213,7 +213,7 @@ function createMockContext(opts: MockContextOptions = {}) {
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-notebook',
-    vaultPath: '/vault',
+    projectPath: '/project',
     filePath: 'notes/demo.ipynb',
     externalChangeVersion: 0,
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
@@ -334,7 +334,7 @@ describe('piframe-notebook renderer UI (mount)', () => {
     await flushUi()
 
     const envBtn = container.querySelector(
-      '[data-python-path="/vault/.venv/bin/python3"] .nb-venv-item-select'
+      '[data-python-path="/project/.venv/bin/python3"] .nb-venv-item-select'
     ) as HTMLButtonElement
     await act(async () => {
       envBtn.click()
@@ -343,7 +343,7 @@ describe('piframe-notebook renderer UI (mount)', () => {
 
     expect(mock.rpcCall).toHaveBeenCalledWith('env.select', {
       relPath: 'notes/demo.ipynb',
-      pythonPath: '/vault/.venv/bin/python3'
+      pythonPath: '/project/.venv/bin/python3'
     })
     expect(container.querySelector('.nb-venv-pill')?.textContent).toContain('.venv')
     expect(runBtn.disabled).toBe(false)
@@ -363,7 +363,7 @@ describe('piframe-notebook renderer UI (mount)', () => {
 
     const idleStatus: NotebookKernelStatus = {
       notebookPath: 'notes/demo.ipynb',
-      pythonPath: '/vault/.venv/bin/python3',
+      pythonPath: '/project/.venv/bin/python3',
       state: 'idle',
       executionCount: 2,
       runningCellId: null,

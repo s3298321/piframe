@@ -10,7 +10,7 @@ import {
   BOF_TYPE_GLOBALS,
   BOF_TYPE_WORKSHEET,
   encodeBiff8ShortString
-} from '../../src/main/vault/office/xls/biff8-types'
+} from '../../src/main/project/office/xls/biff8-types'
 import {
   createEmptyBiff8WorkbookBuffer,
   findCfbStream,
@@ -19,7 +19,7 @@ import {
   readCfb,
   writeBiff8Workbook,
   writeCfb
-} from '../../src/main/vault/office/xls/index'
+} from '../../src/main/project/office/xls/index'
 
 function makeRec(id: number, payload: Buffer): Buffer {
   const out = Buffer.allocUnsafe(4 + payload.length)

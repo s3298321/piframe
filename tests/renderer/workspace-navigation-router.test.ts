@@ -534,12 +534,12 @@ describe('WorkspaceNavigationRouter', () => {
     )
 
     const clearResolve = vi.fn()
-    router.clear(clearResolve, 'Vault changed.')
+    router.clear(clearResolve, 'Project changed.')
 
     expect(clearResolve).toHaveBeenCalledTimes(1)
     expect(clearResolve).toHaveBeenCalledWith('req-buffered', {
       ok: false,
-      error: 'Vault changed.'
+      error: 'Project changed.'
     })
   })
 })

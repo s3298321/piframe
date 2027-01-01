@@ -137,7 +137,7 @@ function setNativeInputValue(input: HTMLInputElement, value: string): void {
 }
 
 describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
-  let vaultDir: string
+  let projectDir: string
   let service: CreatorService
   let navigateWorkspace: ReturnType<typeof vi.fn>
 
@@ -150,8 +150,8 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
   const installHostNavigation = () => {
     navigateWorkspace = vi.fn(async () => ({ ok: true, state: { ok: true } }))
     const bridge: HostNavigationBridge = {
-      apiVersion: 1,
-      getVaultPath: () => vaultDir,
+      apiVersion: 2,
+      getProjectPath: () => projectDir,
       navigation: {
         listWorkspaces: () => [],
         getActiveWorkspace: () => null,
@@ -166,10 +166,10 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
   }
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-creator-nav-tool-'))
-    service = new CreatorService(vaultDir, SPEC_DIR)
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-creator-nav-tool-'))
+    service = new CreatorService(projectDir, SPEC_DIR)
     ;(globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE_CREATOR__ = {
-      vaultPath: vaultDir,
+      projectPath: projectDir,
       getActiveView: () => service.getActiveView(),
       runAuthoringTool: (name: string, args: unknown, sig?: AbortSignal) =>
         service.runAuthoringTool(name, args, sig)
@@ -180,13 +180,13 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
     delete (globalThis as Record<string, unknown>).__PIFRAME__
     delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE_CREATOR__
     service.dispose()
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('returns clean host_unavailable error outside piframe desktop', async () => {
     const tool = getNavigateTool()
     const res = await tool.execute('1', { view: 'library' }, undefined, undefined, {
-      cwd: vaultDir
+      cwd: projectDir
     })
     expect(res.isError).toBe(true)
     expect((res.details as { reason?: string }).reason).toBe('host_unavailable')
@@ -201,7 +201,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'library' },
       undefined,
       undefined,
-      { cwd: vaultDir, ui: { piframe: { sessionId: 'sess-123' } } } as never
+      { cwd: projectDir, ui: { piframe: { sessionId: 'sess-123' } } } as never
     )
     expect(res.isError).toBeFalsy()
     expect(navigateWorkspace).toHaveBeenCalledTimes(1)
@@ -253,7 +253,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
     // No active course and no course_id -> error
     service.setActiveView({ kind: 'library' })
     const noCourse = await tool.execute('3', { view: 'overview' }, undefined, undefined, {
-      cwd: vaultDir
+      cwd: projectDir
     })
     expect(noCourse.isError).toBe(true)
     expect(noCourse.content[0]?.text).toMatch(/course_id|active course/i)
@@ -265,7 +265,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'overview', course_id: 'nonexistent-course' },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(missing.isError).toBe(true)
     expect(missing.content[0]?.text).toMatch(/not found/i)
@@ -277,7 +277,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'overview', course_id: courseId },
       undefined,
       undefined,
-      { cwd: vaultDir, ui: { piframe: { sessionId: 'sess-ov' } } } as never
+      { cwd: projectDir, ui: { piframe: { sessionId: 'sess-ov' } } } as never
     )
     expect(overviewOk.isError).toBeFalsy()
     expect(navigateWorkspace).toHaveBeenLastCalledWith(
@@ -297,7 +297,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'editor', ref: modRef, mode: 'ai' },
       undefined,
       undefined,
-      { cwd: vaultDir, ui: { piframe: { sessionId: 'sess-ed' } } } as never
+      { cwd: projectDir, ui: { piframe: { sessionId: 'sess-ed' } } } as never
     )
     expect(defaultEditor.isError).toBeFalsy()
     expect(navigateWorkspace).toHaveBeenLastCalledWith(
@@ -316,7 +316,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'editor', ref: null, mode: 'manual' },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(nullRef.isError).toBeFalsy()
     expect(navigateWorkspace).toHaveBeenLastCalledWith(
@@ -341,7 +341,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'editor', course_id: courseId, mode: 'autopilot' },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(badMode.isError).toBe(true)
     expect(badMode.content[0]?.text).toMatch(/mode/i)
@@ -352,7 +352,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'editor', course_id: courseId, ref: 'unknown-ref-999' },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(badRef.isError).toBe(true)
     expect(badRef.content[0]?.text).toBe(
@@ -372,7 +372,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'overview', course_id: courseId },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(res.isError).toBe(true)
     expect(res.content[0]?.text).toMatch(/editor/i)
@@ -386,7 +386,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
 
     const courseId = 'disk-course-1'
     const dir = path.join(
-      vaultDir,
+      projectDir,
       '.pi/piframe-extension-data/piframe-opencourse/courses',
       courseId
     )
@@ -409,7 +409,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'editor', course_id: courseId, ref: 'missing-ref' },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(bad.isError).toBe(true)
     expect(bad.content[0]?.text).toBe(
@@ -422,7 +422,7 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
       { view: 'editor', course_id: courseId, ref: LESSON_1_ID, mode: 'manual' },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(good.isError).toBeFalsy()
     expect(navigateWorkspace).toHaveBeenCalledTimes(1)
@@ -548,7 +548,7 @@ describe('piframe-opencourse-creator renderer: CreatorApp navigation & dirty-dra
       kind: 'workspace',
       extensionId: 'piframe-opencourse-creator',
       workspaceId: 'opencourse-creator',
-      vaultPath: '/tmp/vault',
+      projectPath: '/tmp/project',
       theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
       textScale: 1,
       rpc: {
@@ -597,7 +597,7 @@ describe('piframe-opencourse-creator renderer: CreatorApp navigation & dirty-dra
   it('cleanly navigates library -> overview -> editor with initialSelected, expanded parent, and initialMode', async () => {
     // Pre-seed collapsed parent module & manual mode in localStorage to verify cold-open overrides
     window.localStorage.setItem(
-      'piframe-creator:/tmp/vault:course-1:editor',
+      'piframe-creator:/tmp/project:course-1:editor',
       JSON.stringify({ mode: 'manual', selected: MOD_1_ID, collapsed: [MOD_1_ID] })
     )
 
@@ -634,7 +634,7 @@ describe('piframe-opencourse-creator renderer: CreatorApp navigation & dirty-dra
 
   it('honors ref: null on cold open even when localStorage has a previously selected element', async () => {
     window.localStorage.setItem(
-      'piframe-creator:/tmp/vault:course-1:editor',
+      'piframe-creator:/tmp/project:course-1:editor',
       JSON.stringify({ mode: 'manual', selected: LESSON_1_ID, collapsed: [] })
     )
 
@@ -657,7 +657,7 @@ describe('piframe-opencourse-creator renderer: CreatorApp navigation & dirty-dra
 
   it('normalizes a cold-open block ref to its parent lesson, expands parent module, and activates the block element', async () => {
     window.localStorage.setItem(
-      'piframe-creator:/tmp/vault:course-1:editor',
+      'piframe-creator:/tmp/project:course-1:editor',
       JSON.stringify({ mode: 'manual', selected: null, collapsed: [MOD_1_ID] })
     )
 
@@ -762,7 +762,7 @@ describe('piframe-opencourse-creator renderer: CreatorApp navigation & dirty-dra
   it('allows same-course dirty navigation (updating ref and mode live without losing edits) and rejects unknown refs', async () => {
     // Collapse MOD_1_ID initially so we verify live selectElement expands collapsed parent
     window.localStorage.setItem(
-      'piframe-creator:/tmp/vault:course-1:editor',
+      'piframe-creator:/tmp/project:course-1:editor',
       JSON.stringify({ mode: 'manual', selected: null, collapsed: [MOD_1_ID] })
     )
 

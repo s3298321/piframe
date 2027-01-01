@@ -140,15 +140,15 @@ describe('existing Python environment discovery & validation (NO bundled Python)
   })
 
   it.skipIf(!SYSTEM_PYTHON)(
-    'validates an existing Python 3 interpreter and discovers vault venvs + custom paths',
+    'validates an existing Python 3 interpreter and discovers project venvs + custom paths',
     async () => {
       const validated = await validatePythonInterpreter(SYSTEM_PYTHON!)
       expect(validated.status).toBe('ready')
       expect(validated.pythonVersion).toMatch(/^3\.\d+\.\d+/)
 
-      // Create a vault with a simulated existing .venv directory (pyvenv.cfg + symlink to existing Python 3)
-      const vault = makeTempDir('pnb-vault-discover-')
-      const venvDir = path.join(vault, '.venv')
+      // Create a project with a simulated existing .venv directory (pyvenv.cfg + symlink to existing Python 3)
+      const project = makeTempDir('pnb-project-discover-')
+      const venvDir = path.join(project, '.venv')
       mkdirSync(path.join(venvDir, 'bin'), { recursive: true })
       writeFileSync(
         path.join(venvDir, 'pyvenv.cfg'),
@@ -157,17 +157,17 @@ describe('existing Python environment discovery & validation (NO bundled Python)
       symlinkSync(SYSTEM_PYTHON!, path.join(venvDir, 'bin', 'python3'))
 
       const discovered = await discoverPythonEnvironments({
-        vaultPath: vault,
+        projectPath: project,
         customEnvs: [{ pythonPath: SYSTEM_PYTHON!, label: 'My Custom Py' }],
         skipSystemScan: true
       })
 
-      const vaultVenv = discovered.find((e) => e.pythonPath.includes(path.join('.venv', 'bin', 'python3')))
-      expect(vaultVenv).toBeDefined()
-      expect(vaultVenv?.status).toBe('ready')
-      expect(vaultVenv?.isVenv).toBe(true)
-      expect(vaultVenv?.kind).toBe('venv')
-      expect(vaultVenv?.name).toContain('.venv')
+      const projectVenv = discovered.find((e) => e.pythonPath.includes(path.join('.venv', 'bin', 'python3')))
+      expect(projectVenv).toBeDefined()
+      expect(projectVenv?.status).toBe('ready')
+      expect(projectVenv?.isVenv).toBe(true)
+      expect(projectVenv?.kind).toBe('venv')
+      expect(projectVenv?.name).toContain('.venv')
 
       const customEntry = discovered.find((e) => e.isCustom && e.name === 'My Custom Py')
       expect(customEntry).toBeDefined()
@@ -175,37 +175,37 @@ describe('existing Python environment discovery & validation (NO bundled Python)
     }
   )
 
-  it('persists per-notebook and vault-default selections atomically in <vault>/.piframe/extension-settings/piframe-notebook.json with portable vault-relative paths', () => {
-    const vault = makeTempDir('pnb-store-')
-    const store = new NotebookEnvStore(vault)
+  it('persists per-notebook and project-default selections atomically in <project>/.piframe/extension-settings/piframe-notebook.json with portable project-relative paths', () => {
+    const project = makeTempDir('pnb-store-')
+    const store = new NotebookEnvStore(project)
 
     expect(store.getNotebookPython('notes/a.ipynb')).toEqual({
       pythonPath: null,
       source: 'none'
     })
 
-    // In-vault interpreter is stored as a portable vault-relative path and resolved on load
-    const inVaultPy = path.join(vault, '.venv', 'bin', 'python3')
-    store.upsertCustomEnv(inVaultPy, 'Vault Venv')
-    store.setNotebookPython('notes/a.ipynb', inVaultPy)
+    // In-project interpreter is stored as a portable project-relative path and resolved on load
+    const inProjectPy = path.join(project, '.venv', 'bin', 'python3')
+    store.upsertCustomEnv(inProjectPy, 'Project Venv')
+    store.setNotebookPython('notes/a.ipynb', inProjectPy)
 
-    const diskPath = getNotebookEnvConfigPath(vault)
+    const diskPath = getNotebookEnvConfigPath(project)
     expect(diskPath).toBe(
-      path.join(vault, '.piframe', 'extension-settings', 'piframe-notebook.json')
+      path.join(project, '.piframe', 'extension-settings', 'piframe-notebook.json')
     )
     expect(existsSync(diskPath)).toBe(true)
-    const rawInVault = JSON.parse(readFileSync(diskPath, 'utf-8')) as {
+    const rawInProject = JSON.parse(readFileSync(diskPath, 'utf-8')) as {
       defaultPythonPath: string | null
       notebooks: Record<string, string>
       customEnvs: Array<{ pythonPath: string; label?: string }>
     }
-    expect(rawInVault.defaultPythonPath).toBe('.venv/bin/python3')
-    expect(rawInVault.notebooks['notes/a.ipynb']).toBe('.venv/bin/python3')
-    expect(rawInVault.customEnvs[0]?.pythonPath).toBe('.venv/bin/python3')
+    expect(rawInProject.defaultPythonPath).toBe('.venv/bin/python3')
+    expect(rawInProject.notebooks['notes/a.ipynb']).toBe('.venv/bin/python3')
+    expect(rawInProject.customEnvs[0]?.pythonPath).toBe('.venv/bin/python3')
 
-    // Loading resolves relative path back to absolute inside vault
+    // Loading resolves relative path back to absolute inside project
     expect(store.getNotebookPython('notes/a.ipynb')).toEqual({
-      pythonPath: path.resolve(inVaultPy),
+      pythonPath: path.resolve(inProjectPy),
       source: 'notebook'
     })
 
@@ -220,10 +220,10 @@ describe('existing Python environment discovery & validation (NO bundled Python)
     expect(raw.defaultPythonPath).toBe('/custom/bin/python3')
     expect(raw.notebooks['notes/a.ipynb']).toBe('/custom/bin/python3')
 
-    // Another notebook falls back to vault default
+    // Another notebook falls back to project default
     expect(store.getNotebookPython('notes/b.ipynb')).toEqual({
       pythonPath: '/custom/bin/python3',
-      source: 'vault'
+      source: 'project'
     })
 
     // Notebook-specific override

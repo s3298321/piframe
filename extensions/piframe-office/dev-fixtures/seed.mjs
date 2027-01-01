@@ -299,9 +299,9 @@ function createSampleXlsxBuffer() {
   ])
 }
 
-export async function seed({ vaultDir }) {
-  const docsDir = path.join(vaultDir, 'documents')
-  const sheetsDir = path.join(vaultDir, 'spreadsheets')
+export async function seed({ projectDir }) {
+  const docsDir = path.join(projectDir, 'documents')
+  const sheetsDir = path.join(projectDir, 'spreadsheets')
   mkdirSync(docsDir, { recursive: true })
   mkdirSync(sheetsDir, { recursive: true })
 

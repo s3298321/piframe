@@ -4,7 +4,7 @@
  *   1. `PI_CODING_AGENT_SESSION_DIR` environment variable (with `~` expanded)
  *      Note: macOS GUI launches do not inherit shell environment variables, so this
  *      env var only applies when piframe is launched from a terminal.
- *   2. Per-vault `SettingsManager.getSessionDir()` (`~/.pi/agent/settings.json` ← trusted `<vault>/.pi/settings.json`)
+ *   2. Per-project `SettingsManager.getSessionDir()` (`~/.pi/agent/settings.json` ← trusted `<project>/.pi/settings.json`)
  *   3. Pi's default session directory (`<agentDir>/sessions/<encoded-cwd>/`) obtained via Pi's `SessionManager`
  */
 
@@ -24,7 +24,7 @@ export interface ResolvedSessionDir {
   source: 'env' | 'settings' | 'default'
 }
 
-export interface ResolveVaultSessionsDirOptions {
+export interface ResolveProjectSessionsDirOptions {
   agentDir?: string
   settingsManager?: Pick<SettingsManager, 'getSessionDir'>
   env?: NodeJS.ProcessEnv
@@ -80,15 +80,15 @@ export function getPiDefaultSessionDir(cwd: string, agentDir?: string): string {
 }
 
 /**
- * Resolves the session directory for `vaultPath`:
+ * Resolves the session directory for `projectPath`:
  *   `PI_CODING_AGENT_SESSION_DIR` → `settingsManager.getSessionDir()` → Pi default session dir.
  */
-export function resolveVaultSessionsDir(
-  vaultPath: string,
-  options?: ResolveVaultSessionsDirOptions
+export function resolveProjectSessionsDir(
+  projectPath: string,
+  options?: ResolveProjectSessionsDirOptions
 ): ResolvedSessionDir {
   const resolvedAgentDir = resolvePiAgentDir(options?.agentDir)
-  const defaultDir = getPiDefaultSessionDir(vaultPath, resolvedAgentDir)
+  const defaultDir = getPiDefaultSessionDir(projectPath, resolvedAgentDir)
   const env = options?.env ?? process.env
 
   const rawEnvDir = env[PI_SESSION_DIR_ENV]?.trim()

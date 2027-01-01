@@ -44,7 +44,7 @@ interface CourseNotebookSession {
 }
 
 export class NotebookService {
-  private readonly vaultPath: string
+  private readonly projectPath: string
   private readonly workerPath: string
   private readonly courses: CourseService
   private readonly envStore: OpenCourseEnvStore
@@ -52,13 +52,13 @@ export class NotebookService {
   private readonly sessions = new Map<string, CourseNotebookSession>()
 
   constructor(options: {
-    vaultPath: string
+    projectPath: string
     workerPath: string
     courses: CourseService
     envStore: OpenCourseEnvStore
     onEvent: (event: NotebookEvent) => void
   }) {
-    this.vaultPath = options.vaultPath
+    this.projectPath = options.projectPath
     this.workerPath = options.workerPath
     this.courses = options.courses
     this.envStore = options.envStore
@@ -85,7 +85,7 @@ export class NotebookService {
     const environment = await validatePythonInterpreter(raw.pythonPath, {
       labelHint: custom?.label,
       isCustom: Boolean(custom),
-      vaultPath: this.vaultPath
+      projectPath: this.projectPath
     })
     return { pythonPath: raw.pythonPath, source: raw.source, environment }
   }
@@ -120,7 +120,7 @@ export class NotebookService {
   getNotebook(courseId: string): NotebookDocument {
     const course = this.courses.getFullCourse(courseId)
     if (!course) throw new Error('Course not found.')
-    const docPath = courseNotebookDocPath(this.vaultPath, courseId)
+    const docPath = courseNotebookDocPath(this.projectPath, courseId)
     const existing = readJsonFile<NotebookDocument>(docPath)
     if (existing && Array.isArray(existing.cells)) {
       let changed = false
@@ -159,7 +159,7 @@ export class NotebookService {
       }
     }
 
-    const docPath = courseNotebookDocPath(this.vaultPath, courseId)
+    const docPath = courseNotebookDocPath(this.projectPath, courseId)
     const current = this.getNotebook(courseId)
     if (current.revision !== revision) {
       return { ok: false, document: current }
@@ -188,7 +188,7 @@ export class NotebookService {
     if (session.runningCellId) {
       throw new Error('Stop the running cell before clearing outputs.')
     }
-    const docPath = courseNotebookDocPath(this.vaultPath, courseId)
+    const docPath = courseNotebookDocPath(this.projectPath, courseId)
     const current = this.getNotebook(courseId)
     const nextDoc: NotebookDocument = {
       ...current,
@@ -208,7 +208,7 @@ export class NotebookService {
     if (session.runningCellId === cellId) {
       throw new Error('Stop this cell before clearing its output.')
     }
-    const docPath = courseNotebookDocPath(this.vaultPath, courseId)
+    const docPath = courseNotebookDocPath(this.projectPath, courseId)
     const current = this.getNotebook(courseId)
     const nextDoc: NotebookDocument = {
       ...current,
@@ -229,7 +229,7 @@ export class NotebookService {
     cellId: string,
     execution: CellExecution
   ): NotebookDocument {
-    const docPath = courseNotebookDocPath(this.vaultPath, courseId)
+    const docPath = courseNotebookDocPath(this.projectPath, courseId)
     const current = this.getNotebook(courseId)
     const nextDoc: NotebookDocument = {
       ...current,
@@ -256,7 +256,7 @@ export class NotebookService {
           : 'stopped'
 
     return {
-      enabled: Boolean(course?.hasNotebook || existsSync(courseNotebookDocPath(this.vaultPath, courseId))),
+      enabled: Boolean(course?.hasNotebook || existsSync(courseNotebookDocPath(this.projectPath, courseId))),
       envReady,
       envPath: selection.pythonPath,
       envLabel: selection.environment
@@ -282,7 +282,7 @@ export class NotebookService {
   }
 
   private spawnKernel(session: CourseNotebookSession, env: PythonEnvironment): PythonKernel {
-    const workDir = path.join(courseNotebookDir(this.vaultPath, session.courseId), 'work')
+    const workDir = path.join(courseNotebookDir(this.projectPath, session.courseId), 'work')
     mkdirSync(workDir, { recursive: true })
     const kernel = new PythonKernel({
       pythonPath: env.pythonPath,
@@ -400,7 +400,7 @@ export class NotebookService {
     }
 
     const cwd = path.join(
-      courseNotebookDir(this.vaultPath, target.courseId),
+      courseNotebookDir(this.projectPath, target.courseId),
       'lesson-cells',
       assertSafeSegment(target.cellId, 'cell id')
     )

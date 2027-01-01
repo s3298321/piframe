@@ -76,7 +76,7 @@ function makeStubContext(
     itemId: item.id,
     windowId: 1,
     isMainWindow,
-    vaultPath: '/tmp/vault',
+    projectPath: '/tmp/project',
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     rpc: {
       call: (async () => undefined) as TitleBarItemExtensionContext['rpc']['call'],
@@ -203,7 +203,7 @@ describe('TitleBar extension items', () => {
       await act(async () => {
         root.render(
           <TitleBar
-            vault={{ path: '/tmp/vault', name: 'Vault', lastOpenedAt: 0 }}
+            project={{ path: '/tmp/project', name: 'Project', lastOpenedAt: 0 }}
             activeTitle="OpenCourse"
             chatOpen={false}
             onToggleChat={() => {}}
@@ -273,8 +273,8 @@ describe('TitleBar extension items', () => {
     await act(async () => {
       root.render(
         <TitleBar
-          vault={{ path: '/tmp/vault', name: 'Vault', lastOpenedAt: 0 }}
-          activeTitle="Vault"
+          project={{ path: '/tmp/project', name: 'Project', lastOpenedAt: 0 }}
+          activeTitle="Project"
           chatOpen={false}
           onToggleChat={() => {}}
           titleBarItems={[brokenItem, healthyItem]}

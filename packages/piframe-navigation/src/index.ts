@@ -22,6 +22,7 @@ export type {
 export {
   getHostNavigationBridge,
   navigateWorkspace,
+  resolveHostNavigation,
   resolveSessionId,
   unavailableNavigationResult
 } from './bridge.js'

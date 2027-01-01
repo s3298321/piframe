@@ -19,7 +19,7 @@ export interface WindowSurfaceOptions {
 /**
  * Computes native window surface options.
  * The welcome window stays solid-opaque so macOS vibrancy/appearance updates
- * while opening a vault cannot flash the little window transparent.
+ * while opening a project cannot flash the little window transparent.
  */
 export function resolveWindowSurfaceOptions(input: WindowSurfaceInput): WindowSurfaceOptions {
   if (input.platform === 'darwin' && input.mode === 'workspace' && !input.reducedTransparency) {

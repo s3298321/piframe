@@ -20,8 +20,8 @@ import {
   sortAutoFilterByColumn,
   toggleAutoFilter
 } from '../../src/core/spreadsheet'
-import { readXlsxWorkbook } from '../../src/main/vault/office/xlsx/reader'
-import { writeXlsxWorkbook } from '../../src/main/vault/office/xlsx/writer'
+import { readXlsxWorkbook } from '../../src/main/project/office/xlsx/reader'
+import { writeXlsxWorkbook } from '../../src/main/project/office/xlsx/writer'
 import type { SpreadsheetWorkbookData } from '../../src/shared/types'
 
 function buildSampleWorkbook(): SpreadsheetWorkbookData {

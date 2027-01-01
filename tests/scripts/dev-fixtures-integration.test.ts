@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 describe('full repo dev environment end-to-end scaffold', () => {
-  it('registers all 15 repo extensions, seeds all fixtures & Pi sessions, persists edits, and publishes dev-fixtures for example vaults', async () => {
+  it('registers all 13 repo extensions, seeds all fixtures & Pi sessions, persists edits, and publishes dev-fixtures for example projects', async () => {
     const devTarget = path.join(mkdtempSync(path.join(tmpdir(), 'piframe-e2e-dev-')), 'env')
     tempDirs.push(path.dirname(devTarget))
 
@@ -23,7 +23,7 @@ describe('full repo dev environment end-to-end scaffold', () => {
     })
 
     expect(envResult.created).toBe(true)
-    expect(envResult.extensions).toHaveLength(15)
+    expect(envResult.extensions).toHaveLength(13)
     expect(envResult.extensions).toContain('piframe-ask-questions')
     expect(envResult.extensions).toContain('piframe-calendar')
     expect(envResult.extensions).toContain('piframe-email')
@@ -34,15 +34,15 @@ describe('full repo dev environment end-to-end scaffold', () => {
     const piSettings = JSON.parse(
       readFileSync(path.join(envResult.piAgentDir, 'settings.json'), 'utf8')
     ) as { packages: string[] }
-    expect(piSettings.packages).toHaveLength(15)
+    expect(piSettings.packages).toHaveLength(13)
 
-    // Pre-trusted vault and blank auth/models
-    expect(new ProjectTrustStore(envResult.piAgentDir).get(envResult.vaultDir)).toBe(true)
+    // Pre-trusted project and blank auth/models
+    expect(new ProjectTrustStore(envResult.piAgentDir).get(envResult.projectDir)).toBe(true)
     expect(existsSync(path.join(envResult.piAgentDir, 'auth.json'))).toBe(false)
     expect(existsSync(path.join(envResult.piAgentDir, 'models.json'))).toBe(false)
 
-    // Expected vault fixtures from static + dynamic extensions
-    const expectedVaultPaths = [
+    // Expected project fixtures from static + dynamic extensions
+    const expectedProjectPaths = [
       'Welcome.md',
       'notes/architecture-notes.md',
       '.assets/architecture-flow.sketch.svg',
@@ -60,16 +60,12 @@ describe('full repo dev environment end-to-end scaffold', () => {
       'documents/project-brief.docx',
       'spreadsheets/budget-tracker.xlsx',
       'documents/sample-spec.pdf',
-      '.piflock-vault',
-      'private/.pifprivate',
-      'private/secret-notes.md.pifenc',
       '.pi/piframe-extension-data/piframe-calendar/calendars.json',
-      '.pi/piframe-extension-data/piframe-organizer/purposes/Build Local Tools--p-local.json',
       '.pi/piframe-extension-data/piframe-opencourse/courses/10000001-0000-4000-8000-000000000001/document.json',
       '.pi/piframe-extension-data/piframe-opencourse/courses/20000001-0000-4000-8000-000000000001/document.json'
     ]
-    for (const rel of expectedVaultPaths) {
-      expect(existsSync(path.join(envResult.vaultDir, rel)), `missing vault fixture: ${rel}`).toBe(
+    for (const rel of expectedProjectPaths) {
+      expect(existsSync(path.join(envResult.projectDir, rel)), `missing project fixture: ${rel}`).toBe(
         true
       )
     }
@@ -78,21 +74,21 @@ describe('full repo dev environment end-to-end scaffold', () => {
     expect(envResult.seededSessions.length).toBeGreaterThanOrEqual(2)
     for (const sessionFile of envResult.seededSessions) {
       const sm = SessionManager.open(sessionFile)
-      expect(sm.getHeader()?.cwd).toBe(envResult.vaultDir)
+      expect(sm.getHeader()?.cwd).toBe(envResult.projectDir)
       expect(sm.getSessionName()).toBeTruthy()
     }
 
     // Re-running reuses and preserves user files
-    writeFileSync(path.join(envResult.vaultDir, 'user-note.md'), 'persisted\n', 'utf8')
+    writeFileSync(path.join(envResult.projectDir, 'user-note.md'), 'persisted\n', 'utf8')
     const second = await ensureDevEnvironment({
       repoRoot: REPO_ROOT,
       env: { PIFRAME_DEV_DIR: devTarget }
     })
     expect(second.created).toBe(false)
-    expect(readFileSync(path.join(second.vaultDir, 'user-note.md'), 'utf8')).toBe('persisted\n')
+    expect(readFileSync(path.join(second.projectDir, 'user-note.md'), 'utf8')).toBe('persisted\n')
 
     // Publish hygiene: every extension declares an explicit "files" allowlist, and extensions
-    // that provide dev-fixtures/ include them so onboarding's Example Vault can seed samples.
+    // that provide dev-fixtures/ include them so onboarding's Example Project can seed samples.
     for (const ext of discoverRepoExtensions(REPO_ROOT)) {
       const files = Array.isArray(ext.pkg.files) ? (ext.pkg.files as string[]) : []
       expect(files.length, `${ext.id} should declare an explicit files allowlist`).toBeGreaterThan(0)

@@ -22,7 +22,7 @@ import type {
   ThemeState
 } from '@shared/types'
 import { Button, IconButton } from '@piframe/ui/react'
-import { highlightCodeBlocks, quoteSelectionText, renderMarkdown, resolveVaultFileHref } from '../../core'
+import { highlightCodeBlocks, quoteSelectionText, renderMarkdown, resolveProjectFileHref } from '../../core'
 import ActionButton, { Icon } from '../components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from '../components/ConfirmDialog'
 import Menu, { type MenuItem } from '../components/Menu'
@@ -57,7 +57,7 @@ import { useDictation } from '../dictation/useDictation'
 import { useVoiceSession, type VoiceLiveTurn } from '../voice/useVoiceSession'
 
 export interface SideChatPanelProps {
-  vaultPath: string
+  projectPath: string
   visible: boolean
   width: number
   expanded?: boolean
@@ -78,7 +78,7 @@ export interface SideChatPanelProps {
   onWidthChange: (width: number) => void
   onSessionsWidthChange?: (width: number) => void
   onOpenSettings: (tab?: SettingsTab) => void
-  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
+  onOpenProjectFile?: (relPath: string) => void | Promise<boolean | void>
 }
 
 const MIN_WIDTH = 320
@@ -321,8 +321,8 @@ function ComposerAttachments({
         const unsupported = isImage && !supportsImages
         const subText = unsupported
           ? 'Unsupported by model'
-          : att.kind === 'file' && att.source === 'vault'
-            ? `${formatAttachmentSize(att.size)} · Vault`
+          : att.kind === 'file' && att.source === 'project'
+            ? `${formatAttachmentSize(att.size)} · Project`
             : formatAttachmentSize(att.size)
         const tooltip =
           att.kind === 'file' && att.filePath
@@ -364,11 +364,11 @@ function ComposerAttachments({
 function MessageAttachments({
   attachments,
   onOpenImage,
-  onOpenVaultFile
+  onOpenProjectFile
 }: {
   attachments: ChatAttachment[]
   onOpenImage: (attachment: ChatAttachment) => void
-  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
+  onOpenProjectFile?: (relPath: string) => void | Promise<boolean | void>
 }): JSX.Element | null {
   if (attachments.length === 0) return null
   return (
@@ -389,18 +389,18 @@ function MessageAttachments({
           )
         }
         const isMissing = Boolean(att.missing)
-        const isVault = att.source === 'vault'
+        const isProject = att.source === 'project'
         const metaParts: string[] = []
         if (isMissing) {
           metaParts.push('Cleaned up')
         } else {
           if (att.size > 0) metaParts.push(formatAttachmentSize(att.size))
-          if (isVault) metaParts.push('Vault')
+          if (isProject) metaParts.push('Project')
         }
         const subText = metaParts.join(' · ')
         const tooltip = isMissing
           ? `${att.name} (Cleaned up from disk)`
-          : isVault
+          : isProject
             ? `Open ${att.filePath ?? att.name}`
             : `Reveal ${att.name}`
         return (
@@ -413,8 +413,8 @@ function MessageAttachments({
             aria-label={isMissing ? `${att.name} (Cleaned up)` : tooltip}
             onClick={() => {
               if (isMissing || !att.filePath) return
-              if (isVault) {
-                void onOpenVaultFile?.(att.filePath)
+              if (isProject) {
+                void onOpenProjectFile?.(att.filePath)
               } else {
                 void window.piframe?.pi?.revealAttachment?.(att.filePath).catch(() => undefined)
               }
@@ -436,15 +436,15 @@ function MessageAttachments({
 
 const AssistantMarkdown = memo(function AssistantMarkdown({
   source,
-  vaultPath,
-  onOpenVaultFile
+  projectPath,
+  onOpenProjectFile
 }: {
   source: string
-  vaultPath?: string
-  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
+  projectPath?: string
+  onOpenProjectFile?: (relPath: string) => void | Promise<boolean | void>
 }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
-  const html = useMemo(() => renderMarkdown(source, { vaultPath }), [source, vaultPath])
+  const html = useMemo(() => renderMarkdown(source, { projectPath }), [source, projectPath])
 
   useEffect(() => {
     const el = ref.current
@@ -466,10 +466,10 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
           void window.piframe.app.openExternal(href)
           return
         }
-        if (!onOpenVaultFile || !vaultPath) return
-        const relPath = resolveVaultFileHref(href, vaultPath)
+        if (!onOpenProjectFile || !projectPath) return
+        const relPath = resolveProjectFileHref(href, projectPath)
         if (relPath) {
-          void onOpenVaultFile(relPath)
+          void onOpenProjectFile(relPath)
         }
       }}
     />
@@ -718,16 +718,16 @@ function ThinkingBlock({
   streaming = false,
   expandedOverride,
   onToggleExpanded,
-  vaultPath,
-  onOpenVaultFile
+  projectPath,
+  onOpenProjectFile
 }: {
   thinking: string
   durationMs?: number
   streaming?: boolean
   expandedOverride?: boolean
   onToggleExpanded?: (nextExpanded: boolean) => void
-  vaultPath?: string
-  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
+  projectPath?: string
+  onOpenProjectFile?: (relPath: string) => void | Promise<boolean | void>
 }): JSX.Element | null {
   const trimmed = thinking.trim()
   const [localExpanded, setLocalExpanded] = useState(
@@ -796,8 +796,8 @@ function ThinkingBlock({
         >
           <AssistantMarkdown
             source={trimmed}
-            vaultPath={vaultPath}
-            onOpenVaultFile={onOpenVaultFile}
+            projectPath={projectPath}
+            onOpenProjectFile={onOpenProjectFile}
           />
         </div>
       )}
@@ -986,7 +986,7 @@ const ChatTurn = memo(function ChatTurn({
   thinkingExpanded,
   onToggleThinking,
   sessionId,
-  vaultPath,
+  projectPath,
   providerLabel,
   fresh,
   pendingToolCallId,
@@ -994,7 +994,7 @@ const ChatTurn = memo(function ChatTurn({
   themeState,
   moduleLoader,
   onOpenImage,
-  onOpenVaultFile
+  onOpenProjectFile
 }: {
   message: PiChatMessage
   tools?: PiToolActivity[]
@@ -1003,7 +1003,7 @@ const ChatTurn = memo(function ChatTurn({
   thinkingExpanded?: boolean
   onToggleThinking?: (nextExpanded: boolean) => void
   sessionId: string | null
-  vaultPath: string
+  projectPath: string
   providerLabel?: string
   fresh: boolean
   pendingToolCallId?: string
@@ -1011,7 +1011,7 @@ const ChatTurn = memo(function ChatTurn({
   themeState?: ThemeState
   moduleLoader?: ExtensionModuleLoader
   onOpenImage: (attachment: ChatAttachment) => void
-  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
+  onOpenProjectFile?: (relPath: string) => void | Promise<boolean | void>
 }): JSX.Element | null {
   if (message.role === 'toolResult') return null
 
@@ -1026,7 +1026,7 @@ const ChatTurn = memo(function ChatTurn({
             <MessageAttachments
               attachments={message.attachments!}
               onOpenImage={onOpenImage}
-              onOpenVaultFile={onOpenVaultFile}
+              onOpenProjectFile={onOpenProjectFile}
             />
           )}
           {hasText && <div className="chat-body">{message.text}</div>}
@@ -1081,8 +1081,8 @@ const ChatTurn = memo(function ChatTurn({
           )}
           <AssistantMarkdown
             source={message.text}
-            vaultPath={vaultPath}
-            onOpenVaultFile={onOpenVaultFile}
+            projectPath={projectPath}
+            onOpenProjectFile={onOpenProjectFile}
           />
         </div>
         <MessageMeta message={message} />
@@ -1121,8 +1121,8 @@ const ChatTurn = memo(function ChatTurn({
           durationMs={thinkingDurationMs ?? message.thinkingDurationMs}
           expandedOverride={thinkingExpanded}
           onToggleExpanded={onToggleThinking}
-          vaultPath={vaultPath}
-          onOpenVaultFile={onOpenVaultFile}
+          projectPath={projectPath}
+          onOpenProjectFile={onOpenProjectFile}
         />
       )}
       {customToolBlocks.map(({ tool, block }) => {
@@ -1156,8 +1156,8 @@ const ChatTurn = memo(function ChatTurn({
         <div className="chat-answer" data-ask="answer">
           <AssistantMarkdown
             source={message.text}
-            vaultPath={vaultPath}
-            onOpenVaultFile={onOpenVaultFile}
+            projectPath={projectPath}
+            onOpenProjectFile={onOpenProjectFile}
           />
         </div>
       )}
@@ -1181,13 +1181,13 @@ const ChatTurn = memo(function ChatTurn({
 export function VoiceTurnView({
   turn,
   thinking,
-  vaultPath,
-  onOpenVaultFile
+  projectPath,
+  onOpenProjectFile
 }: {
   turn: VoiceLiveTurn
   thinking: boolean
-  vaultPath?: string
-  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
+  projectPath?: string
+  onOpenProjectFile?: (relPath: string) => void | Promise<boolean | void>
 }): JSX.Element | null {
   const userText = turn.userText.trim()
   const preambleText = turn.preambleText.trim()
@@ -1220,8 +1220,8 @@ export function VoiceTurnView({
               <div className="chat-answer">
                 <AssistantMarkdown
                   source={assistantText}
-                  vaultPath={vaultPath}
-                  onOpenVaultFile={onOpenVaultFile}
+                  projectPath={projectPath}
+                  onOpenProjectFile={onOpenProjectFile}
                 />
               </div>
             ) : (
@@ -1251,7 +1251,7 @@ interface AnswerOffer {
 type SideChatView = 'chat' | 'sessions'
 
 export default function SideChatPanel({
-  vaultPath,
+  projectPath,
   visible,
   width,
   expanded = false,
@@ -1272,9 +1272,9 @@ export default function SideChatPanel({
   onWidthChange,
   onSessionsWidthChange,
   onOpenSettings,
-  onOpenVaultFile
+  onOpenProjectFile
 }: SideChatPanelProps): JSX.Element {
-  const storageKey = `piframe:composer:${vaultPath}`
+  const storageKey = `piframe:composer:${projectPath}`
   const [draft, setDraft] = useComposerDraft(chat.activeId, storageKey, chat.lastMaterialized)
   const [view, setView] = useState<SideChatView>('chat')
   const [confirmDelete, setConfirmDelete] = useState<PiSessionSummary | null>(null)
@@ -1326,7 +1326,7 @@ export default function SideChatPanel({
     setMediaNotice(null)
     setDragActive(false)
     dragDepthRef.current = 0
-  }, [vaultPath])
+  }, [projectPath])
 
   useEffect(() => {
     if (!lightboxImage) return
@@ -1677,7 +1677,7 @@ export default function SideChatPanel({
   const voice = useVoiceSession({
     activeId: chat.activeId,
     visible: visible && view === 'chat',
-    vaultPath,
+    projectPath,
     chatStreaming: answering,
     voiceProviders: chat.voiceProviders,
     voiceProvider,
@@ -2006,11 +2006,11 @@ export default function SideChatPanel({
     [chat.activeId, appendStagedMedia]
   )
 
-  const stageVaultEntry = useCallback(
+  const stageProjectEntry = useCallback(
     async (relPath: string): Promise<void> => {
       const sessionKey = chat.activeId
       if (!sessionKey || !relPath.trim()) return
-      const stager = window.piframe?.pi?.stageVaultMedia
+      const stager = window.piframe?.pi?.stageProjectMedia
       if (typeof stager !== 'function') return
       setStagingMedia(true)
       setMediaNotice(null)
@@ -2109,12 +2109,12 @@ export default function SideChatPanel({
         void stageFiles(files)
         return
       }
-      const vaultRelPath = event.dataTransfer?.getData('text/x-piframe-entry') ?? ''
-      if (vaultRelPath) {
-        void stageVaultEntry(vaultRelPath)
+      const projectRelPath = event.dataTransfer?.getData('text/x-piframe-entry') ?? ''
+      if (projectRelPath) {
+        void stageProjectEntry(projectRelPath)
       }
     },
-    [canAcceptMediaDrop, stageFiles, stageVaultEntry]
+    [canAcceptMediaDrop, stageFiles, stageProjectEntry]
   )
 
   const handleComposerPaste = useCallback(
@@ -2626,16 +2626,16 @@ export default function SideChatPanel({
           {trustPending && !chat.loading && (
             <div className="sidechat-note" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.55rem' }}>
               <div>
-                <strong>Trust this vault&apos;s .pi/ configuration?</strong>
+                <strong>Trust this project&apos;s .pi/ configuration?</strong>
                 <p className="meta" style={{ margin: '0.25rem 0 0' }}>
-                  Detected project resources: {chat.piEnvironment.trust.detectedPaths.join(', ')}. Trusting allows pi to load local settings, packages, and extensions in this vault.
+                  Detected project resources: {chat.piEnvironment.trust.detectedPaths.join(', ')}. Trusting allows pi to load local settings, packages, and extensions in this project.
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                <ActionButton icon="check" onClick={() => void chat.setVaultTrust('approved')}>
+                <ActionButton icon="check" onClick={() => void chat.setProjectTrust('approved')}>
                   Trust .pi/ config
                 </ActionButton>
-                <ActionButton icon="close" className="secondary" onClick={() => void chat.setVaultTrust('denied')}>
+                <ActionButton icon="close" className="secondary" onClick={() => void chat.setProjectTrust('denied')}>
                   Ignore .pi/ config
                 </ActionButton>
               </div>
@@ -2661,7 +2661,7 @@ export default function SideChatPanel({
           <div ref={content} className="sidechat-scroll-inner">
             {chat.messages.length === 0 && chat.streamingText === null && piReady && (
               <div className="sidechat-empty">
-                <p>Work in this Vault with the Pi agent harness.</p>
+                <p>Work in this Project with the Pi agent harness.</p>
                 <p className="meta">
                   Sessions, logins, models, and extensions share <code>~/.pi/agent/</code> directory with the pi CLI.
                 </p>
@@ -2680,7 +2680,7 @@ export default function SideChatPanel({
                   thinkingExpanded={thinkingExpandedBySlot[slotKey]}
                   onToggleThinking={(next) => setThinkingSlotExpanded(slotKey, next)}
                   sessionId={chat.activeId}
-                  vaultPath={vaultPath}
+                  projectPath={projectPath}
                   providerLabel={turn.message.provider}
                   fresh={settled?.id === chat.activeId && turn.messageIndex >= settled.count}
                   pendingToolCallId={pendingChatBlockToolCallId}
@@ -2688,7 +2688,7 @@ export default function SideChatPanel({
                   themeState={themeState}
                   moduleLoader={moduleLoader}
                   onOpenImage={setLightboxImage}
-                  onOpenVaultFile={onOpenVaultFile}
+                  onOpenProjectFile={onOpenProjectFile}
                 />
               )
             })}
@@ -2788,8 +2788,8 @@ export default function SideChatPanel({
                           next
                         )
                       }
-                      vaultPath={vaultPath}
-                      onOpenVaultFile={onOpenVaultFile}
+                      projectPath={projectPath}
+                      onOpenProjectFile={onOpenProjectFile}
                     />
                   )}
                   {showLiveTools && (
@@ -2798,8 +2798,8 @@ export default function SideChatPanel({
                   {hasStreamingText ? (
                     <AssistantMarkdown
                       source={chat.streamingText!}
-                      vaultPath={vaultPath}
-                      onOpenVaultFile={onOpenVaultFile}
+                      projectPath={projectPath}
+                      onOpenProjectFile={onOpenProjectFile}
                     />
                   ) : (
                     showTyping && (
@@ -3306,7 +3306,7 @@ export default function SideChatPanel({
                   ? 'Connecting to voice session…'
                   : voice.visualState === 'error'
                     ? 'Unable to connect to voice session.'
-                    : 'Listening — speak naturally, or ask pi about this vault.'}
+                    : 'Listening — speak naturally, or ask pi about this project.'}
               </div>
             ) : (
               <div className="voice-transcript-list">
@@ -3314,8 +3314,8 @@ export default function SideChatPanel({
                   <VoiceTurnView
                     key={turn.id}
                     turn={turn}
-                    vaultPath={vaultPath}
-                    onOpenVaultFile={onOpenVaultFile}
+                    projectPath={projectPath}
+                    onOpenProjectFile={onOpenProjectFile}
                     thinking={
                       index === voice.turns.length - 1 &&
                       voice.visualState === 'thinking' &&

@@ -20,7 +20,7 @@ export { SPREADSHEET_REQUEST_SAVE_EVENT, SPREADSHEET_SELECT_SHEET_EVENT }
 export type { LiveSpreadsheetViewInfo, SpreadsheetSaveRequestPayload }
 
 export interface LiveSpreadsheetViewRecord extends LiveSpreadsheetViewInfo {
-  vaultPath: string
+  projectPath: string
 }
 
 interface SpreadsheetDirtyRecord {
@@ -48,7 +48,7 @@ export interface SpreadsheetDirtyInfo {
 }
 
 interface SpreadsheetSaveWaiter {
-  vaultPath: string
+  projectPath: string
   relPath: string
   resolve: (result: { ok: boolean; error?: string }) => void
   timer: ReturnType<typeof setTimeout>
@@ -87,8 +87,8 @@ function getViewStore(): Required<OfficeGlobalViewStore> {
   return store as Required<OfficeGlobalViewStore>
 }
 
-function canonicalizeVaultPath(vaultPath: string): string {
-  const resolved = path.resolve(vaultPath)
+function canonicalizeProjectPath(projectPath: string): string {
+  const resolved = path.resolve(projectPath)
   try {
     return existsSync(resolved) ? realpathSync(resolved) : resolved
   } catch {
@@ -100,12 +100,12 @@ function normalizePosixRelPath(relPath: string): string {
   return relPath.replaceAll('\\', '/').replace(/^\/+/, '').replace(/\/+$/, '')
 }
 
-function viewKey(vaultPath: string, relPath: string): string {
-  return `${canonicalizeVaultPath(vaultPath)}::${normalizePosixRelPath(relPath)}`
+function viewKey(projectPath: string, relPath: string): string {
+  return `${canonicalizeProjectPath(projectPath)}::${normalizePosixRelPath(relPath)}`
 }
 
 export function setLiveSpreadsheetView(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   input: {
     sheetIndex: number
@@ -113,13 +113,13 @@ export function setLiveSpreadsheetView(
     source: 'user' | 'agent'
   }
 ): LiveSpreadsheetViewRecord {
-  const canonicalVault = canonicalizeVaultPath(vaultPath)
+  const canonicalProject = canonicalizeProjectPath(projectPath)
   const normalizedRel = normalizePosixRelPath(relPath)
-  const key = `${canonicalVault}::${normalizedRel}`
+  const key = `${canonicalProject}::${normalizedRel}`
   const store = getViewStore()
 
   const record: LiveSpreadsheetViewRecord = {
-    vaultPath: canonicalVault,
+    projectPath: canonicalProject,
     relPath: normalizedRel,
     sheetIndex: Math.max(0, Math.floor(input.sheetIndex)),
     sheetName: input.sheetName,
@@ -138,12 +138,12 @@ export function setLiveSpreadsheetView(
 }
 
 export function getLiveSpreadsheetView(
-  vaultPath: string,
+  projectPath: string,
   relPath: string
 ): LiveSpreadsheetViewRecord | null {
-  if (!vaultPath || !relPath) return null
+  if (!projectPath || !relPath) return null
   const store = getViewStore()
-  return store.views.get(viewKey(vaultPath, relPath)) ?? null
+  return store.views.get(viewKey(projectPath, relPath)) ?? null
 }
 
 /**
@@ -171,13 +171,13 @@ export function resolveLiveSheetIndex(
 }
 
 export function getSpreadsheetDirtyInfo(
-  vaultPath: string,
+  projectPath: string,
   relPath: string
 ): SpreadsheetDirtyInfo {
-  if (!vaultPath || !relPath) {
+  if (!projectPath || !relPath) {
     return { dirty: false, hasActiveEditor: false, version: 0 }
   }
-  const rec = getViewStore().dirtyStates.get(viewKey(vaultPath, relPath))
+  const rec = getViewStore().dirtyStates.get(viewKey(projectPath, relPath))
   if (!rec) {
     return { dirty: false, hasActiveEditor: false, version: 0 }
   }
@@ -189,20 +189,20 @@ export function getSpreadsheetDirtyInfo(
   }
 }
 
-export function getSpreadsheetDirtyRevision(vaultPath: string, relPath: string): number {
-  if (!vaultPath || !relPath) return 0
-  return getViewStore().dirtyStates.get(viewKey(vaultPath, relPath))?.version ?? 0
+export function getSpreadsheetDirtyRevision(projectPath: string, relPath: string): number {
+  if (!projectPath || !relPath) return 0
+  return getViewStore().dirtyStates.get(viewKey(projectPath, relPath))?.version ?? 0
 }
 
 export function setSpreadsheetDirty(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   dirty: boolean,
   revisionOrOpts?: number | SpreadsheetDirtyOptions
 ): number {
-  if (!vaultPath || !relPath) return 0
+  if (!projectPath || !relPath) return 0
   const store = getViewStore()
-  const key = viewKey(vaultPath, relPath)
+  const key = viewKey(projectPath, relPath)
   const existing = store.dirtyStates.get(key)
 
   // Support legacy numeric revision (backward compat for simple callers/tests) or mount-scoped options
@@ -303,13 +303,13 @@ export function setSpreadsheetDirty(
 }
 
 export function clearSpreadsheetDirtyIfVersionMatches(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   expectedVersion: number
 ): boolean {
-  if (!vaultPath || !relPath) return false
+  if (!projectPath || !relPath) return false
   const store = getViewStore()
-  const key = viewKey(vaultPath, relPath)
+  const key = viewKey(projectPath, relPath)
   const existing = store.dirtyStates.get(key)
   if (!existing) return true
   if (existing.version !== expectedVersion) return false
@@ -323,19 +323,19 @@ export function clearSpreadsheetDirtyIfVersionMatches(
   return true
 }
 
-export function isSpreadsheetDirty(vaultPath: string, relPath: string): boolean {
-  if (!vaultPath || !relPath) return false
-  return getViewStore().dirtyStates.get(viewKey(vaultPath, relPath))?.dirty === true
+export function isSpreadsheetDirty(projectPath: string, relPath: string): boolean {
+  if (!projectPath || !relPath) return false
+  return getViewStore().dirtyStates.get(viewKey(projectPath, relPath))?.dirty === true
 }
 
 export function trackSpreadsheetWrite<T>(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   writeFn: () => Promise<T>
 ): Promise<T> {
-  if (!vaultPath || !relPath) return writeFn()
+  if (!projectPath || !relPath) return writeFn()
   const store = getViewStore()
-  const key = viewKey(vaultPath, relPath)
+  const key = viewKey(projectPath, relPath)
   const prev = store.inFlightWrites.get(key)
   const settled = (prev ? prev.catch(() => undefined).then(() => writeFn()) : Promise.resolve().then(() => writeFn())).then(
     (value) => value,
@@ -354,12 +354,12 @@ export function trackSpreadsheetWrite<T>(
 }
 
 export async function waitForInFlightSpreadsheetWrite(
-  vaultPath: string,
+  projectPath: string,
   relPath: string
 ): Promise<void> {
-  if (!vaultPath || !relPath) return
+  if (!projectPath || !relPath) return
   const store = getViewStore()
-  const key = viewKey(vaultPath, relPath)
+  const key = viewKey(projectPath, relPath)
   while (true) {
     const active = store.inFlightWrites.get(key)
     if (!active) return
@@ -369,13 +369,13 @@ export async function waitForInFlightSpreadsheetWrite(
 }
 
 export function requestSpreadsheetSave(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   emit: (event: string, payload: SpreadsheetSaveRequestPayload) => void,
   timeoutMs = 5000
 ): Promise<{ ok: boolean; error?: string }> {
   const store = getViewStore()
-  const canonicalVault = canonicalizeVaultPath(vaultPath)
+  const canonicalProject = canonicalizeProjectPath(projectPath)
   const normalizedRel = normalizePosixRelPath(relPath)
   store.saveSeq += 1
   const requestId = `save-${Date.now()}-${store.saveSeq}`
@@ -392,14 +392,14 @@ export function requestSpreadsheetSave(
     }, Math.max(10, timeoutMs))
 
     store.saveWaiters.set(requestId, {
-      vaultPath: canonicalVault,
+      projectPath: canonicalProject,
       relPath: normalizedRel,
       resolve,
       timer
     })
     try {
       emit(SPREADSHEET_REQUEST_SAVE_EVENT, {
-        vaultPath: canonicalVault,
+        projectPath: canonicalProject,
         relPath: normalizedRel,
         requestId
       })
@@ -420,13 +420,13 @@ export function requestSpreadsheetSave(
 export function resolveSpreadsheetSaveRequest(
   requestId: string,
   result: { ok: boolean; error?: string },
-  scope?: { vaultPath?: string; relPath?: string }
+  scope?: { projectPath?: string; relPath?: string }
 ): boolean {
   if (!requestId) return false
   const store = getViewStore()
   const waiter = store.saveWaiters.get(requestId)
   if (!waiter) return false
-  if (scope?.vaultPath && canonicalizeVaultPath(scope.vaultPath) !== waiter.vaultPath) {
+  if (scope?.projectPath && canonicalizeProjectPath(scope.projectPath) !== waiter.projectPath) {
     return false
   }
   if (scope?.relPath && normalizePosixRelPath(scope.relPath) !== waiter.relPath) {

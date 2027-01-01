@@ -5,7 +5,7 @@ const MAX_QUOTE_CHARS = 4_000
 export const VIZ_SOURCE = 'opencourse-viz'
 export const APP_SOURCE = 'opencourse-app'
 export const QUOTE_HIGHLIGHT = 'oc-ask-quote'
-export const VIZ_BRIDGE_URL = `piframe-asset://vault/${OPENCOURSE_PIFRAME_REL_ROOT}/viz-bridge.js`
+export const VIZ_BRIDGE_URL = `piframe-asset://project/${OPENCOURSE_PIFRAME_REL_ROOT}/viz-bridge.js`
 
 export interface VizRect {
   left: number
@@ -56,8 +56,13 @@ export const VIZ_BRIDGE_SCRIPT = `(function () {
 const STYLE = `::highlight(${QUOTE_HIGHLIGHT}) { background: rgba(160, 160, 168, 0.32); }`
 export const VIZ_BRIDGE_TAG = `<style data-opencourse-bridge>${STYLE}</style><script data-opencourse-bridge src="${VIZ_BRIDGE_URL}"></script>`
 
+const LEGACY_VIZ_BRIDGE_SRC_RE =
+  /(<script\b(?=(?:[^>]*\bdata-opencourse-bridge\b))[^>]*\bsrc\s*=\s*["'])piframe-asset:\/\/vault\//gi
+
 export function injectVizBridge(html: string): string {
-  if (html.includes('data-opencourse-bridge')) return html
+  if (html.includes('data-opencourse-bridge')) {
+    return html.replace(LEGACY_VIZ_BRIDGE_SRC_RE, '$1piframe-asset://project/')
+  }
   const at = html.toLowerCase().lastIndexOf('</body')
   return at === -1 ? html + VIZ_BRIDGE_TAG : html.slice(0, at) + VIZ_BRIDGE_TAG + html.slice(at)
 }

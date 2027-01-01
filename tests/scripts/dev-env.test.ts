@@ -17,8 +17,8 @@ import {
   collectDeclaredPiframeEntries,
   DEV_ENV_IN_PROGRESS_FILE,
   DEV_ENV_READY_FILE,
-  DEV_VAULT_NAME,
-  DEV_VAULT_TIMESTAMP,
+  DEV_PROJECT_NAME,
+  DEV_PROJECT_TIMESTAMP,
   discoverRepoExtensions,
   ensureDevEnvironment,
   ensureRepoExtensionsBuilt,
@@ -45,7 +45,7 @@ function createMiniRepo(options?: { failSeed?: boolean }): string {
 
   // 1. Static-fixture extension
   const staticExt = path.join(repo, 'extensions', 'ext-alpha')
-  mkdirSync(path.join(staticExt, 'dev-fixtures', 'vault', 'notes'), { recursive: true })
+  mkdirSync(path.join(staticExt, 'dev-fixtures', 'project', 'notes'), { recursive: true })
   mkdirSync(path.join(staticExt, 'dev-fixtures', 'pi-agent', 'piframe-extension-data', 'ext-alpha'), {
     recursive: true
   })
@@ -58,8 +58,8 @@ function createMiniRepo(options?: { failSeed?: boolean }): string {
     JSON.stringify({ name: 'ext-alpha', version: '0.1.0', pi: { extensions: ['./index.ts'] } }),
     'utf8'
   )
-  writeFileSync(path.join(staticExt, 'dev-fixtures', 'vault', 'notes', 'hello.md'), '# Hello\n', 'utf8')
-  writeFileSync(path.join(staticExt, 'dev-fixtures', 'vault', '.DS_Store'), 'junk', 'utf8')
+  writeFileSync(path.join(staticExt, 'dev-fixtures', 'project', 'notes', 'hello.md'), '# Hello\n', 'utf8')
+  writeFileSync(path.join(staticExt, 'dev-fixtures', 'project', '.DS_Store'), 'junk', 'utf8')
   writeFileSync(
     path.join(staticExt, 'dev-fixtures', 'pi-agent', 'piframe-extension-data', 'ext-alpha', 'mem.md'),
     'memory\n',
@@ -84,10 +84,10 @@ function createMiniRepo(options?: { failSeed?: boolean }): string {
     : `import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 export async function seed(ctx) {
-  const sawStatic = existsSync(path.join(ctx.vaultDir, 'notes', 'hello.md'))
-  mkdirSync(path.join(ctx.vaultDir, 'generated'), { recursive: true })
+  const sawStatic = existsSync(path.join(ctx.projectDir, 'notes', 'hello.md'))
+  mkdirSync(path.join(ctx.projectDir, 'generated'), { recursive: true })
   writeFileSync(
-    path.join(ctx.vaultDir, 'generated', 'seed-info.json'),
+    path.join(ctx.projectDir, 'generated', 'seed-info.json'),
     JSON.stringify({
       sawStatic,
       extensionDir: ctx.extensionDir,
@@ -144,7 +144,7 @@ describe('resolveDevRoot', () => {
 })
 
 describe('ensureDevEnvironment', () => {
-  it('scaffolds isolated piframe-home, pi-agent, user-data, vault, fixtures, and Pi sessions', async () => {
+  it('scaffolds isolated piframe-home, pi-agent, user-data, project, fixtures, and Pi sessions', async () => {
     const repo = createMiniRepo()
     const base = makeTempDir('piframe-env-holder-')
     const realBase = path.join(base, 'real')
@@ -169,19 +169,19 @@ describe('ensureDevEnvironment', () => {
 
     expect(result.created).toBe(true)
     expect(result.devRoot).toBe(path.join(realpathSync(realBase), 'dev-root'))
-    expect(result.vaultDir).toBe(path.join(result.devRoot, 'vault'))
+    expect(result.projectDir).toBe(path.join(result.devRoot, 'project'))
     expect(existsSync(path.join(result.devRoot, DEV_ENV_READY_FILE))).toBe(true)
     expect(existsSync(path.join(result.devRoot, DEV_ENV_IN_PROGRESS_FILE))).toBe(false)
 
-    // 1 recent vault with canonical path
+    // 1 recent project with canonical path
     const recent = JSON.parse(
-      readFileSync(path.join(result.piframeHomeDir, 'recent-vaults.json'), 'utf8')
+      readFileSync(path.join(result.piframeHomeDir, 'recent-projects.json'), 'utf8')
     )
     expect(recent).toEqual([
       {
-        path: result.vaultDir,
-        name: DEV_VAULT_NAME,
-        lastOpenedAt: DEV_VAULT_TIMESTAMP
+        path: result.projectDir,
+        name: DEV_PROJECT_NAME,
+        lastOpenedAt: DEV_PROJECT_TIMESTAMP
       }
     ])
 
@@ -199,12 +199,12 @@ describe('ensureDevEnvironment', () => {
     expect(existsSync(path.join(result.piAgentDir, 'auth.json'))).toBe(false)
     expect(existsSync(path.join(result.piAgentDir, 'models.json'))).toBe(false)
 
-    // Pre-trusted vault
-    expect(new ProjectTrustStore(result.piAgentDir).get(result.vaultDir)).toBe(true)
+    // Pre-trusted project
+    expect(new ProjectTrustStore(result.piAgentDir).get(result.projectDir)).toBe(true)
 
     // Static copies (.DS_Store skipped) + pi-agent + piframe-home
-    expect(readFileSync(path.join(result.vaultDir, 'notes', 'hello.md'), 'utf8')).toBe('# Hello\n')
-    expect(existsSync(path.join(result.vaultDir, '.DS_Store'))).toBe(false)
+    expect(readFileSync(path.join(result.projectDir, 'notes', 'hello.md'), 'utf8')).toBe('# Hello\n')
+    expect(existsSync(path.join(result.projectDir, '.DS_Store'))).toBe(false)
     expect(
       readFileSync(
         path.join(result.piAgentDir, 'piframe-extension-data', 'ext-alpha', 'mem.md'),
@@ -220,7 +220,7 @@ describe('ensureDevEnvironment', () => {
 
     // Dynamic seed.mjs ran after static copy
     const seedInfo = JSON.parse(
-      readFileSync(path.join(result.vaultDir, 'generated', 'seed-info.json'), 'utf8')
+      readFileSync(path.join(result.projectDir, 'generated', 'seed-info.json'), 'utf8')
     )
     expect(seedInfo.sawStatic).toBe(true)
     expect(seedInfo.hasPiAgent).toBe(true)
@@ -233,7 +233,7 @@ describe('ensureDevEnvironment', () => {
     for (const sessionFile of result.seededSessions) {
       expect(sessionFile.startsWith(path.join(result.piAgentDir, 'sessions'))).toBe(true)
       const opened = SessionManager.open(sessionFile)
-      expect(opened.getHeader()?.cwd).toBe(result.vaultDir)
+      expect(opened.getHeader()?.cwd).toBe(result.projectDir)
       expect(opened.getEntries().length).toBeGreaterThanOrEqual(2)
     }
 
@@ -253,15 +253,15 @@ describe('ensureDevEnvironment', () => {
     expect(first.created).toBe(true)
 
     // Simulate user edits
-    writeFileSync(path.join(first.vaultDir, 'notes', 'hello.md'), '# Edited by user\n', 'utf8')
-    writeFileSync(path.join(first.vaultDir, 'user-added.md'), 'keep me\n', 'utf8')
+    writeFileSync(path.join(first.projectDir, 'notes', 'hello.md'), '# Edited by user\n', 'utf8')
+    writeFileSync(path.join(first.projectDir, 'user-added.md'), 'keep me\n', 'utf8')
     writeFileSync(path.join(first.piAgentDir, 'auth.json'), '{"openai":{"type":"api_key","key":"sk-test"}}', 'utf8')
 
     // Second run must not touch anything
     const second = await ensureDevEnvironment({ repoRoot: repo, env: { PIFRAME_DEV_DIR: devTarget } })
     expect(second.created).toBe(false)
-    expect(readFileSync(path.join(second.vaultDir, 'notes', 'hello.md'), 'utf8')).toBe('# Edited by user\n')
-    expect(readFileSync(path.join(second.vaultDir, 'user-added.md'), 'utf8')).toBe('keep me\n')
+    expect(readFileSync(path.join(second.projectDir, 'notes', 'hello.md'), 'utf8')).toBe('# Edited by user\n')
+    expect(readFileSync(path.join(second.projectDir, 'user-added.md'), 'utf8')).toBe('keep me\n')
     expect(existsSync(path.join(second.piAgentDir, 'auth.json'))).toBe(true)
 
     // Reset wipes and re-scaffolds
@@ -271,8 +271,8 @@ describe('ensureDevEnvironment', () => {
       reset: true
     })
     expect(third.created).toBe(true)
-    expect(readFileSync(path.join(third.vaultDir, 'notes', 'hello.md'), 'utf8')).toBe('# Hello\n')
-    expect(existsSync(path.join(third.vaultDir, 'user-added.md'))).toBe(false)
+    expect(readFileSync(path.join(third.projectDir, 'notes', 'hello.md'), 'utf8')).toBe('# Hello\n')
+    expect(existsSync(path.join(third.projectDir, 'user-added.md'))).toBe(false)
     expect(existsSync(path.join(third.piAgentDir, 'auth.json'))).toBe(false)
   })
 
@@ -374,7 +374,7 @@ describe('ensureRepoExtensionsBuilt', () => {
         name: 'ext-ready',
         scripts: { build: 'vite build' },
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           fileHandlers: [{ id: 'h', entry: './dist/piframe/handler.mjs' }]
         }
       }),
@@ -392,7 +392,7 @@ describe('ensureRepoExtensionsBuilt', () => {
         name: 'ext-needs-build',
         scripts: { build: 'vite build' },
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           main: './dist/piframe/main.mjs',
           workspaces: [{ id: 'w', entry: './dist/piframe/ws.mjs' }]
         }
@@ -406,7 +406,7 @@ describe('ensureRepoExtensionsBuilt', () => {
         name: 'ext-needs-install',
         scripts: { build: 'vite build' },
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           fileLayer: { id: 'fl', promptEntry: './dist/piframe/prompt.mjs' }
         }
       }),

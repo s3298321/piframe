@@ -9,7 +9,7 @@ import { DocumentService } from '../src/main/document-service'
 import { ReviewService } from '../src/main/review-service'
 import type { CourseDocument } from '../src/shared/types'
 
-const FIXTURE_VAULT = path.resolve(import.meta.dirname, '../dev-fixtures/vault')
+const FIXTURE_PROJECT = path.resolve(import.meta.dirname, '../dev-fixtures/project')
 
 const tempDirs: string[] = []
 afterEach(() => {
@@ -18,14 +18,14 @@ afterEach(() => {
 
 describe('piframe-opencourse dev-fixtures', () => {
   it('provides a schema-valid course with progress, review flashcards, and visualization asset', () => {
-    expect(existsSync(FIXTURE_VAULT)).toBe(true)
-    const vault = mkdtempSync(path.join(tmpdir(), 'piframe-oc-fix-'))
-    tempDirs.push(vault)
-    cpSync(FIXTURE_VAULT, vault, { recursive: true })
+    expect(existsSync(FIXTURE_PROJECT)).toBe(true)
+    const project = mkdtempSync(path.join(tmpdir(), 'piframe-oc-fix-'))
+    tempDirs.push(project)
+    cpSync(FIXTURE_PROJECT, project, { recursive: true })
 
     const courseId = '10000001-0000-4000-8000-000000000001'
     const docPath = path.join(
-      vault,
+      project,
       `.pi/piframe-extension-data/piframe-opencourse/courses/${courseId}/document.json`
     )
     const doc = JSON.parse(readFileSync(docPath, 'utf8')) as CourseDocument
@@ -35,7 +35,7 @@ describe('piframe-opencourse dev-fixtures', () => {
     })
     expect(validateManifest(portable)).toEqual([])
 
-    const courseService = new CourseService(vault)
+    const courseService = new CourseService(project)
     const courses = courseService.listCourses()
     expect(courses.some((c) => c.courseId === courseId && c.slug === 'intro-local')).toBe(
       true
@@ -60,11 +60,11 @@ describe('piframe-opencourse dev-fixtures', () => {
     expect(progress.completedLessons.length).toBeGreaterThanOrEqual(1)
 
     const docService = new DocumentService({
-      vaultPath: vault,
+      projectPath: project,
       workerScriptPath: path.resolve(import.meta.dirname, '../dist/piframe/document-worker.mjs')
     })
     const reviewService = new ReviewService({
-      vaultPath: vault,
+      projectPath: project,
       courses: courseService,
       documents: docService
     })

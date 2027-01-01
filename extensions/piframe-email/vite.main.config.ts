@@ -11,7 +11,7 @@ export default defineConfig({
   build: {
     outDir: resolve(import.meta.dirname, 'dist/piframe'),
     emptyOutDir: false,
-    target: 'node22',
+    target: 'node24',
     minify: false,
     lib: {
       entry: resolve(import.meta.dirname, 'src/main/index.ts'),

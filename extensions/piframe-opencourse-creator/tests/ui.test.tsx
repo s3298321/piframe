@@ -176,7 +176,7 @@ describe('piframe-opencourse-creator UI workspace', () => {
       kind: 'workspace',
       extensionId: 'piframe-opencourse-creator',
       workspaceId: 'opencourse-creator',
-      vaultPath: '/tmp/vault',
+      projectPath: '/tmp/project',
       theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
       textScale: 1,
       rpc: {

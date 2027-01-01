@@ -12,14 +12,14 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 
 describe('Pi built-in extensions, all-extension enable/disable, and Codemode settings parity', () => {
   let tempDir: string
   let userDataDir: string
-  let vaultDir: string
+  let projectDir: string
   let agentDir: string
-  let vm: VaultManager
+  let vm: ProjectManager
   let authManager: PiAuthManager
   let extManager: PiframeExtensionManager
   let service: PiSdkService
@@ -27,14 +27,14 @@ describe('Pi built-in extensions, all-extension enable/disable, and Codemode set
   beforeEach(() => {
     tempDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-builtin-cfg-')))
     userDataDir = path.join(tempDir, 'user-data')
-    vaultDir = path.join(tempDir, 'vault')
+    projectDir = path.join(tempDir, 'project')
     agentDir = path.join(tempDir, 'pi-agent')
     mkdirSync(userDataDir, { recursive: true })
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     mkdirSync(agentDir, { recursive: true })
 
-    vm = new VaultManager({ piframeHomeDir: userDataDir })
-    vm.open(vaultDir)
+    vm = new ProjectManager({ piframeHomeDir: userDataDir })
+    vm.open(projectDir)
     authManager = new PiAuthManager({ agentDir })
     extManager = new PiframeExtensionManager()
     service = new PiSdkService(vm, {
@@ -52,7 +52,7 @@ describe('Pi built-in extensions, all-extension enable/disable, and Codemode set
     rmSync(tempDir, { recursive: true, force: true })
   })
 
-  it('lists and toggles built-in extensions globally and with vault overrides matching pi config', async () => {
+  it('lists and toggles built-in extensions globally and with project overrides matching pi config', async () => {
     const initial = await service.listBuiltinExtensions()
     expect(initial.map((b) => b.id)).toEqual([
       'mcp',
@@ -73,20 +73,20 @@ describe('Pi built-in extensions, all-extension enable/disable, and Codemode set
     expect(globalSettings.extensions).toContain('-builtin:mcp')
     expect((await service.listCommands()).some((c) => c.name === 'mcp')).toBe(false)
 
-    // Override built-in MCP to enabled for This Vault (clean vault auto-initializes & trusts .pi/)
-    const afterVaultEnable = await service.setBuiltinExtensionState('mcp', 'project', 'enabled')
-    const mcpVaultOn = afterVaultEnable.find((b) => b.id === 'mcp')!
-    expect(mcpVaultOn.globalEnabled).toBe(false)
-    expect(mcpVaultOn.projectOverride).toBe('enabled')
-    expect(mcpVaultOn.effectiveEnabled).toBe(true)
+    // Override built-in MCP to enabled for This Project (clean project auto-initializes & trusts .pi/)
+    const afterProjectEnable = await service.setBuiltinExtensionState('mcp', 'project', 'enabled')
+    const mcpProjectOn = afterProjectEnable.find((b) => b.id === 'mcp')!
+    expect(mcpProjectOn.globalEnabled).toBe(false)
+    expect(mcpProjectOn.projectOverride).toBe('enabled')
+    expect(mcpProjectOn.effectiveEnabled).toBe(true)
 
     const projectSettings = JSON.parse(
-      readFileSync(path.join(vaultDir, '.pi', 'settings.json'), 'utf8')
+      readFileSync(path.join(projectDir, '.pi', 'settings.json'), 'utf8')
     )
     expect(projectSettings.extensions).toContain('+builtin:mcp')
     expect((await service.listCommands()).some((c) => c.name === 'mcp')).toBe(true)
 
-    // Reset vault override back to inherit -> removes +builtin:mcp from project settings
+    // Reset project override back to inherit -> removes +builtin:mcp from project settings
     const afterReset = await service.setBuiltinExtensionState('mcp', 'project', 'inherit')
     expect(afterReset.find((b) => b.id === 'mcp')?.projectOverride).toBe('inherit')
     expect(afterReset.find((b) => b.id === 'mcp')?.effectiveEnabled).toBe(false)
@@ -105,7 +105,7 @@ describe('Pi built-in extensions, all-extension enable/disable, and Codemode set
           version: '1.0.0',
           pi: { extensions: ['./index.js'] },
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             main: './piframe/main.mjs',
             fileHandlers: [
               { id: 'demo', label: 'Demo', extensions: ['.demo'], entry: './piframe/view.mjs' }
@@ -214,15 +214,15 @@ describe('Pi built-in extensions, all-extension enable/disable, and Codemode set
     expect(rawGlobal.defaultTools).toEqual(['+grep', '+codemode', '+tool_search'])
     expect(rawGlobal.codemode).toEqual({ mode: 'only', inlineBudget: 1500 })
 
-    // Vault override sets mode back to 'on' and disables startup codemode for this vault only
-    const updatedVault = await service.updateCodemodeSettings('project', {
+    // Project override sets mode back to 'on' and disables startup codemode for this project only
+    const updatedProject = await service.updateCodemodeSettings('project', {
       mode: 'on',
       inlineBudget: 400,
       defaultActiveCodemode: false
     })
-    expect(updatedVault.effective.mode).toBe('on')
-    expect(updatedVault.effective.inlineBudget).toBe(400)
-    expect(updatedVault.effective.defaultActiveCodemode).toBe(false)
-    expect(updatedVault.effective.defaultActiveToolSearch).toBe(true)
+    expect(updatedProject.effective.mode).toBe('on')
+    expect(updatedProject.effective.inlineBudget).toBe(400)
+    expect(updatedProject.effective.defaultActiveCodemode).toBe(false)
+    expect(updatedProject.effective.defaultActiveToolSearch).toBe(true)
   })
 })

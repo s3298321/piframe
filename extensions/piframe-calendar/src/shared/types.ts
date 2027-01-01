@@ -375,7 +375,7 @@ export interface ChatQuote {
   meta?: Record<string, unknown>
 }
 
-export interface VaultTreeNode {
+export interface ProjectTreeNode {
   path: string
   name: string
   kind: 'file' | 'folder'
@@ -384,10 +384,10 @@ export interface VaultTreeNode {
   mtimeMs?: number
   badge?: string
   protected?: boolean
-  children?: VaultTreeNode[]
+  children?: ProjectTreeNode[]
 }
 
-export interface VaultWatchEvent {
+export interface ProjectWatchEvent {
   type: 'tree-changed' | 'file-changed' | 'file-removed'
   path?: string
   mtimeMs?: number
@@ -577,7 +577,7 @@ export interface ExtensionBackendMcpApi {
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
-  vaultPath: string | null
+  projectPath: string | null
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
   settings: ExtensionBackendSettingsApi
@@ -634,12 +634,12 @@ export interface WorkspaceExtensionContext {
   readonly kind: 'workspace'
   readonly extensionId: string
   readonly workspaceId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly theme: ThemeState
   readonly textScale: number
-  readonly vault: {
-    getTree: () => Promise<VaultTreeNode[]>
-    watch: (handler: (event: VaultWatchEvent) => void) => () => void
+  readonly project: {
+    getTree: () => Promise<ProjectTreeNode[]>
+    watch: (handler: (event: ProjectWatchEvent) => void) => () => void
   }
   readonly rpc: ExtensionRpcApi
   readonly settings: ExtensionSettingsApi
@@ -663,7 +663,7 @@ export interface SettingsTabExtensionContext {
   readonly extensionId: string
   readonly tabId: string
   readonly tabKey: `ext:${string}:${string}`
-  readonly vaultPath: string | null
+  readonly projectPath: string | null
   readonly projectTrusted: boolean
   readonly theme: ThemeState
   readonly rpc: ExtensionRpcApi
@@ -703,7 +703,7 @@ export interface CalendarMutationEvent {
 }
 
 export interface CalendarGlobalBridge {
-  vaultPath?: string | null
+  projectPath?: string | null
   getActiveContext: () => CalendarActiveContext | null
   notifyChanged?: () => void
   notifyMutation?: (mutation: CalendarMutationEvent) => void

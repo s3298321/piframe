@@ -2,7 +2,7 @@
  * Lightweight renderer-side persistence helpers for `piframe-office` view state:
  * - Word `textLayout` local cache (instant render before async `ctx.settings` resolves,
  *   plus fallback when `ctx.settings` is unavailable).
- * - Spreadsheet active sheet per `(vaultPath, filePath)` so navigating away and back
+ * - Spreadsheet active sheet per `(projectPath, filePath)` so navigating away and back
  *   restores the last-viewed sheet tab without dirtying the workbook file on disk.
  */
 
@@ -31,35 +31,35 @@ export function normalizeTextLayout(raw: unknown): TextLayout | null {
   return null
 }
 
-function wordLayoutStorageKey(vaultPath: string | undefined): string {
-  return `${WORD_LAYOUT_KEY_PREFIX}${vaultPath ?? ''}`
+function wordLayoutStorageKey(projectPath: string | undefined): string {
+  return `${WORD_LAYOUT_KEY_PREFIX}${projectPath ?? ''}`
 }
 
-export function loadCachedWordTextLayout(vaultPath: string | undefined): TextLayout | null {
+export function loadCachedWordTextLayout(projectPath: string | undefined): TextLayout | null {
   const storage = getStorage()
   if (!storage) return null
   try {
-    return normalizeTextLayout(storage.getItem(wordLayoutStorageKey(vaultPath)))
+    return normalizeTextLayout(storage.getItem(wordLayoutStorageKey(projectPath)))
   } catch {
     return null
   }
 }
 
 export function saveCachedWordTextLayout(
-  vaultPath: string | undefined,
+  projectPath: string | undefined,
   layout: TextLayout
 ): void {
   const storage = getStorage()
   if (!storage) return
   try {
-    storage.setItem(wordLayoutStorageKey(vaultPath), layout)
+    storage.setItem(wordLayoutStorageKey(projectPath), layout)
   } catch {
     // Non-fatal under storage quota or sandbox restrictions.
   }
 }
 
-function sheetsStorageKey(vaultPath: string | undefined): string {
-  return `${SHEET_INDEX_KEY_PREFIX}${vaultPath ?? ''}`
+function sheetsStorageKey(projectPath: string | undefined): string {
+  return `${SHEET_INDEX_KEY_PREFIX}${projectPath ?? ''}`
 }
 
 interface StoredSheetMap {
@@ -70,11 +70,11 @@ interface StoredSheetMap {
   }
 }
 
-function readSheetMap(vaultPath: string | undefined): StoredSheetMap {
+function readSheetMap(projectPath: string | undefined): StoredSheetMap {
   const storage = getStorage()
   if (!storage) return {}
   try {
-    const raw = storage.getItem(sheetsStorageKey(vaultPath))
+    const raw = storage.getItem(sheetsStorageKey(projectPath))
     if (!raw) return {}
     const parsed = JSON.parse(raw) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
@@ -84,7 +84,7 @@ function readSheetMap(vaultPath: string | undefined): StoredSheetMap {
   }
 }
 
-function writeSheetMap(vaultPath: string | undefined, map: StoredSheetMap): void {
+function writeSheetMap(projectPath: string | undefined, map: StoredSheetMap): void {
   const storage = getStorage()
   if (!storage) return
   try {
@@ -95,21 +95,21 @@ function writeSheetMap(vaultPath: string | undefined, map: StoredSheetMap): void
       for (const [k, v] of entries.slice(0, MAX_TRACKED_SHEETS)) {
         trimmed[k] = v
       }
-      storage.setItem(sheetsStorageKey(vaultPath), JSON.stringify(trimmed))
+      storage.setItem(sheetsStorageKey(projectPath), JSON.stringify(trimmed))
       return
     }
-    storage.setItem(sheetsStorageKey(vaultPath), JSON.stringify(map))
+    storage.setItem(sheetsStorageKey(projectPath), JSON.stringify(map))
   } catch {
     // Non-fatal under storage quota or sandbox restrictions.
   }
 }
 
 export function loadSpreadsheetSheetState(
-  vaultPath: string | undefined,
+  projectPath: string | undefined,
   filePath: string
 ): PersistedSpreadsheetSheetState | null {
   if (!filePath) return null
-  const entry = readSheetMap(vaultPath)[filePath]
+  const entry = readSheetMap(projectPath)[filePath]
   if (
     !entry ||
     typeof entry !== 'object' ||
@@ -127,18 +127,18 @@ export function loadSpreadsheetSheetState(
 }
 
 export function saveSpreadsheetSheetState(
-  vaultPath: string | undefined,
+  projectPath: string | undefined,
   filePath: string,
   state: PersistedSpreadsheetSheetState
 ): void {
   if (!filePath) return
-  const map = readSheetMap(vaultPath)
+  const map = readSheetMap(projectPath)
   map[filePath] = {
     sheetName: state.sheetName,
     sheetIndex: state.sheetIndex,
     updatedAt: Date.now()
   }
-  writeSheetMap(vaultPath, map)
+  writeSheetMap(projectPath, map)
 }
 
 /**
@@ -147,14 +147,14 @@ export function saveSpreadsheetSheetState(
  * own `activeSheetIndex` from disk.
  */
 export function resolveSpreadsheetSheetIndex(
-  vaultPath: string | undefined,
+  projectPath: string | undefined,
   filePath: string,
   workbook: SpreadsheetWorkbookData
 ): number {
   const count = workbook.sheets.length
   if (count === 0) return 0
 
-  const saved = loadSpreadsheetSheetState(vaultPath, filePath)
+  const saved = loadSpreadsheetSheetState(projectPath, filePath)
   if (saved) {
     const byName = workbook.sheets.findIndex((sheet) => sheet.name === saved.sheetName)
     if (byName >= 0) return byName

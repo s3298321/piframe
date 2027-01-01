@@ -9,7 +9,7 @@ import { IPC_CHANNELS } from '../../shared/ipc'
 import type {
   MicPermissionResult,
   PiChatMessage,
-  VaultSettings,
+  ProjectSettings,
   VoiceConnectArgs,
   VoiceConnectResult,
   VoiceDelegationResult,
@@ -41,7 +41,7 @@ export interface VoiceSender {
 export interface VoiceServiceDeps {
   registry?: VoiceProviderRegistry
   getAuth: () => Promise<VoiceAuthResolver | null>
-  getSettings: () => VaultSettings | null
+  getSettings: () => ProjectSettings | null
   getVoiceContext: (sessionId: string, windowId?: number) => Promise<PiVoiceContext>
   runDelegation: (
     sessionId: string,

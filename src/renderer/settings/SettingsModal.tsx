@@ -30,7 +30,7 @@ import {
   type ThemeId,
   type ThemeState,
   type ThreadTitleGenerationSettings,
-  type VaultSettings,
+  type ProjectSettings,
   type VoiceProviderInfo
 } from '@shared/types'
 import { createPortal } from 'react-dom'
@@ -84,12 +84,12 @@ const MASKED_API_KEY_VALUE = '•'.repeat(24)
 
 export interface SettingsModalProps {
   initialTab?: SettingsTab
-  vaultPath: string | null
-  settings: VaultSettings | null
+  projectPath: string | null
+  settings: ProjectSettings | null
   theme: ThemeId
   themeState?: ThemeState
   onThemeChange: (theme: ThemeId, scope?: PiframeSettingsScope) => Promise<void>
-  onUpdateSettings: (patch: Partial<VaultSettings>, scope?: PiframeSettingsScope) => Promise<void>
+  onUpdateSettings: (patch: Partial<ProjectSettings>, scope?: PiframeSettingsScope) => Promise<void>
   onPiStateChanged?: () => void
   onClose: () => void
   /** Test seam for injecting a module loader in JSDOM/Vitest. */
@@ -205,7 +205,7 @@ interface ActiveOAuthUi {
 
 export default function SettingsModal({
   initialTab = 'providers',
-  vaultPath,
+  projectPath,
   settings,
   theme,
   themeState,
@@ -270,7 +270,7 @@ export default function SettingsModal({
   const [skills, setSkills] = useState<PiSkillDescriptor[]>([])
   const [installSource, setInstallSource] = useState('')
   const [extensionsScope, setExtensionsScope] = useState<PiPackageScope>(() =>
-    vaultPath ? 'project' : 'user'
+    projectPath ? 'project' : 'user'
   )
   const [installFeedback, setInstallFeedback] = useState<InstallFeedbackState | null>(null)
   const installFeedbackSeqRef = useRef(0)
@@ -373,10 +373,10 @@ export default function SettingsModal({
   )
 
   useEffect(() => {
-    if (!vaultPath && extensionsScope === 'project') {
+    if (!projectPath && extensionsScope === 'project') {
       setExtensionsScope('user')
     }
-  }, [vaultPath, extensionsScope])
+  }, [projectPath, extensionsScope])
 
   const handleSelectExtensionsScope = useCallback(
     (nextScope: PiPackageScope) => {
@@ -404,18 +404,18 @@ export default function SettingsModal({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  // Piframe settings scope (Global ~/.piframe/settings.json vs This Vault <vault>/.piframe/settings.json)
+  // Piframe settings scope (Global ~/.piframe/settings.json vs This Project <project>/.piframe/settings.json)
   const [piframeScope, setPiframeScope] = useState<PiframeSettingsScope>('global')
-  const activePiframeScope: PiframeSettingsScope = vaultPath ? piframeScope : 'global'
+  const activePiframeScope: PiframeSettingsScope = projectPath ? piframeScope : 'global'
   const [scopedSettings, setScopedSettings] = useState<ResolvedPiframeSettings | null>(null)
 
   useEffect(() => {
-    if (!vaultPath && piframeScope === 'vault') {
+    if (!projectPath && piframeScope === 'project') {
       setPiframeScope('global')
     }
-  }, [vaultPath, piframeScope])
+  }, [projectPath, piframeScope])
 
-  const displayedSettings: VaultSettings | null = useMemo(() => {
+  const displayedSettings: ProjectSettings | null = useMemo(() => {
     if (!settings && !scopedSettings) return null
     if (activePiframeScope === 'global' && scopedSettings) {
       const base = settings ?? scopedSettings.settings
@@ -428,7 +428,7 @@ export default function SettingsModal({
   }, [settings, scopedSettings, activePiframeScope])
 
   const providerOverridesBlocked =
-    activePiframeScope === 'vault' &&
+    activePiframeScope === 'project' &&
     scopedSettings?.providerOverridesAllowed === false &&
     (envInfo?.trust.state === 'pending' || envInfo?.trust.state === 'denied')
   const displayedTheme: ThemeId = displayedSettings?.theme ?? theme
@@ -441,9 +441,9 @@ export default function SettingsModal({
   const settingsRequest = useRef(0)
   const refreshScopedSettings = useCallback(async (): Promise<void> => {
     const request = ++settingsRequest.current
-    if (typeof window.piframe?.vault?.getScopedSettings !== 'function') return
+    if (typeof window.piframe?.project?.getScopedSettings !== 'function') return
     try {
-      const resolved = await window.piframe.vault.getScopedSettings()
+      const resolved = await window.piframe.project.getScopedSettings()
       if (resolved && request === settingsRequest.current) setScopedSettings(resolved)
     } catch {
       // Non-fatal in mock/test environments.
@@ -452,15 +452,15 @@ export default function SettingsModal({
 
   useEffect(() => {
     void refreshScopedSettings()
-    const off = window.piframe.vault?.onSettingsChanged?.(() => void refreshScopedSettings())
+    const off = window.piframe.project?.onSettingsChanged?.(() => void refreshScopedSettings())
     return () => {
       settingsRequest.current++
       off?.()
     }
-  }, [vaultPath, refreshScopedSettings])
+  }, [projectPath, refreshScopedSettings])
 
   const applyPiframeSettingPatch = useCallback(
-    async (patch: Partial<VaultSettings>): Promise<void> => {
+    async (patch: Partial<ProjectSettings>): Promise<void> => {
       await onUpdateSettings(patch, activePiframeScope)
       await refreshScopedSettings()
     },
@@ -479,11 +479,11 @@ export default function SettingsModal({
     [onThemeChange, activePiframeScope, refreshScopedSettings]
   )
 
-  const handleResetVaultOverride = useCallback(
+  const handleResetProjectOverride = useCallback(
     async (keys: PiframeSettingKey[]): Promise<void> => {
-      if (typeof window.piframe?.vault?.resetVaultSettingOverride !== 'function') return
+      if (typeof window.piframe?.project?.resetProjectSettingOverride !== 'function') return
       try {
-        const next = await window.piframe.vault.resetVaultSettingOverride(keys)
+        const next = await window.piframe.project.resetProjectSettingOverride(keys)
         if (next) {
           settingsRequest.current++
           setScopedSettings(next)
@@ -578,7 +578,7 @@ export default function SettingsModal({
       setBuiltinExtensions(builtinList)
       setSkills(skillList)
 
-      if (vaultPath) {
+      if (projectPath) {
         const cmdList = await window.piframe.pi.listCommands().catch(() => [] as ExtensionCommandInfo[])
         setCommands(cmdList)
       } else {
@@ -590,7 +590,7 @@ export default function SettingsModal({
       setExtensionsLoaded(true)
       setLoading(false)
     }
-  }, [vaultPath])
+  }, [projectPath])
 
   useEffect(() => {
     void refreshAll()
@@ -824,7 +824,7 @@ export default function SettingsModal({
   const handleInstallPackage = async (): Promise<void> => {
     const src = installSource.trim()
     if (!src) return
-    const targetScope: PiPackageScope = vaultPath ? extensionsScope : 'user'
+    const targetScope: PiPackageScope = projectPath ? extensionsScope : 'user'
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -835,7 +835,7 @@ export default function SettingsModal({
       setInstallSource('')
       showInstallFeedback(
         'success',
-        `Installed ${src} (${targetScope === 'project' ? 'this vault' : 'global ~/.pi/agent'}).`
+        `Installed ${src} (${targetScope === 'project' ? 'this project' : 'global ~/.pi/agent'}).`
       )
       await refreshAll()
       onPiStateChanged?.()
@@ -899,7 +899,7 @@ export default function SettingsModal({
     setError(null)
     setNotice(null)
     try {
-      await window.piframe.pi.setVaultTrust(decision)
+      await window.piframe.pi.setProjectTrust(decision)
       await refreshAll()
       onPiStateChanged?.()
     } catch (err) {
@@ -1146,7 +1146,7 @@ export default function SettingsModal({
         <>
           From{' '}
           <code>
-            {activePiframeScope === 'vault' ? '.piframe/settings.json' : '~/.piframe/settings.json'}
+            {activePiframeScope === 'project' ? '.piframe/settings.json' : '~/.piframe/settings.json'}
           </code>
           .
         </>
@@ -1155,10 +1155,10 @@ export default function SettingsModal({
         <SettingsScopeSwitch
           value={activePiframeScope}
           onChange={setPiframeScope}
-          vaultScopeValue="vault"
+          projectScopeValue="project"
           globalScopeValue="global"
-          disabled={!vaultPath}
-          vaultDisabled={!vaultPath}
+          disabled={!projectPath}
+          projectDisabled={!projectPath}
           ariaLabel="Settings scope"
         />
       }
@@ -1166,7 +1166,7 @@ export default function SettingsModal({
   )
 
   const renderOverrideControls = (keys: PiframeSettingKey[], label: string): JSX.Element | null => {
-    if (activePiframeScope !== 'vault') return null
+    if (activePiframeScope !== 'project') return null
     const isOverridden = keys.some((k) => overriddenKeySet.has(k))
     if (!isOverridden) return null
     return (
@@ -1176,7 +1176,7 @@ export default function SettingsModal({
           size="sm"
           variant="ghost"
           aria-label={`Reset ${label} to global`}
-          onClick={() => void handleResetVaultOverride(keys)}
+          onClick={() => void handleResetProjectOverride(keys)}
         >
           Reset to global
         </Button>
@@ -1184,7 +1184,7 @@ export default function SettingsModal({
     )
   }
 
-  const activeExtensionsScope: PiPackageScope = vaultPath ? extensionsScope : 'user'
+  const activeExtensionsScope: PiPackageScope = projectPath ? extensionsScope : 'user'
   const scopedPackages = useMemo(
     () => packages.filter((pkg) => pkg.scope === activeExtensionsScope),
     [packages, activeExtensionsScope]
@@ -1232,7 +1232,7 @@ export default function SettingsModal({
       extensionId: activeExtensionTab.extensionId,
       tabId: activeExtensionTab.id,
       tabKey: activeExtensionTab.tabKey,
-      vaultPath,
+      projectPath,
       projectTrusted:
         envInfo?.trust.state === 'approved' || envInfo?.trust.state === 'not_needed',
       theme: effectiveThemeState,
@@ -1251,7 +1251,7 @@ export default function SettingsModal({
     }
   }, [
     activeExtensionTab,
-    vaultPath,
+    projectPath,
     envInfo?.trust.state,
     effectiveThemeState,
     selectSettingsTab,
@@ -1352,13 +1352,13 @@ export default function SettingsModal({
                 lead={
                   <>
                     Install standard Pi extensions globally (<code>~/.pi/agent/</code>) or for this
-                    vault (<code>.pi/</code>). Extensions declaring a <code>&quot;piframe&quot;</code>{' '}
+                    project (<code>.pi/</code>). Extensions declaring a <code>&quot;piframe&quot;</code>{' '}
                     manifest unlock file viewers, ribbon workspaces, and custom chat blocks while
                     staying compatible with vanilla <code>pi</code> TUI.
                   </>
                 }
                 actions={
-                  vaultPath ? (
+                  projectPath ? (
                     <SettingsScopeSwitch
                       value={activeExtensionsScope}
                       ariaLabel="Extensions scope"
@@ -1850,7 +1850,7 @@ export default function SettingsModal({
             {/* ==================== EXTENSIONS TAB ==================== */}
             {tab === 'extensions' && (
               <div className="settings-section-stack settings-extensions-stack">
-                {activeExtensionsScope === 'project' && vaultPath && envInfo && (
+                {activeExtensionsScope === 'project' && projectPath && envInfo && (
                   <div
                     className={`settings-trust-banner ${
                       envInfo.trust.state === 'approved' ? 'trusted' : 'untrusted'
@@ -1861,8 +1861,8 @@ export default function SettingsModal({
                       <Icon name={envInfo.trust.state === 'approved' ? 'check' : 'warning'} />
                       <span>
                         {envInfo.trust.state === 'approved'
-                          ? 'Vault is trusted'
-                          : 'Vault is not trusted'}
+                          ? 'Project is trusted'
+                          : 'Project is not trusted'}
                       </span>
                     </div>
                     {envInfo.trust.state === 'approved' ? (
@@ -1959,7 +1959,7 @@ export default function SettingsModal({
                   {scopedPackages.length === 0 ? (
                     <p className="meta">
                       {activeExtensionsScope === 'project'
-                        ? 'No installed packages for this vault yet.'
+                        ? 'No installed packages for this project yet.'
                         : 'No global installed packages yet.'}
                     </p>
                   ) : (
@@ -2012,7 +2012,7 @@ export default function SettingsModal({
                     <p className="meta">
                       {activeExtensionsScope === 'project' ? (
                         <>
-                          No extensions found in trusted <code>.pi/extensions/</code> or vault
+                          No extensions found in trusted <code>.pi/extensions/</code> or project
                           packages.
                         </>
                       ) : (
@@ -2025,12 +2025,12 @@ export default function SettingsModal({
                   ) : (
                     <div className="settings-card-list">
                       {builtinExtensions.map((builtin) => {
-                        const isVaultScope = activeExtensionsScope === 'project'
-                        const vaultUntrusted =
-                          isVaultScope &&
-                          Boolean(vaultPath) &&
+                        const isProjectScope = activeExtensionsScope === 'project'
+                        const projectUntrusted =
+                          isProjectScope &&
+                          Boolean(projectPath) &&
                           (envInfo?.trust.state === 'pending' || envInfo?.trust.state === 'denied')
-                        const isEnabled = isVaultScope
+                        const isEnabled = isProjectScope
                           ? builtin.effectiveEnabled
                           : builtin.globalEnabled
                         return (
@@ -2069,11 +2069,11 @@ export default function SettingsModal({
                                 </div>
                               </div>
 
-                              {isVaultScope ? (
+                              {isProjectScope ? (
                                 <select
                                   className="settings-override-select"
-                                  aria-label={`Vault override for built-in ${builtin.name}`}
-                                  disabled={busy || vaultUntrusted}
+                                  aria-label={`Project override for built-in ${builtin.name}`}
+                                  disabled={busy || projectUntrusted}
                                   value={builtin.projectOverride}
                                   onChange={(e) =>
                                     void handleSetBuiltinExtensionState(
@@ -2111,9 +2111,9 @@ export default function SettingsModal({
                       {scopedExtensions.map((ext) => {
                         const packagePath = getExtensionPackagePath(ext)
                         const isEnabled = ext.enabled !== false
-                        const vaultUntrusted =
+                        const projectUntrusted =
                           ext.scope === 'project' &&
-                          Boolean(vaultPath) &&
+                          Boolean(projectPath) &&
                           (envInfo?.trust.state === 'pending' || envInfo?.trust.state === 'denied')
                         const hasChips =
                           ext.hasPiExtension ||
@@ -2206,7 +2206,7 @@ export default function SettingsModal({
                               <Switch
                                 checked={isEnabled}
                                 aria-label={`${isEnabled ? 'Disable' : 'Enable'} extension ${ext.name}`}
-                                disabled={busy || vaultUntrusted}
+                                disabled={busy || projectUntrusted}
                                 onCheckedChange={(checked) =>
                                   void handleSetExtensionEnabled(ext, checked)
                                 }
@@ -2229,7 +2229,7 @@ export default function SettingsModal({
                       {activeExtensionsScope === 'project' ? (
                         <>
                           No skills found in trusted <code>.pi/skills/</code>,{' '}
-                          <code>.agents/skills/</code>, or vault packages.
+                          <code>.agents/skills/</code>, or project packages.
                         </>
                       ) : (
                         <>
@@ -2242,9 +2242,9 @@ export default function SettingsModal({
                     <div className="settings-card-list">
                       {scopedSkills.map((skill) => {
                         const isEnabled = skill.enabled !== false
-                        const vaultUntrusted =
+                        const projectUntrusted =
                           skill.scope === 'project' &&
-                          Boolean(vaultPath) &&
+                          Boolean(projectPath) &&
                           (envInfo?.trust.state === 'pending' || envInfo?.trust.state === 'denied')
                         return (
                           <div
@@ -2285,7 +2285,7 @@ export default function SettingsModal({
                               <Switch
                                 checked={isEnabled}
                                 aria-label={`${isEnabled ? 'Disable' : 'Enable'} skill ${skill.name}`}
-                                disabled={busy || vaultUntrusted}
+                                disabled={busy || projectUntrusted}
                                 onCheckedChange={(checked) =>
                                   void handleSetSkillEnabled(skill, checked)
                                 }
@@ -2303,7 +2303,7 @@ export default function SettingsModal({
             {/* ==================== MCP TAB ==================== */}
             {tab === 'mcp' && (
               <McpSettingsTab
-                vaultPath={vaultPath}
+                projectPath={projectPath}
                 envInfo={envInfo}
                 providers={providers}
                 busy={busy}
@@ -2319,7 +2319,7 @@ export default function SettingsModal({
             {/* ==================== CODEMODE TAB ==================== */}
             {tab === 'codemode' && (
               <CodemodeSettingsTab
-                vaultPath={vaultPath}
+                projectPath={projectPath}
                 envInfo={envInfo}
                 builtinExtensions={builtinExtensions}
                 busy={busy}
@@ -2336,7 +2336,7 @@ export default function SettingsModal({
             {tab === 'chat' && (
               <div className="settings-section-stack">
                 {providerOverridesBlocked && (
-                  <p className="meta">This vault uses global chat settings. Trust the vault in Extensions to enable provider overrides.</p>
+                  <p className="meta">This project uses global chat settings. Trust the project in Extensions to enable provider overrides.</p>
                 )}
                 {!providerOverridesBlocked && displayedSettings && (
                   <div className="settings-section settings-title-gen-section">
@@ -2737,7 +2737,7 @@ export default function SettingsModal({
                       <p className="meta" style={{ margin: '0.15rem 0 0' }}>
                         External files attached to chats are copied globally to{' '}
                         <code>~/.piframe/chat-attachments/</code>. Cleaning them up frees disk space
-                        without touching vault files or chat transcripts.
+                        without touching project files or chat transcripts.
                       </p>
                       <p className="meta" style={{ margin: '0.35rem 0 0' }}>
                         {attachmentStats && attachmentStats.fileCount > 0
@@ -3152,10 +3152,10 @@ export default function SettingsModal({
                     <dt>Global agent dir</dt>
                     <dd className="settings-about-mono">{envInfo?.agentDir || '~/.pi/agent'}</dd>
 
-                    {vaultPath && (
+                    {projectPath && (
                       <>
-                        <dt>Active vault</dt>
-                        <dd className="settings-about-mono">{vaultPath}</dd>
+                        <dt>Active project</dt>
+                        <dd className="settings-about-mono">{projectPath}</dd>
                       </>
                     )}
 
@@ -3215,7 +3215,7 @@ export default function SettingsModal({
                 entryUrl={activeExtensionTab.entryUrl}
                 label={activeExtensionTab.label}
                 context={activeExtensionTabContext}
-                mountKey={`${activeExtensionTab.tabKey}:${vaultPath ?? ''}:${envInfo?.trust.state ?? ''}`}
+                mountKey={`${activeExtensionTab.tabKey}:${projectPath ?? ''}:${envInfo?.trust.state ?? ''}`}
                 className="settings-extension-mount"
                 moduleLoader={moduleLoader}
               />
@@ -3228,7 +3228,7 @@ export default function SettingsModal({
           request={{
             title: 'Clean up all chat attachments?',
             detail:
-              'All copied external files attached across every chat session will be permanently removed from disk. Vault files and chat transcripts will not be affected.',
+              'All copied external files attached across every chat session will be permanently removed from disk. Project files and chat transcripts will not be affected.',
             confirmLabel: 'Clean up all',
             cancelLabel: 'Cancel',
             danger: true

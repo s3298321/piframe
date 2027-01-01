@@ -4,12 +4,12 @@
  * Storage layout (independent, non-merged `'piframe'` vs. `'pi'` channels):
  * - `'piframe'` target (default — piframe-only UI / backend settings & secrets):
  *   - Global regular settings: `<piframeHome>/extension-settings/<extensionId>.json` (`0o644` inside `0o700` dir)
- *   - Vault regular settings:  `<vault>/.piframe/extension-settings/<extensionId>.json` (only when vault is trusted)
- *   - Global secrets:          `<piframeHome>/extension-secrets/<extensionId>.json` (`0o600` inside `0o700` dir; never in vault)
+ *   - Project regular settings:  `<project>/.piframe/extension-settings/<extensionId>.json` (only when project is trusted)
+ *   - Global secrets:          `<piframeHome>/extension-secrets/<extensionId>.json` (`0o600` inside `0o700` dir; never in project)
  * - `'pi'` target (shared with vanilla `pi` CLI extensions):
  *   - Global regular settings: `<agentDir>/piframe-extension-settings/<extensionId>.json` (`0o644` inside `0o700` dir)
- *   - Vault regular settings:  `<vault>/.pi/piframe-extension-settings/<extensionId>.json` (only when vault is trusted)
- *   - Global secrets:          `<agentDir>/piframe-extension-secrets/<extensionId>.json` (`0o600` inside `0o700` dir; never in vault)
+ *   - Project regular settings:  `<project>/.pi/piframe-extension-settings/<extensionId>.json` (only when project is trusted)
+ *   - Global secrets:          `<agentDir>/piframe-extension-secrets/<extensionId>.json` (`0o600` inside `0o700` dir; never in project)
  *
  * Secret values follow Pi's `resolveConfigValue` convention:
  * - Literal string (`"sk-..."`)
@@ -37,7 +37,7 @@ import type {
   PiframeExtensionSettingsChangedEvent
 } from '../../shared/types'
 import { ensurePiAgentPaths } from '../pi/agent-dir'
-import { ensureVaultPiframeDir, resolvePiframeHomeDir } from '../vault/piframe-store'
+import { ensureProjectPiframeDir, resolvePiframeHomeDir } from '../project/piframe-store'
 
 const VALID_EXTENSION_ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/
 const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -51,15 +51,15 @@ export interface ExtensionSettingsStoreOptions {
   commandRunner?: (command: string) => string | undefined
   /**
    * Optional host callback invoked before a project-scoped write when `projectTrusted` is false.
-   * Returning `true` approves the vault (e.g. an explicit write in a clean `not_needed` vault).
+   * Returning `true` approves the project (e.g. an explicit write in a clean `not_needed` project).
    */
-  ensureProjectTrust?: (vaultPath: string) => boolean
+  ensureProjectTrust?: (projectPath: string) => boolean
 }
 
 export interface ExtensionSettingsContextState {
   agentDir?: string
   piframeHomeDir?: string
-  vaultPath: string | null
+  projectPath: string | null
   projectTrusted: boolean
 }
 
@@ -248,11 +248,11 @@ function defaultRunSecretCommand(command: string): string | undefined {
 export class ExtensionSettingsStore {
   private agentDirOverride: string | undefined
   private piframeHomeDirOverride: string | undefined
-  private vaultPath: string | null = null
+  private projectPath: string | null = null
   private projectTrusted = false
   private readonly envOverride: Readonly<Record<string, string | undefined>> | undefined
   private readonly commandRunner: (command: string) => string | undefined
-  private ensureProjectTrust: ((vaultPath: string) => boolean) | undefined
+  private ensureProjectTrust: ((projectPath: string) => boolean) | undefined
   private readonly commandCache = new Map<string, string | undefined>()
   private readonly changeListeners = new Set<
     (event: PiframeExtensionSettingsChangedEvent) => void
@@ -266,7 +266,7 @@ export class ExtensionSettingsStore {
     this.ensureProjectTrust = options.ensureProjectTrust
   }
 
-  setProjectTrustEnsurer(fn: ((vaultPath: string) => boolean) | undefined): void {
+  setProjectTrustEnsurer(fn: ((projectPath: string) => boolean) | undefined): void {
     this.ensureProjectTrust = fn
   }
 
@@ -277,17 +277,17 @@ export class ExtensionSettingsStore {
     if (state.piframeHomeDir !== undefined) {
       this.piframeHomeDirOverride = state.piframeHomeDir
     }
-    this.vaultPath = state.vaultPath
+    this.projectPath = state.projectPath
     this.projectTrusted = state.projectTrusted
   }
 
-  clearVaultContext(): void {
-    this.vaultPath = null
+  clearProjectContext(): void {
+    this.projectPath = null
     this.projectTrusted = false
   }
 
-  getVaultContext(): { vaultPath: string | null; projectTrusted: boolean } {
-    return { vaultPath: this.vaultPath, projectTrusted: this.projectTrusted }
+  getProjectContext(): { projectPath: string | null; projectTrusted: boolean } {
+    return { projectPath: this.projectPath, projectTrusted: this.projectTrusted }
   }
 
   onChange(handler: (event: PiframeExtensionSettingsChangedEvent) => void): () => void {
@@ -311,17 +311,17 @@ export class ExtensionSettingsStore {
     return path.join(piframeHome, 'extension-settings', `${safeId}.json`)
   }
 
-  getVaultSettingsPath(
+  getProjectSettingsPath(
     extensionId: string,
     target: ExtensionSettingsTarget = 'piframe'
   ): string | null {
-    if (!this.vaultPath) return null
+    if (!this.projectPath) return null
     const safeId = validateExtensionId(extensionId)
     const safeTarget = validateSettingsTarget(target)
     if (safeTarget === 'pi') {
-      return path.join(this.vaultPath, '.pi', 'piframe-extension-settings', `${safeId}.json`)
+      return path.join(this.projectPath, '.pi', 'piframe-extension-settings', `${safeId}.json`)
     }
-    return path.join(this.vaultPath, '.piframe', 'extension-settings', `${safeId}.json`)
+    return path.join(this.projectPath, '.piframe', 'extension-settings', `${safeId}.json`)
   }
 
   getGlobalSecretsPath(
@@ -351,18 +351,18 @@ export class ExtensionSettingsStore {
       return readJsonRecordFile(this.getGlobalSettingsPath(safeId, safeTarget))
     }
     if (scope === 'project') {
-      if (!this.vaultPath || !this.projectTrusted) return {}
-      const vaultFile = this.getVaultSettingsPath(safeId, safeTarget)
-      return vaultFile ? readJsonRecordFile(vaultFile) : {}
+      if (!this.projectPath || !this.projectTrusted) return {}
+      const projectFile = this.getProjectSettingsPath(safeId, safeTarget)
+      return projectFile ? readJsonRecordFile(projectFile) : {}
     }
 
     const globalValues = readJsonRecordFile(this.getGlobalSettingsPath(safeId, safeTarget))
-    if (!this.vaultPath || !this.projectTrusted) {
+    if (!this.projectPath || !this.projectTrusted) {
       return globalValues
     }
-    const vaultFile = this.getVaultSettingsPath(safeId, safeTarget)
-    const vaultValues = vaultFile ? readJsonRecordFile(vaultFile) : {}
-    return { ...globalValues, ...vaultValues }
+    const projectFile = this.getProjectSettingsPath(safeId, safeTarget)
+    const projectValues = projectFile ? readJsonRecordFile(projectFile) : {}
+    return { ...globalValues, ...projectValues }
   }
 
   get(
@@ -395,8 +395,8 @@ export class ExtensionSettingsStore {
       current[safeKey] = sanitizeJsonValue(value)
     }
 
-    if (scope === 'project' && safeTarget === 'piframe' && this.vaultPath) {
-      ensureVaultPiframeDir(this.vaultPath)
+    if (scope === 'project' && safeTarget === 'piframe' && this.projectPath) {
+      ensureProjectPiframeDir(this.projectPath)
     }
     ensurePrivateDir(path.dirname(filePath))
     writeJsonRecordAtomically(filePath, current, 0o644)
@@ -645,11 +645,11 @@ export class ExtensionSettingsStore {
     target: ExtensionSettingsTarget
   ): string {
     if (scope === 'project') {
-      const vaultFile = this.getVaultSettingsPath(safeId, target)
-      if (!vaultFile) {
-        throw new Error('Cannot save vault-local extension settings: no vault is open.')
+      const projectFile = this.getProjectSettingsPath(safeId, target)
+      if (!projectFile) {
+        throw new Error('Cannot save project-local extension settings: no project is open.')
       }
-      return vaultFile
+      return projectFile
     }
     return this.getGlobalSettingsPath(safeId, target)
   }
@@ -661,24 +661,24 @@ export class ExtensionSettingsStore {
     allowAutoApprove: boolean
   ): string {
     if (scope === 'project') {
-      if (!this.vaultPath) {
-        throw new Error('Cannot save vault-local extension settings: no vault is open.')
+      if (!this.projectPath) {
+        throw new Error('Cannot save project-local extension settings: no project is open.')
       }
       if (!this.projectTrusted) {
-        const approved = allowAutoApprove && this.ensureProjectTrust?.(this.vaultPath) === true
+        const approved = allowAutoApprove && this.ensureProjectTrust?.(this.projectPath) === true
         if (approved) {
           this.projectTrusted = true
         } else {
           throw new Error(
-            'Cannot save vault-local extension settings: the current vault is not trusted.'
+            'Cannot save project-local extension settings: the current project is not trusted.'
           )
         }
       }
-      const vaultFile = this.getVaultSettingsPath(safeId, target)
-      if (!vaultFile) {
-        throw new Error('Cannot save vault-local extension settings: no vault is open.')
+      const projectFile = this.getProjectSettingsPath(safeId, target)
+      if (!projectFile) {
+        throw new Error('Cannot save project-local extension settings: no project is open.')
       }
-      return vaultFile
+      return projectFile
     }
     return this.getGlobalSettingsPath(safeId, target)
   }

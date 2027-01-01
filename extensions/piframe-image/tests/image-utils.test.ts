@@ -57,26 +57,26 @@ describe('image-utils', () => {
   })
 
   it('appends cache-busting version query parameter without corrupting existing queries or fragments', () => {
-    expect(buildVersionedAssetUrl('piframe-asset://vault/a.png', 'abc123')).toBe(
-      'piframe-asset://vault/a.png?v=abc123'
+    expect(buildVersionedAssetUrl('piframe-asset://project/a.png', 'abc123')).toBe(
+      'piframe-asset://project/a.png?v=abc123'
     )
-    expect(buildVersionedAssetUrl('piframe-asset://vault/a.png?foo=1', 'abc123')).toBe(
-      'piframe-asset://vault/a.png?foo=1&v=abc123'
+    expect(buildVersionedAssetUrl('piframe-asset://project/a.png?foo=1', 'abc123')).toBe(
+      'piframe-asset://project/a.png?foo=1&v=abc123'
     )
-    expect(buildVersionedAssetUrl('piframe-asset://vault/a.png#frag', 'abc123')).toBe(
-      'piframe-asset://vault/a.png?v=abc123#frag'
+    expect(buildVersionedAssetUrl('piframe-asset://project/a.png#frag', 'abc123')).toBe(
+      'piframe-asset://project/a.png?v=abc123#frag'
     )
-    expect(buildVersionedAssetUrl('piframe-asset://vault/a.png?foo=1#frag', 'abc123')).toBe(
-      'piframe-asset://vault/a.png?foo=1&v=abc123#frag'
+    expect(buildVersionedAssetUrl('piframe-asset://project/a.png?foo=1#frag', 'abc123')).toBe(
+      'piframe-asset://project/a.png?foo=1&v=abc123#frag'
     )
-    expect(buildVersionedAssetUrl('piframe-asset://vault/a.png', '')).toBe(
-      'piframe-asset://vault/a.png'
+    expect(buildVersionedAssetUrl('piframe-asset://project/a.png', '')).toBe(
+      'piframe-asset://project/a.png'
     )
-    expect(buildVersionedAssetUrl('piframe-asset://vault/a.png', null)).toBe(
-      'piframe-asset://vault/a.png'
+    expect(buildVersionedAssetUrl('piframe-asset://project/a.png', null)).toBe(
+      'piframe-asset://project/a.png'
     )
-    expect(buildVersionedAssetUrl('piframe-asset://vault/a.png', 'a/b c?d')).toBe(
-      'piframe-asset://vault/a.png?v=a%2Fb%20c%3Fd'
+    expect(buildVersionedAssetUrl('piframe-asset://project/a.png', 'a/b c?d')).toBe(
+      'piframe-asset://project/a.png?v=a%2Fb%20c%3Fd'
     )
   })
 

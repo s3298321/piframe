@@ -3,10 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DEFAULT_VAULT_SETTINGS,
-  type VaultFileLayerStatus,
-  type VaultSettings,
-  type VaultState
+  DEFAULT_PROJECT_SETTINGS,
+  type ProjectFileLayerStatus,
+  type ProjectSettings,
+  type ProjectState
 } from '../../src/shared/types'
 import type {
   FileLayerPromptContext,
@@ -95,24 +95,24 @@ describe('File-layer prompt coordination in App', () => {
   })
 
   function installMockPiframe() {
-    let settings: VaultSettings = {
-      ...DEFAULT_VAULT_SETTINGS,
+    let settings: ProjectSettings = {
+      ...DEFAULT_PROJECT_SETTINGS,
       chatOpen: false,
       activeWorkspaceId: 'organizer',
       activeFilePath: null,
       expandedFolders: []
     }
-    const status: VaultFileLayerStatus = {
+    const status: ProjectFileLayerStatus = {
       registered: true,
-      extensionId: 'piframe-private',
-      label: 'Private Files',
+      extensionId: 'sample-layer',
+      label: 'Protected Files',
       initialized: true,
       locked: true,
-      promptEntryUrl: 'piframe-ext://piframe-private/prompt.mjs',
+      promptEntryUrl: 'piframe-ext://sample-layer/prompt.mjs',
       protectedFileCount: 1
     }
-    const vaultState: VaultState = {
-      vault: { path: '/Users/dev/vault', name: 'vault', lastOpenedAt: 1000 },
+    const projectState: ProjectState = {
+      project: { path: '/Users/dev/project', name: 'project', lastOpenedAt: 1000 },
       settings,
       tree: []
     }
@@ -124,7 +124,7 @@ describe('File-layer prompt coordination in App', () => {
         kind: 'file'
         extension: string
       }>>()
-      .mockRejectedValueOnce(new Error('PIFRAME_FILE_LAYER_LOCKED: Vault is locked'))
+      .mockRejectedValueOnce(new Error('PIFRAME_FILE_LAYER_LOCKED: Project is locked'))
       .mockResolvedValueOnce({
         path: 'secret.md',
         name: 'secret.md',
@@ -148,11 +148,11 @@ describe('File-layer prompt coordination in App', () => {
         windowReady: vi.fn(),
         openExternal: vi.fn(async () => undefined)
       },
-      vault: {
-        getState: vi.fn(async () => vaultState),
+      project: {
+        getState: vi.fn(async () => projectState),
         getRecent: vi.fn(async () => []),
         getTree: vi.fn(async () => []),
-        updateSettings: vi.fn(async (patch: Partial<VaultSettings>) => {
+        updateSettings: vi.fn(async (patch: Partial<ProjectSettings>) => {
           settings = { ...settings, ...patch }
           return settings
         }),
@@ -178,7 +178,7 @@ describe('File-layer prompt coordination in App', () => {
       extensions: {
         list: vi.fn(async () => [
           {
-            id: 'piframe-organizer',
+            id: 'sample-workspace',
             name: 'Organizer',
             version: '1.0.0',
             enabled: true,
@@ -188,10 +188,10 @@ describe('File-layer prompt coordination in App', () => {
             chatBlocks: [],
             workspaces: [
               {
-                extensionId: 'piframe-organizer',
+                extensionId: 'sample-workspace',
                 id: 'organizer',
                 label: 'Organizer',
-                entryUrl: 'piframe-ext://piframe-organizer/ws.mjs'
+                entryUrl: 'piframe-ext://sample-workspace/ws.mjs'
               }
             ]
           }

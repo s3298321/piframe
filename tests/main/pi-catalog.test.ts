@@ -66,7 +66,7 @@ describe('fetchOfficialExtensionCatalog', () => {
           description: 'Markdown editor',
           maintainers: [{ name: OFFICIAL_NPM_MAINTAINER }],
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             topics: ['Writing', 'Research'],
             fileHandlers: [{ id: 'md', label: 'Markdown', extensions: ['.md'], entry: './dist/md.mjs' }],
             settingsTabs: [{ id: 'md-settings', label: 'Markdown', entry: './dist/settings.mjs' }]
@@ -81,7 +81,7 @@ describe('fetchOfficialExtensionCatalog', () => {
           description: 'Taken over on /latest',
           maintainers: [{ name: 'someone-else' }],
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             topics: ['Coding']
           }
         })
@@ -150,7 +150,7 @@ describe('fetchOfficialExtensionCatalog', () => {
           description: 'PDF viewer',
           maintainers: [{ name: OFFICIAL_NPM_MAINTAINER }],
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             topics: ['Science', 'Research', 'Study'],
             fileHandlers: [{ id: 'pdf', label: 'PDF', extensions: ['.pdf'], entry: './dist/pdf.mjs' }]
           }
@@ -164,7 +164,7 @@ describe('fetchOfficialExtensionCatalog', () => {
           description: 'Notebook editor',
           maintainers: [{ name: OFFICIAL_NPM_MAINTAINER }],
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             topics: ['Science', 'Coding', 'Research'],
             fileHandlers: [{ id: 'nb', label: 'Notebook', extensions: ['.ipynb'], entry: './dist/nb.mjs' }],
             workspaces: [{ id: 'ws', label: 'WS', entry: './dist/ws.mjs' }],
@@ -182,7 +182,7 @@ describe('fetchOfficialExtensionCatalog', () => {
           maintainers: [{ name: OFFICIAL_NPM_MAINTAINER }],
           pi: { extensions: ['./dist/index.mjs'] },
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             topics: ['Coding', 'Science']
           }
         })
@@ -241,7 +241,7 @@ describe('fetchOfficialExtensionCatalog', () => {
           version: '1.0.0',
           description: 'Markdown',
           maintainers: [{ name: OFFICIAL_NPM_MAINTAINER }],
-          piframe: { apiVersion: 1, topics: ['Writing'] }
+          piframe: { apiVersion: 2, topics: ['Writing'] }
         })
       }
 

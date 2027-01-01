@@ -5,10 +5,13 @@
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   min-height: 140px;
   max-height: 75%;
   min-width: 0;
-  border-top: 1px solid var(--border);
+  margin: 0 10px 10px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-xs, 4px);
   background: var(--bg);
   color: var(--fg);
 }
@@ -16,7 +19,8 @@
 .piframe-terminal-host[data-open='false'] {
   height: 0 !important;
   min-height: 0;
-  border-top-width: 0;
+  margin: 0;
+  border-width: 0;
   overflow: hidden;
   visibility: hidden;
   pointer-events: none;
@@ -24,10 +28,11 @@
 
 .terminal-grip {
   position: absolute;
-  top: -3px;
-  left: 0;
-  right: 0;
+  top: -4px;
+  left: 6px;
+  right: 6px;
   height: 7px;
+  border-radius: 999px;
   cursor: row-resize;
   z-index: 4;
 }
@@ -45,6 +50,7 @@
   gap: 8px;
   padding: 0 6px 0 8px;
   border-bottom: 1px solid var(--border);
+  border-radius: calc(var(--pf-radius-xs, 4px) - 1px) calc(var(--pf-radius-xs, 4px) - 1px) 0 0;
   background: color-mix(in srgb, var(--card) 78%, var(--bg));
   user-select: none;
   min-width: 0;
@@ -162,6 +168,7 @@
   min-height: 0;
   min-width: 0;
   padding: 6px 8px 4px;
+  border-radius: 0 0 calc(var(--pf-radius-xs, 4px) - 1px) calc(var(--pf-radius-xs, 4px) - 1px);
   background: var(--bg);
   overflow: hidden;
 }

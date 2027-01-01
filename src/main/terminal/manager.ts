@@ -1,10 +1,10 @@
 /**
- * Main-process PTY lifecycle manager for integrated vault terminals.
+ * Main-process PTY lifecycle manager for integrated project terminals.
  *
- * - Spawns interactive login shells rooted in the active vault directory.
+ * - Spawns interactive login shells rooted in the active project directory.
  * - Isolates sessions strictly by owning BrowserWindow (`ownerWindowId`).
  * - Coalesces rapid PTY output chunks to avoid flooding Electron IPC.
- * - Guarantees deterministic cleanup on window close, reload, vault switch, and app quit.
+ * - Guarantees deterministic cleanup on window close, reload, project switch, and app quit.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -17,7 +17,7 @@ import type {
   TerminalExitEvent,
   TerminalSessionInfo
 } from '../../shared/types'
-import { resolveVaultPath } from '../vault/paths'
+import { resolveProjectPath } from '../project/paths'
 
 const DEFAULT_COLS = 80
 const DEFAULT_ROWS = 24
@@ -56,7 +56,7 @@ export type PtySpawnFn = (
 ) => PtyProcessLike
 
 export interface TerminalManagerOptions {
-  getVaultPath: () => string | null
+  getProjectPath: () => string | null
   onData: (ownerWindowId: number, event: TerminalDataEvent) => void
   onExit: (ownerWindowId: number, event: TerminalExitEvent) => void
   /** Injectable PTY factory for deterministic unit tests. */
@@ -173,7 +173,7 @@ export function buildTerminalEnv(
 }
 
 export class TerminalManager {
-  private readonly getVaultPath: () => string | null
+  private readonly getProjectPath: () => string | null
   private readonly emitData: (ownerWindowId: number, event: TerminalDataEvent) => void
   private readonly emitExit: (ownerWindowId: number, event: TerminalExitEvent) => void
   private readonly customPtySpawn?: PtySpawnFn
@@ -183,7 +183,7 @@ export class TerminalManager {
   private readonly sessions = new Map<string, ManagedTerminalSession>()
 
   constructor(options: TerminalManagerOptions) {
-    this.getVaultPath = options.getVaultPath
+    this.getProjectPath = options.getProjectPath
     this.emitData = options.onData
     this.emitExit = options.onExit
     this.customPtySpawn = options.ptySpawn
@@ -193,18 +193,18 @@ export class TerminalManager {
   }
 
   private resolveCwd(cwdRelPath?: string): string {
-    const vaultPath = this.getVaultPath()
-    if (!vaultPath) {
-      throw new Error('Cannot open a terminal when no vault is open.')
+    const projectPath = this.getProjectPath()
+    if (!projectPath) {
+      throw new Error('Cannot open a terminal when no project is open.')
     }
     if (typeof cwdRelPath === 'string' && cwdRelPath.trim().length > 0) {
-      const resolved = resolveVaultPath(vaultPath, cwdRelPath)
+      const resolved = resolveProjectPath(projectPath, cwdRelPath)
       if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
         throw new Error(`Terminal working directory does not exist: ${cwdRelPath}`)
       }
       return resolved
     }
-    return vaultPath
+    return projectPath
   }
 
   create(ownerWindowId: number, options?: TerminalCreateOptions): TerminalSessionInfo {

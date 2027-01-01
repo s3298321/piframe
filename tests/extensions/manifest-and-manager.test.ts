@@ -17,7 +17,7 @@ import {
   PiframeExtensionManager
 } from '../../src/main/extensions'
 import { parsePiframeManifestObject } from '../../src/main/extensions/manifest'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
 import { createAwarenessExtension } from '../../src/main/pi/workspace-extensions'
 import {
@@ -60,7 +60,7 @@ function createFixtureExtension(
     writeFileSync(
       path.join(dir, 'piframe', 'main.mjs'),
       `export default function activate(ctx) {
-        ctx.registerRpc('ping', (params) => ({ pong: true, vault: ctx.vaultPath, echo: params }))
+        ctx.registerRpc('ping', (params) => ({ pong: true, project: ctx.projectPath, echo: params }))
       }\n`,
       'utf8'
     )
@@ -74,7 +74,7 @@ function createFixtureExtension(
       description: `${name} description`,
       pi: { extensions: ['./index.js'] },
       piframe: {
-        apiVersion: 1,
+        apiVersion: 2,
         ...(options.withBackend ? { main: './piframe/main.mjs' } : {}),
         fileHandlers: [
           {
@@ -112,14 +112,14 @@ function createFixtureExtension(
 describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protocol', () => {
   let tempDir: string
   let agentDir: string
-  let vaultDir: string
+  let projectDir: string
 
   beforeEach(() => {
     tempDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-ext-')))
     agentDir = path.join(tempDir, 'pi-agent')
-    vaultDir = path.join(tempDir, 'vault')
+    projectDir = path.join(tempDir, 'project')
     mkdirSync(path.join(agentDir, 'extensions'), { recursive: true })
-    mkdirSync(path.join(vaultDir, '.pi', 'extensions'), { recursive: true })
+    mkdirSync(path.join(projectDir, '.pi', 'extensions'), { recursive: true })
   })
 
   afterEach(() => {
@@ -135,29 +135,40 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     expect(meta.error).toMatch(/escapes extension root/i)
   })
 
-  it('discovers global and trusted vault-local extensions, loads piframe.main backend, and serves ESM via piframe-ext://', async () => {
+  it('rejects apiVersion 1 manifests with an error referencing apiVersion 2 and accepts apiVersion 2', () => {
+    const extV1 = path.join(agentDir, 'extensions', 'legacy-v1')
+    mkdirSync(extV1, { recursive: true })
+    expect(() => parsePiframeManifestObject(extV1, { apiVersion: 1 })).toThrow(/2/)
+
+    const extV2 = path.join(agentDir, 'extensions', 'modern-v2')
+    mkdirSync(extV2, { recursive: true })
+    const parsed = parsePiframeManifestObject(extV2, { apiVersion: 2 })
+    expect(parsed.apiVersion).toBe(2)
+  })
+
+  it('discovers global and trusted project-local extensions, loads piframe.main backend, and serves ESM via piframe-ext://', async () => {
     createFixtureExtension(path.join(agentDir, 'extensions'), 'global-slides', {
       withBackend: true
     })
-    createFixtureExtension(path.join(vaultDir, '.pi', 'extensions'), 'vault-course')
+    createFixtureExtension(path.join(projectDir, '.pi', 'extensions'), 'project-course')
 
     const manager = new PiframeExtensionManager()
     try {
-      // Untrusted vault: only global extension loads
+      // Untrusted project: only global extension loads
       const untrustedList = await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
       expect(untrustedList.map((e) => e.id)).toEqual(['global-slides'])
 
-      // Trusted vault: both load
+      // Trusted project: both load
       const trustedList = await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: true
       })
-      expect(trustedList.map((e) => e.id)).toEqual(['global-slides', 'vault-course'])
+      expect(trustedList.map((e) => e.id)).toEqual(['global-slides', 'project-course'])
 
       const slidesExt = trustedList.find((e) => e.id === 'global-slides')!
       expect(slidesExt.description).toBe('global-slides description')
@@ -170,7 +181,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
       // Call backend RPC registered by piframe.main
       const pong = await manager.callBackend('global-slides', 'ping', { ok: 1 })
-      expect(pong).toEqual({ pong: true, vault: vaultDir, echo: { ok: 1 } })
+      expect(pong).toEqual({ pong: true, project: projectDir, echo: { ok: 1 } })
 
       // Verify piframe-ext:// protocol serves valid ESM with text/javascript and blocks traversal
       const handler = createPiframeExtHandler((id) => manager.getExtensionRootDir(id))
@@ -218,7 +229,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     try {
       const discovered = await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false,
         configuredPackages: [
           {
@@ -270,7 +281,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       JSON.stringify({
         name: 'extensionless-viewer',
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           fileHandlers: [
             {
               id: 'plain',
@@ -292,7 +303,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       JSON.stringify({
         name: 'makefile-viewer',
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           fileHandlers: [
             {
               id: 'makefile',
@@ -310,7 +321,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     try {
       const discovered = await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
 
@@ -341,7 +352,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       JSON.stringify({
         name: 'alpha-csv',
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           fileHandlers: [
             {
               id: 'csv-table',
@@ -355,20 +366,20 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       'utf8'
     )
 
-    // Vault-local CSV viewer (project scope, default priority) should beat global default CSV viewer
-    const csvVaultDir = path.join(vaultDir, '.pi', 'extensions', 'zeta-csv')
-    mkdirSync(csvVaultDir, { recursive: true })
-    writeFileSync(path.join(csvVaultDir, 'csv.mjs'), 'export default function mount() {}\n', 'utf8')
+    // Project-local CSV viewer (project scope, default priority) should beat global default CSV viewer
+    const csvProjectDir = path.join(projectDir, '.pi', 'extensions', 'zeta-csv')
+    mkdirSync(csvProjectDir, { recursive: true })
+    writeFileSync(path.join(csvProjectDir, 'csv.mjs'), 'export default function mount() {}\n', 'utf8')
     writeFileSync(
-      path.join(csvVaultDir, 'package.json'),
+      path.join(csvProjectDir, 'package.json'),
       JSON.stringify({
         name: 'zeta-csv',
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           fileHandlers: [
             {
-              id: 'vault-csv',
-              label: 'Vault CSV',
+              id: 'project-csv',
+              label: 'Project CSV',
               extensions: ['.csv'],
               entry: './csv.mjs'
             }
@@ -388,7 +399,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         JSON.stringify({
           name: mdName,
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             fileHandlers: [
               {
                 id: 'editor',
@@ -407,7 +418,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     try {
       const discovered = await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: true,
         configuredPackages: [
           {
@@ -419,19 +430,19 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         ]
       })
 
-      // 1. Default ranking for .csv: vault default -> global default -> fallback text editor
+      // 1. Default ranking for .csv: project default -> global default -> fallback text editor
       const csvRes = resolveFileHandlers(discovered, 'data/sales.csv')
       expect(csvRes.handlers.map(getFileHandlerKey)).toEqual([
-        'zeta-csv:vault-csv',
+        'zeta-csv:project-csv',
         'alpha-csv:csv-table',
         'piframe-text-editor:text-editor'
       ])
-      expect(csvRes.active && getFileHandlerKey(csvRes.active)).toBe('zeta-csv:vault-csv')
+      expect(csvRes.active && getFileHandlerKey(csvRes.active)).toBe('zeta-csv:project-csv')
       expect(csvRes.overrideTarget).toEqual({ key: '.csv', label: '.csv files' })
 
-      // 2. Per-vault override promotes fallback text editor to default for .csv
+      // 2. Per-project override promotes fallback text editor to default for .csv
       const overriddenCsv = resolveFileHandlers(discovered, 'data/sales.csv', {
-        vaultOverrides: { '.csv': 'piframe-text-editor:text-editor' }
+        projectOverrides: { '.csv': 'piframe-text-editor:text-editor' }
       })
       expect(overriddenCsv.active && getFileHandlerKey(overriddenCsv.active)).toBe(
         'piframe-text-editor:text-editor'
@@ -442,7 +453,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
       // 3. Temporary per-file session override changes `active` without altering `defaultHandler`
       const sessionCsv = resolveFileHandlers(discovered, 'data/sales.csv', {
-        vaultOverrides: { '.csv': 'piframe-text-editor:text-editor' },
+        projectOverrides: { '.csv': 'piframe-text-editor:text-editor' },
         fileOverride: 'alpha-csv:csv-table'
       })
       expect(sessionCsv.active && getFileHandlerKey(sessionCsv.active)).toBe('alpha-csv:csv-table')
@@ -452,9 +463,9 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
       // 4. Stale override for an uninstalled extension gracefully falls back to ranked default
       const staleRes = resolveFileHandlers(discovered, 'data/sales.csv', {
-        vaultOverrides: { '.csv': 'uninstalled-ext:viewer' }
+        projectOverrides: { '.csv': 'uninstalled-ext:viewer' }
       })
-      expect(staleRes.active && getFileHandlerKey(staleRes.active)).toBe('zeta-csv:vault-csv')
+      expect(staleRes.active && getFileHandlerKey(staleRes.active)).toBe('zeta-csv:project-csv')
 
       // 5. Deterministic alphabetical tie-breaker when scope/priority/specificity tie
       const mdRes = resolveFileHandlers(discovered, 'notes/doc.md')
@@ -485,10 +496,10 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       path.join(extDir, 'piframe', 'main.mjs'),
       `export default async function activate(ctx) {
         const log = globalThis.${traceKey}
-        const tag = ctx.vaultPath === null ? 'null' : ctx.vaultPath
+        const tag = ctx.projectPath === null ? 'null' : ctx.projectPath
         log.push('activate:start:' + tag)
         await new Promise((resolve) => setTimeout(resolve, 40))
-        ctx.registerRpc('whoami', () => ({ vault: ctx.vaultPath }))
+        ctx.registerRpc('whoami', () => ({ project: ctx.projectPath }))
         log.push('activate:end:' + tag)
         return async () => {
           log.push('dispose:start:' + tag)
@@ -504,7 +515,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         name: 'slow-backend',
         version: '1.0.0',
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           main: './piframe/main.mjs'
         }
       }),
@@ -515,12 +526,12 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     try {
       const p1 = manager.reload({
         agentDir,
-        vaultPath: null,
+        projectPath: null,
         projectTrusted: false
       })
       const p2 = manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: true
       })
 
@@ -532,30 +543,30 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         'activate:end:null',
         'dispose:start:null',
         'dispose:end:null',
-        `activate:start:${vaultDir}`,
-        `activate:end:${vaultDir}`
+        `activate:start:${projectDir}`,
+        `activate:end:${projectDir}`
       ])
 
       const who = await manager.callBackend('slow-backend', 'whoami')
-      expect(who).toEqual({ vault: vaultDir })
+      expect(who).toEqual({ project: projectDir })
 
       // Also verify dispose() waits for an in-flight reload() instead of leaking a backend.
       log.length = 0
       const p3 = manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: true
       })
       const pDispose = manager.dispose()
       await Promise.all([p3, pDispose])
 
       expect(log).toEqual([
-        `dispose:start:${vaultDir}`,
-        `dispose:end:${vaultDir}`,
-        `activate:start:${vaultDir}`,
-        `activate:end:${vaultDir}`,
-        `dispose:start:${vaultDir}`,
-        `dispose:end:${vaultDir}`
+        `dispose:start:${projectDir}`,
+        `dispose:end:${projectDir}`,
+        `activate:start:${projectDir}`,
+        `activate:end:${projectDir}`,
+        `dispose:start:${projectDir}`,
+        `dispose:end:${projectDir}`
       ])
       await expect(manager.callBackend('slow-backend', 'whoami')).rejects.toThrow(/does not expose/)
     } finally {
@@ -585,7 +596,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       JSON.stringify({
         name: 'zeta-tools',
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           main: './main.mjs',
           settingsTabs: [
             {
@@ -609,7 +620,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       JSON.stringify({
         name: 'bad-settings-ext',
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           settingsTabs: [{ id: 'providers', label: 'Hijack Providers', entry: './settings.mjs' }]
         }
       }),
@@ -626,7 +637,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       const discovered = await manager.reload({
         agentDir,
         piframeHomeDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: true
       })
 
@@ -641,15 +652,15 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       expect(zeta.settingsTabs[0]!.entryUrl).toContain('piframe-ext://zeta-tools/settings.mjs')
       expect(zeta.settingsTabs[0]!.iconUrl).toContain('piframe-ext://zeta-tools/icon.svg')
 
-      // Write global + vault setting & global secret via host store, verify backend & __PIFRAME__ see them
+      // Write global + project setting & global secret via host store, verify backend & __PIFRAME__ see them
       manager.getSettingsStore().set('zeta-tools', 'endpoint', 'https://global.example', 'user')
-      manager.getSettingsStore().set('zeta-tools', 'endpoint', 'https://vault.example', 'project')
+      manager.getSettingsStore().set('zeta-tools', 'endpoint', 'https://project.example', 'project')
       manager.getSettingsStore().setSecret('zeta-tools', 'token', 'secret-xyz-1234')
 
       const res = await manager.callBackend('zeta-tools', 'readConfig')
-      expect(res).toEqual({ endpoint: 'https://vault.example', secret: 'secret-xyz-1234' })
+      expect(res).toEqual({ endpoint: 'https://project.example', secret: 'secret-xyz-1234' })
       expect(globalThis.__PIFRAME__?.getSettings('zeta-tools').get('endpoint')).toBe(
-        'https://vault.example'
+        'https://project.example'
       )
       expect(globalThis.__PIFRAME__?.getSettings('zeta-tools').resolveSecret('token')).toBe(
         'secret-xyz-1234'
@@ -659,8 +670,8 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     }
   })
 
-  it('exposes live VaultManager active file, navigation history, and active workspace via globalThis.__PIFRAME__ for builtin:awareness', async () => {
-    const vm = new VaultManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
+  it('exposes live ProjectManager active file, navigation history, and active workspace via globalThis.__PIFRAME__ for builtin:awareness', async () => {
+    const vm = new ProjectManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
     const manager = new PiframeExtensionManager({
       navigation: {
         getActiveFile: () => vm.getActiveFile(),
@@ -676,13 +687,13 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
     try {
       for (let i = 1; i <= 18; i += 1) {
-        writeFileSync(path.join(vaultDir, `note-${i}.md`), `# Note ${i}\n`, 'utf8')
+        writeFileSync(path.join(projectDir, `note-${i}.md`), `# Note ${i}\n`, 'utf8')
       }
-      vm.open(vaultDir)
+      vm.open(projectDir)
 
       await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
 
@@ -710,7 +721,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         {},
         undefined,
         undefined,
-        { cwd: vaultDir }
+        { cwd: projectDir }
       )
       expect(activeResult.content[0].text).toBe('Currently open file: note-18.md')
       expect(activeResult.details).toEqual({
@@ -724,7 +735,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         {},
         undefined,
         undefined,
-        { cwd: vaultDir }
+        { cwd: projectDir }
       )
       expect(historyResult.details.source).toBe('piframe-host')
       expect(historyResult.details.count).toBe(15)
@@ -736,7 +747,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         {},
         undefined,
         undefined,
-        { cwd: vaultDir }
+        { cwd: projectDir }
       )
       expect(workspaceResult.details).toEqual({
         kind: 'files',
@@ -749,7 +760,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
       // Verify Pi's DefaultResourceLoader loads builtin:awareness directly with zero errors
       const loader = new DefaultResourceLoader({
-        cwd: vaultDir,
+        cwd: projectDir,
         agentDir,
         extensionFactories: [
           {
@@ -787,7 +798,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     try {
       const discovered = await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false,
         configuredPackages: [
           {
@@ -809,7 +820,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       expect(oc?.settingsTabs).toHaveLength(1)
       expect(oc?.settingsTabs[0]?.id).toBe('opencourse')
 
-      // Backend RPC responds cleanly on a fresh vault with zero DB
+      // Backend RPC responds cleanly on a fresh project with zero DB
       const courses = await manager.callBackend('piframe-opencourse', 'courses.list')
       expect(courses).toEqual([])
       const docs = await manager.callBackend('piframe-opencourse', 'documents.list')
@@ -817,7 +828,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
       // Pi's DefaultResourceLoader loads extensions/piframe-opencourse with zero errors and all 13 tools
       const loader = new DefaultResourceLoader({
-        cwd: vaultDir,
+        cwd: projectDir,
         agentDir,
         additionalExtensionPaths: [extRoot]
       })
@@ -863,7 +874,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       path.join(extADir, 'package.json'),
       JSON.stringify({
         name: 'ext-a',
-        piframe: { apiVersion: 1, main: './main.mjs' }
+        piframe: { apiVersion: 2, main: './main.mjs' }
       }),
       'utf8'
     )
@@ -883,7 +894,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       path.join(extBDir, 'package.json'),
       JSON.stringify({
         name: 'ext-b',
-        piframe: { apiVersion: 1, main: './main.mjs' }
+        piframe: { apiVersion: 2, main: './main.mjs' }
       }),
       'utf8'
     )
@@ -894,7 +905,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     try {
       await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
 
@@ -917,7 +928,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       serviceEvents.length = 0
       await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
       expect(serviceEvents[0]).toEqual([])
@@ -936,11 +947,11 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
   })
 
   it('merges fileLayer and multiple extension file-tree context action providers with namespaced leaf IDs', async () => {
-    mkdirSync(path.join(vaultDir, 'notes'), { recursive: true })
-    writeFileSync(path.join(vaultDir, 'notes', 'a.md'), '# A\n', 'utf8')
+    mkdirSync(path.join(projectDir, 'notes'), { recursive: true })
+    writeFileSync(path.join(projectDir, 'notes', 'a.md'), '# A\n', 'utf8')
 
-    const vm = new VaultManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
-    vm.open(vaultDir)
+    const vm = new ProjectManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
+    vm.open(projectDir)
 
     const fileLayerCalls: Array<{ actionId: string; relPath: string }> = []
     vm.setFileLayer({
@@ -985,7 +996,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     )
     writeFileSync(
       path.join(orgExtDir, 'package.json'),
-      JSON.stringify({ name: 'org-ext', piframe: { apiVersion: 1, main: './main.mjs' } }),
+      JSON.stringify({ name: 'org-ext', piframe: { apiVersion: 2, main: './main.mjs' } }),
       'utf8'
     )
 
@@ -1006,12 +1017,12 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     )
     writeFileSync(
       path.join(otherExtDir, 'package.json'),
-      JSON.stringify({ name: 'other-ext', piframe: { apiVersion: 1, main: './main.mjs' } }),
+      JSON.stringify({ name: 'other-ext', piframe: { apiVersion: 2, main: './main.mjs' } }),
       'utf8'
     )
 
     const manager = new PiframeExtensionManager({
-      vault: {
+      project: {
         files: {
           stat: (p) => vm.statFile(p),
           readText: (p) => vm.readText(p),
@@ -1031,7 +1042,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     try {
       await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
 
@@ -1062,15 +1073,15 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     }
   })
 
-  it('drops stale context actions and routes if vault closes, switches, or provider unregisters mid-await', async () => {
-    mkdirSync(path.join(vaultDir, 'notes'), { recursive: true })
-    writeFileSync(path.join(vaultDir, 'notes', 'a.md'), '# A\n', 'utf8')
-    const secondVault = path.join(tempDir, 'vault-2')
-    mkdirSync(path.join(secondVault, 'notes'), { recursive: true })
-    writeFileSync(path.join(secondVault, 'notes', 'a.md'), '# A2\n', 'utf8')
+  it('drops stale context actions and routes if project closes, switches, or provider unregisters mid-await', async () => {
+    mkdirSync(path.join(projectDir, 'notes'), { recursive: true })
+    writeFileSync(path.join(projectDir, 'notes', 'a.md'), '# A\n', 'utf8')
+    const secondProject = path.join(tempDir, 'project-2')
+    mkdirSync(path.join(secondProject, 'notes'), { recursive: true })
+    writeFileSync(path.join(secondProject, 'notes', 'a.md'), '# A2\n', 'utf8')
 
-    const vm = new VaultManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
-    vm.open(vaultDir)
+    const vm = new ProjectManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
+    vm.open(projectDir)
 
     try {
       // 1. Provider unregistered while getContextActions is awaiting
@@ -1103,7 +1114,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       })
       expect(unregRunCalls).toEqual([])
 
-      // 2. Vault closed while getContextActions is awaiting
+      // 2. Project closed while getContextActions is awaiting
       let resolveClose!: (value: Array<{ id: string; label: string }>) => void
       let markCloseStarted!: () => void
       const closeStarted = new Promise<void>((r) => {
@@ -1138,15 +1149,15 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       resolveClose([{ id: 'stale', label: 'Stale' }])
       expect(await closePromise).toEqual([])
 
-      // Re-open vault; route for 'stale' must not point to the stale first provider
-      vm.open(vaultDir)
+      // Re-open project; route for 'stale' must not point to the stale first provider
+      vm.open(projectDir)
       expect(await vm.runNodeContextAction('ext:slow-ext:stale', 'notes/a.md')).toEqual({
         status: 'ok'
       })
       expect(staleRunCalls).toEqual([])
       expect(freshRunCalls).toEqual(['stale'])
 
-      // 3. Vault switched while getContextActions is awaiting
+      // 3. Project switched while getContextActions is awaiting
       let resolveSwitch!: (value: Array<{ id: string; label: string }>) => void
       let markSwitchStarted!: () => void
       const switchStarted = new Promise<void>((r) => {
@@ -1168,7 +1179,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       })
       const switchPromise = vm.getNodeContextActions('notes/a.md')
       await switchStarted
-      vm.open(secondVault)
+      vm.open(secondProject)
       resolveSwitch([{ id: 'from-v1', label: 'From V1' }])
       expect(await switchPromise).toEqual([])
       expect(switchRunCalls).toEqual([])
@@ -1178,8 +1189,8 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
   })
 
   it('supports opt-in getRootContextActions for empty relPath and passes through openPath/renamePath without invoking node-only providers or fileLayer', async () => {
-    const vm = new VaultManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
-    vm.open(vaultDir)
+    const vm = new ProjectManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
+    vm.open(projectDir)
 
     const fileLayerCalls: string[] = []
     vm.setFileLayer({
@@ -1222,7 +1233,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       expect(rootActions).toEqual([
         { id: 'ext:creator-ext:new-doc', label: 'New Doc', icon: 'fileText' }
       ])
-      // File layer and node-only providers MUST NOT be called on vault root ''
+      // File layer and node-only providers MUST NOT be called on project root ''
       expect(fileLayerCalls).toEqual([])
       expect(nodeOnlyCalls).toEqual([])
 
@@ -1245,7 +1256,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     writeFileSync(path.join(extDir, 'badge.mjs'), 'export default function mount() {}\n', 'utf8')
 
     const parsed = parsePiframeManifestObject(extDir, {
-      apiVersion: 1,
+      apiVersion: 2,
       titleBarItems: [
         { id: 'clock', label: 'Pomodoro', entry: './clock.mjs', windows: 'all', order: 10 },
         { id: 'badge', entry: './badge.mjs' }
@@ -1259,14 +1270,14 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
     expect(() =>
       parsePiframeManifestObject(extDir, {
-        apiVersion: 1,
+        apiVersion: 2,
         titleBarItems: [{ id: 'bad-scope', entry: './clock.mjs', windows: 'focused' }]
       })
     ).toThrow(/windows/i)
 
     expect(() =>
       parsePiframeManifestObject(extDir, {
-        apiVersion: 1,
+        apiVersion: 2,
         titleBarItems: [
           { id: 'dup', entry: './clock.mjs' },
           { id: 'dup', entry: './badge.mjs' }
@@ -1276,7 +1287,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
     expect(() =>
       parsePiframeManifestObject(extDir, {
-        apiVersion: 1,
+        apiVersion: 2,
         titleBarItems: [{ id: 'escape', entry: '../escape.mjs' }]
       })
     ).toThrow(/escapes extension root/i)
@@ -1303,7 +1314,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       JSON.stringify({
         name: 'resume-tb-ext',
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           main: './main.mjs',
           titleBarItems: [
             { id: 'clock', label: 'Clock', entry: './tb.mjs', windows: 'all', order: 15 }
@@ -1341,7 +1352,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     try {
       const exts = await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
 
@@ -1366,7 +1377,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       // Reload must dispose previous listener before registering the new one
       await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
       expect(resumeListeners.size).toBe(1)
@@ -1406,7 +1417,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       path.join(extDir, 'package.json'),
       JSON.stringify({
         name: 'mcp-client-ext',
-        piframe: { apiVersion: 1, main: './main.mjs' }
+        piframe: { apiVersion: 2, main: './main.mjs' }
       }),
       'utf8'
     )
@@ -1415,7 +1426,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     try {
       await manager.reload({
         agentDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
 
@@ -1513,7 +1524,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     }
   })
 
-  it('wires ctx.mcp through PiSdkService respecting vault trust and detaches on dispose()', async () => {
+  it('wires ctx.mcp through PiSdkService respecting project trust and detaches on dispose()', async () => {
     const extDir = path.join(agentDir, 'extensions', 'mcp-integration-ext')
     mkdirSync(extDir, { recursive: true })
     writeFileSync(
@@ -1528,7 +1539,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       path.join(extDir, 'package.json'),
       JSON.stringify({
         name: 'mcp-integration-ext',
-        piframe: { apiVersion: 1, main: './main.mjs' }
+        piframe: { apiVersion: 2, main: './main.mjs' }
       }),
       'utf8'
     )
@@ -1545,7 +1556,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       'utf8'
     )
     writeFileSync(
-      path.join(vaultDir, '.pi', 'mcp.json'),
+      path.join(projectDir, '.pi', 'mcp.json'),
       JSON.stringify({
         mcpServers: {
           'project-srv': {
@@ -1557,8 +1568,8 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     )
 
     const piframeHomeDir = path.join(tempDir, 'piframe-home')
-    const vm = new VaultManager({ piframeHomeDir })
-    vm.open(vaultDir)
+    const vm = new ProjectManager({ piframeHomeDir })
+    vm.open(projectDir)
     const authManager = new PiAuthManager({ agentDir })
     const manager = new PiframeExtensionManager({ piframeHomeDir })
     const service = new PiSdkService(vm, {
@@ -1571,11 +1582,11 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       await manager.reload({
         agentDir,
         piframeHomeDir,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: false
       })
 
-      // Untrusted vault: global server appears, project server does not
+      // Untrusted project: global server appears, project server does not
       const untrustedServers = await manager.callBackend('mcp-integration-ext', 'listServers')
       expect(untrustedServers).toEqual([
         {
@@ -1588,8 +1599,8 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         }
       ])
 
-      // Trust vault: project server now appears
-      await service.setVaultTrust('approved')
+      // Trust project: project server now appears
+      await service.setProjectTrust('approved')
       const trustedServers = await manager.callBackend('mcp-integration-ext', 'listServers')
       expect(trustedServers).toEqual([
         {

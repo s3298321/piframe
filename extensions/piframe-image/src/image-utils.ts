@@ -11,7 +11,7 @@ export const ZOOM_STOPS = [
   0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16
 ] as const
 
-/** Extract the file basename from a vault-relative POSIX (or Windows) path. */
+/** Extract the file basename from a project-relative POSIX (or Windows) path. */
 export function getFileBasename(filePath: string): string {
   const normalized = filePath.replaceAll('\\', '/')
   const idx = normalized.lastIndexOf('/')

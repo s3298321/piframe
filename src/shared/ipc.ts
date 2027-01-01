@@ -84,12 +84,12 @@ import type {
   TerminalSessionInfo,
   ThemeId,
   ThemeState,
-  VaultFileLayerStatus,
-  VaultInfo,
-  VaultSettings,
-  VaultState,
-  VaultTreeNode,
-  VaultWatchEvent,
+  ProjectFileLayerStatus,
+  ProjectInfo,
+  ProjectSettings,
+  ProjectState,
+  ProjectTreeNode,
+  ProjectWatchEvent,
   VoiceConnectArgs,
   VoiceConnectResult,
   VoiceDelegationResult,
@@ -99,25 +99,25 @@ import type {
 } from './types'
 
 export const IPC_CHANNELS = {
-  vault: {
-    pickFolder: 'vault:pickFolder',
-    createExampleVault: 'vault:createExampleVault',
-    open: 'vault:open',
-    getRecent: 'vault:getRecent',
-    removeRecent: 'vault:removeRecent',
-    getState: 'vault:getState',
-    getScopedSettings: 'vault:getScopedSettings',
-    updateSettings: 'vault:updateSettings',
-    resetVaultSettingOverride: 'vault:resetVaultSettingOverride',
-    onSettingsChanged: 'vault:settingsChanged',
-    getTree: 'vault:getTree',
-    watch: 'vault:watch',
-    onWatchEvent: 'vault:watchEvent',
-    getFileLayerStatus: 'vault:getFileLayerStatus',
-    onFileLayerStatusChanged: 'vault:fileLayerStatusChanged',
-    lockFileLayer: 'vault:lockFileLayer',
-    getNodeContextActions: 'vault:getNodeContextActions',
-    runNodeContextAction: 'vault:runNodeContextAction'
+  project: {
+    pickFolder: 'project:pickFolder',
+    createExampleProject: 'project:createExampleProject',
+    open: 'project:open',
+    getRecent: 'project:getRecent',
+    removeRecent: 'project:removeRecent',
+    getState: 'project:getState',
+    getScopedSettings: 'project:getScopedSettings',
+    updateSettings: 'project:updateSettings',
+    resetProjectSettingOverride: 'project:resetProjectSettingOverride',
+    onSettingsChanged: 'project:settingsChanged',
+    getTree: 'project:getTree',
+    watch: 'project:watch',
+    onWatchEvent: 'project:watchEvent',
+    getFileLayerStatus: 'project:getFileLayerStatus',
+    onFileLayerStatusChanged: 'project:fileLayerStatusChanged',
+    lockFileLayer: 'project:lockFileLayer',
+    getNodeContextActions: 'project:getNodeContextActions',
+    runNodeContextAction: 'project:runNodeContextAction'
   },
   files: {
     stat: 'files:stat',
@@ -145,7 +145,7 @@ export const IPC_CHANNELS = {
   },
   pi: {
     getEnvironment: 'pi:getEnvironment',
-    setVaultTrust: 'pi:setVaultTrust',
+    setProjectTrust: 'pi:setProjectTrust',
     reloadResources: 'pi:reloadResources',
     // Global providers & auth (~/.pi/agent/auth.json & models.json)
     listProviders: 'pi:listProviders',
@@ -159,7 +159,7 @@ export const IPC_CHANNELS = {
     saveCustomProvider: 'pi:saveCustomProvider',
     deleteCustomProvider: 'pi:deleteCustomProvider',
     discoverEndpointModels: 'pi:discoverEndpointModels',
-    // Packages & extensions (global ~/.pi/agent & vault-local <vault>/.pi)
+    // Packages & extensions (global ~/.pi/agent & project-local <project>/.pi)
     getOfficialCatalog: 'pi:getOfficialCatalog',
     listPackages: 'pi:listPackages',
     installPackage: 'pi:installPackage',
@@ -171,10 +171,10 @@ export const IPC_CHANNELS = {
     setExtensionEnabled: 'pi:setExtensionEnabled',
     listSkills: 'pi:listSkills',
     setSkillEnabled: 'pi:setSkillEnabled',
-    // Codemode & Tool Search settings (global ~/.pi/agent/settings.json & <vault>/.pi/settings.json)
+    // Codemode & Tool Search settings (global ~/.pi/agent/settings.json & <project>/.pi/settings.json)
     getCodemodeSettings: 'pi:getCodemodeSettings',
     updateCodemodeSettings: 'pi:updateCodemodeSettings',
-    // MCP servers (global ~/.pi/agent/mcp.json & <vault>/.pi/mcp.json)
+    // MCP servers (global ~/.pi/agent/mcp.json & <project>/.pi/mcp.json)
     getMcpState: 'pi:getMcpState',
     probeMcpServers: 'pi:probeMcpServers',
     closeMcpProbes: 'pi:closeMcpProbes',
@@ -198,7 +198,7 @@ export const IPC_CHANNELS = {
     claimSession: 'pi:claimSession',
     setViewedSession: 'pi:setViewedSession',
     stageMedia: 'pi:stageMedia',
-    stageVaultMedia: 'pi:stageVaultMedia',
+    stageProjectMedia: 'pi:stageProjectMedia',
     discardMedia: 'pi:discardMedia',
     pickAttachments: 'pi:pickAttachments',
     getSessionAttachmentStats: 'pi:getSessionAttachmentStats',
@@ -301,26 +301,26 @@ export const IPC_CHANNELS = {
 } as const
 
 export interface PiframeApi {
-  vault: {
+  project: {
     pickFolder: () => Promise<string | null>
-    createExampleVault: () => Promise<string>
-    open: (vaultPath: string) => Promise<VaultState>
-    getRecent: () => Promise<VaultInfo[]>
-    removeRecent: (vaultPath: string) => Promise<VaultInfo[]>
-    getState: () => Promise<VaultState | null>
+    createExampleProject: () => Promise<string>
+    open: (projectPath: string) => Promise<ProjectState>
+    getRecent: () => Promise<ProjectInfo[]>
+    removeRecent: (projectPath: string) => Promise<ProjectInfo[]>
+    getState: () => Promise<ProjectState | null>
     getScopedSettings: () => Promise<ResolvedPiframeSettings>
     updateSettings: (
-      patch: Partial<VaultSettings>,
+      patch: Partial<ProjectSettings>,
       scope?: PiframeSettingsScope
-    ) => Promise<VaultSettings>
-    resetVaultSettingOverride: (
+    ) => Promise<ProjectSettings>
+    resetProjectSettingOverride: (
       keys: PiframeSettingKey | PiframeSettingKey[]
     ) => Promise<ResolvedPiframeSettings>
-    onSettingsChanged: (handler: (patch: Partial<VaultSettings>) => void) => () => void
-    getTree: () => Promise<VaultTreeNode[]>
-    watch: (handler: (event: VaultWatchEvent) => void) => () => void
-    getFileLayerStatus: () => Promise<VaultFileLayerStatus>
-    onFileLayerStatusChanged: (handler: (status: VaultFileLayerStatus) => void) => () => void
+    onSettingsChanged: (handler: (patch: Partial<ProjectSettings>) => void) => () => void
+    getTree: () => Promise<ProjectTreeNode[]>
+    watch: (handler: (event: ProjectWatchEvent) => void) => () => void
+    getFileLayerStatus: () => Promise<ProjectFileLayerStatus>
+    onFileLayerStatusChanged: (handler: (status: ProjectFileLayerStatus) => void) => () => void
     lockFileLayer: () => Promise<void>
     getNodeContextActions: (relPath: string) => Promise<FileTreeContextAction[]>
     runNodeContextAction: (actionId: string, relPath: string) => Promise<FileLayerActionResult>
@@ -346,15 +346,15 @@ export interface PiframeApi {
       parentRelPath: string,
       name: string,
       initialContent?: string
-    ) => Promise<VaultTreeNode>
-    createFolder: (parentRelPath: string, name: string) => Promise<VaultTreeNode>
-    rename: (relPath: string, newName: string) => Promise<VaultTreeNode>
-    duplicate: (relPath: string) => Promise<VaultTreeNode>
-    copy: (sourceRelPath: string, targetFolderRelPath: string) => Promise<VaultTreeNode>
+    ) => Promise<ProjectTreeNode>
+    createFolder: (parentRelPath: string, name: string) => Promise<ProjectTreeNode>
+    rename: (relPath: string, newName: string) => Promise<ProjectTreeNode>
+    duplicate: (relPath: string) => Promise<ProjectTreeNode>
+    copy: (sourceRelPath: string, targetFolderRelPath: string) => Promise<ProjectTreeNode>
     delete: (relPath: string) => Promise<void>
-    move: (sourceRelPath: string, targetFolderRelPath: string) => Promise<VaultTreeNode>
+    move: (sourceRelPath: string, targetFolderRelPath: string) => Promise<ProjectTreeNode>
     revealInFinder: (relPath: string) => Promise<void>
-    importDropped: (targetFolderRelPath: string, files: File[]) => Promise<VaultTreeNode[]>
+    importDropped: (targetFolderRelPath: string, files: File[]) => Promise<ProjectTreeNode[]>
   }
   nav: {
     setActiveFile: (relPath: string | null) => Promise<void>
@@ -365,7 +365,7 @@ export interface PiframeApi {
   }
   pi: {
     getEnvironment: () => Promise<PiEnvironmentInfo>
-    setVaultTrust: (decision: 'approved' | 'denied' | null) => Promise<PiEnvironmentInfo>
+    setProjectTrust: (decision: 'approved' | 'denied' | null) => Promise<PiEnvironmentInfo>
     reloadResources: () => Promise<PiEnvironmentInfo>
     listProviders: () => Promise<PiProviderInfo[]>
     setApiKey: (providerId: string, apiKey: string) => Promise<PiProviderInfo>
@@ -444,7 +444,7 @@ export interface PiframeApi {
     claimSession: (sessionId: string | null) => Promise<SessionClaimResult>
     setViewedSession: (sessionId: string | null) => Promise<void>
     stageMedia: (files: File[]) => Promise<StagedChatMediaResult>
-    stageVaultMedia: (relPath: string) => Promise<StagedChatMediaResult>
+    stageProjectMedia: (relPath: string) => Promise<StagedChatMediaResult>
     discardMedia: (storageName: string) => Promise<void>
     pickAttachments: () => Promise<StagedChatMediaResult>
     getSessionAttachmentStats: (sessionId: string) => Promise<ChatAttachmentStorageStats>

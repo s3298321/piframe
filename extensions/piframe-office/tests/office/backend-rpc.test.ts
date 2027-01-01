@@ -4,10 +4,10 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import piframeOfficeExtension from '../../index'
 import activate from '../../src/main/index'
-import { createEmptyDocxBuffer, writeDocxBuffer } from '../../src/main/vault/office/docx-writer'
-import { readOfficeFile } from '../../src/main/vault/office/index'
-import { buildPrintableSpreadsheetHtml } from '../../src/main/vault/office/pdf-export'
-import { createEmptyXlsBuffer, writeXlsxBuffer } from '../../src/main/vault/office/spreadsheet-io'
+import { createEmptyDocxBuffer, writeDocxBuffer } from '../../src/main/project/office/docx-writer'
+import { readOfficeFile } from '../../src/main/project/office/index'
+import { buildPrintableSpreadsheetHtml } from '../../src/main/project/office/pdf-export'
+import { createEmptyXlsBuffer, writeXlsxBuffer } from '../../src/main/project/office/spreadsheet-io'
 import {
   clearLiveSpreadsheetViewForTests,
   isSpreadsheetDirty,
@@ -35,13 +35,13 @@ function makeTempDir(prefix = 'piframe-office-rpc-'): string {
   return dir
 }
 
-function createHarness(vaultPath: string | null) {
+function createHarness(projectPath: string | null) {
   const handlers = new Map<string, BackendRpcHandler>()
   const events: Array<{ event: string; payload?: unknown }> = []
   const ctx: PiframeMainContext = {
     extensionId: 'piframe-office',
     extensionDir: process.cwd(),
-    vaultPath,
+    projectPath,
     registerRpc: (method, handler) => {
       handlers.set(method, handler)
     },
@@ -97,7 +97,7 @@ describe('piframe-office Pi TUI entry (index.ts)', () => {
 })
 
 describe('piframe-office backend RPC & path security', () => {
-  it('activates cleanly when vaultPath is null and rejects RPC calls until a vault is open', async () => {
+  it('activates cleanly when projectPath is null and rejects RPC calls until a project is open', async () => {
     const harness = createHarness(null)
     expect(harness.handlers.has('office.readDocument')).toBe(true)
     expect(harness.handlers.has('office.writeDocument')).toBe(true)
@@ -107,32 +107,32 @@ describe('piframe-office backend RPC & path security', () => {
     expect(harness.handlers.has('office.exportSpreadsheetPdf')).toBe(true)
 
     await expect(harness.call('office.readDocument', { relPath: 'memo.docx' })).rejects.toThrow(
-      /No vault/i
+      /No project/i
     )
     harness.dispose()
   })
 
   it('rejects path traversal, absolute paths, Windows drives, NUL bytes, .piframe, and escaping symlinks', async () => {
-    const vault = makeTempDir('piframe-office-vault-')
+    const project = makeTempDir('piframe-office-project-')
     const outside = makeTempDir('piframe-office-outside-')
     const outsideDoc = path.join(outside, 'secret.docx')
     writeFileSync(outsideDoc, await createEmptyDocxBuffer())
 
-    const escapingFileLink = path.join(vault, 'escape.docx')
+    const escapingFileLink = path.join(project, 'escape.docx')
     symlinkSync(outsideDoc, escapingFileLink)
 
-    const escapingDirLink = path.join(vault, 'linked-dir')
+    const escapingDirLink = path.join(project, 'linked-dir')
     symlinkSync(outside, escapingDirLink)
 
-    const brokenLink = path.join(vault, 'broken.docx')
+    const brokenLink = path.join(project, 'broken.docx')
     symlinkSync(path.join(outside, 'does-not-exist.docx'), brokenLink)
 
-    mkdirSync(path.join(vault, '.pi'), { recursive: true })
-    writeFileSync(path.join(vault, '.pi', 'internal.docx'), await createEmptyDocxBuffer())
-    mkdirSync(path.join(vault, '.piframe'), { recursive: true })
-    writeFileSync(path.join(vault, '.piframe', 'internal.docx'), await createEmptyDocxBuffer())
+    mkdirSync(path.join(project, '.pi'), { recursive: true })
+    writeFileSync(path.join(project, '.pi', 'internal.docx'), await createEmptyDocxBuffer())
+    mkdirSync(path.join(project, '.piframe'), { recursive: true })
+    writeFileSync(path.join(project, '.piframe', 'internal.docx'), await createEmptyDocxBuffer())
 
-    const harness = createHarness(vault)
+    const harness = createHarness(project)
 
     const badPaths = [
       '../secret.docx',
@@ -158,7 +158,7 @@ describe('piframe-office backend RPC & path security', () => {
     }
 
     // Also verify targetRelPath on PDF export rejects traversal/escaping symlinks
-    writeFileSync(path.join(vault, 'ok.docx'), await createEmptyDocxBuffer())
+    writeFileSync(path.join(project, 'ok.docx'), await createEmptyDocxBuffer())
     await expect(
       harness.call('office.exportDocumentPdf', {
         relPath: 'ok.docx',
@@ -174,12 +174,12 @@ describe('piframe-office backend RPC & path security', () => {
   })
 
   it('round-trips Word .docx read/write with SHA-256 optimistic conflict checks, copy, and text extraction', async () => {
-    const vault = makeTempDir('piframe-office-word-')
-    const docPath = path.join(vault, 'docs', 'memo.docx')
+    const project = makeTempDir('piframe-office-word-')
+    const docPath = path.join(project, 'docs', 'memo.docx')
     mkdirSync(path.dirname(docPath), { recursive: true })
     writeFileSync(docPath, await writeDocxBuffer({ html: '<h1>Memo</h1><p>Initial draft</p>' }))
 
-    const harness = createHarness(vault)
+    const harness = createHarness(project)
 
     const loaded = await harness.call<DocumentFileContentResult>('office.readDocument', {
       relPath: 'docs/memo.docx'
@@ -224,11 +224,11 @@ describe('piframe-office backend RPC & path security', () => {
       payload: { kind: 'document', payload: { html: '<p>Copy content</p>' } }
     })
     expect(copied.relPath).toBe('docs/memo (copy).docx')
-    expect(existsSync(path.join(vault, copied.relPath))).toBe(true)
+    expect(existsSync(path.join(project, copied.relPath))).toBe(true)
   })
 
   it('round-trips Excel .xlsx/.xls read/write, SHA-256 conflicts, conversion, and printable HTML', async () => {
-    const vault = makeTempDir('piframe-office-excel-')
+    const project = makeTempDir('piframe-office-excel-')
     const workbook: SpreadsheetWorkbookData = {
       sheets: [
         {
@@ -250,10 +250,10 @@ describe('piframe-office backend RPC & path security', () => {
       ],
       activeSheetIndex: 0
     }
-    writeFileSync(path.join(vault, 'budget.xlsx'), await writeXlsxBuffer(workbook))
-    writeFileSync(path.join(vault, 'legacy.xls'), createEmptyXlsBuffer())
+    writeFileSync(path.join(project, 'budget.xlsx'), await writeXlsxBuffer(workbook))
+    writeFileSync(path.join(project, 'legacy.xls'), createEmptyXlsBuffer())
 
-    const harness = createHarness(vault)
+    const harness = createHarness(project)
 
     const loaded = await harness.call<SpreadsheetFileContentResult>('office.readSpreadsheet', {
       relPath: 'budget.xlsx'
@@ -295,7 +295,7 @@ describe('piframe-office backend RPC & path security', () => {
       relPath: 'legacy.xls'
     })
     expect(converted.relPath).toBe('legacy.xlsx')
-    expect(readFileSync(path.join(vault, converted.relPath)).length).toBeGreaterThan(0)
+    expect(readFileSync(path.join(project, converted.relPath)).length).toBeGreaterThan(0)
 
     // Printable HTML for spreadsheet PDF export is CSP-locked & escapes content
     const printable = buildPrintableSpreadsheetHtml(updatedWb, 'Q1 <Budget>')
@@ -304,7 +304,7 @@ describe('piframe-office backend RPC & path security', () => {
     expect(printable).toContain('Servers')
     expect(printable).toContain('500')
 
-    // Live spreadsheet active-sheet view state RPCs round-trip per vault/file
+    // Live spreadsheet active-sheet view state RPCs round-trip per project/file
     expect(
       await harness.call('office.getSpreadsheetView', { relPath: 'budget.xlsx' })
     ).toBeNull()
@@ -324,7 +324,7 @@ describe('piframe-office backend RPC & path security', () => {
   })
 
   it('tracks spreadsheet dirty revisions, awaits in-flight writes, and resolves/rejects save requests', async () => {
-    const vault = makeTempDir('piframe-office-dirty-')
+    const project = makeTempDir('piframe-office-dirty-')
     const wb: SpreadsheetWorkbookData = {
       sheets: [
         {
@@ -339,29 +339,29 @@ describe('piframe-office backend RPC & path security', () => {
       ],
       activeSheetIndex: 0
     }
-    writeFileSync(path.join(vault, 'plan.xlsx'), await writeXlsxBuffer(wb))
-    const harness = createHarness(vault)
+    writeFileSync(path.join(project, 'plan.xlsx'), await writeXlsxBuffer(wb))
+    const harness = createHarness(project)
 
     // Dirty state toggles and ignores stale lower revisions (Review Focus #1)
-    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(false)
+    expect(isSpreadsheetDirty(project, 'plan.xlsx')).toBe(false)
     await harness.call('office.setSpreadsheetDirty', {
       relPath: 'plan.xlsx',
       dirty: true,
       revision: 2
     })
-    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(true)
+    expect(isSpreadsheetDirty(project, 'plan.xlsx')).toBe(true)
     await harness.call('office.setSpreadsheetDirty', {
       relPath: 'plan.xlsx',
       dirty: false,
       revision: 1
     })
-    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(true)
+    expect(isSpreadsheetDirty(project, 'plan.xlsx')).toBe(true)
     await harness.call('office.setSpreadsheetDirty', {
       relPath: 'plan.xlsx',
       dirty: false,
       revision: 2
     })
-    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(false)
+    expect(isSpreadsheetDirty(project, 'plan.xlsx')).toBe(false)
 
     // In-flight write tracking makes concurrent readers wait until write finishes (Review Focus #2)
     let releaseWrite!: () => void
@@ -369,8 +369,8 @@ describe('piframe-office backend RPC & path security', () => {
       releaseWrite = () => resolve('done')
     })
     let waited = false
-    const tracked = trackSpreadsheetWrite(vault, 'plan.xlsx', () => writeGate)
-    const waiter = waitForInFlightSpreadsheetWrite(vault, 'plan.xlsx').then(() => {
+    const tracked = trackSpreadsheetWrite(project, 'plan.xlsx', () => writeGate)
+    const waiter = waitForInFlightSpreadsheetWrite(project, 'plan.xlsx').then(() => {
       waited = true
     })
     await Promise.resolve()
@@ -380,7 +380,7 @@ describe('piframe-office backend RPC & path security', () => {
     expect(waited).toBe(true)
 
     // office.writeSpreadsheet clears dirty on ok only if revision did not advance mid-write
-    setSpreadsheetDirty(vault, 'plan.xlsx', true, 5)
+    setSpreadsheetDirty(project, 'plan.xlsx', true, 5)
     const loaded = await harness.call<SpreadsheetFileContentResult>('office.readSpreadsheet', {
       relPath: 'plan.xlsx'
     })
@@ -390,12 +390,12 @@ describe('piframe-office backend RPC & path security', () => {
       expectedHash: loaded.hash
     })
     expect(writeRes.status).toBe('ok')
-    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(false)
+    expect(isSpreadsheetDirty(project, 'plan.xlsx')).toBe(false)
 
     // requestSpreadsheetSave <-> office.reportSpreadsheetSaveResult handshake (ok, error, timeout)
-    const emitted: Array<{ event: string; payload: { vaultPath: string; relPath: string; requestId: string } }> = []
+    const emitted: Array<{ event: string; payload: { projectPath: string; relPath: string; requestId: string } }> = []
     const okPromise = requestSpreadsheetSave(
-      vault,
+      project,
       'plan.xlsx',
       (event, payload) => {
         emitted.push({ event, payload })
@@ -412,7 +412,7 @@ describe('piframe-office backend RPC & path security', () => {
     expect(emitted[0]!.payload.relPath).toBe('plan.xlsx')
 
     const errPromise = requestSpreadsheetSave(
-      vault,
+      project,
       'plan.xlsx',
       (_event, payload) => {
         void harness.call('office.reportSpreadsheetSaveResult', {
@@ -426,16 +426,16 @@ describe('piframe-office backend RPC & path security', () => {
     )
     expect(await errPromise).toEqual({ ok: false, error: 'External conflict' })
 
-    const timeoutRes = await requestSpreadsheetSave(vault, 'plan.xlsx', () => {}, 30)
+    const timeoutRes = await requestSpreadsheetSave(project, 'plan.xlsx', () => {}, 30)
     expect(timeoutRes.ok).toBe(false)
     expect(timeoutRes.error).toMatch(/timed out/i)
 
     harness.dispose()
   })
 
-  it('handles remount mountId transitions, serializes concurrent writes lazily, preserves dirty on mid-write edit/conflict, and scopes save resolution by vaultPath/relPath', async () => {
-    const vault = makeTempDir('piframe-office-remount-')
-    const otherVault = makeTempDir('piframe-office-other-')
+  it('handles remount mountId transitions, serializes concurrent writes lazily, preserves dirty on mid-write edit/conflict, and scopes save resolution by projectPath/relPath', async () => {
+    const project = makeTempDir('piframe-office-remount-')
+    const otherProject = makeTempDir('piframe-office-other-')
     const wb: SpreadsheetWorkbookData = {
       sheets: [
         {
@@ -450,9 +450,9 @@ describe('piframe-office backend RPC & path security', () => {
       ],
       activeSheetIndex: 0
     }
-    writeFileSync(path.join(vault, 'book.xlsx'), await writeXlsxBuffer(wb))
-    const harness = createHarness(vault)
-    const otherHarness = createHarness(otherVault)
+    writeFileSync(path.join(project, 'book.xlsx'), await writeXlsxBuffer(wb))
+    const harness = createHarness(project)
+    const otherHarness = createHarness(otherProject)
 
     // Critical #1: mount m1 reaches seq 5 (dirty: false), then remount m2 starts at seq 1 & edits at seq 2 -> MUST mark dirty: true, while stale m1 RPCs are ignored
     await harness.call('office.setSpreadsheetDirty', {
@@ -468,7 +468,7 @@ describe('piframe-office backend RPC & path security', () => {
       mountId: 'm1',
       seq: 5
     })
-    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(false)
+    expect(isSpreadsheetDirty(project, 'book.xlsx')).toBe(false)
 
     // Remount as m2 starting seq back at 1
     await harness.call('office.setSpreadsheetDirty', {
@@ -484,7 +484,7 @@ describe('piframe-office backend RPC & path security', () => {
       mountId: 'm2',
       seq: 2
     })
-    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(true)
+    expect(isSpreadsheetDirty(project, 'book.xlsx')).toBe(true)
 
     // Stale RPC from old mount m1 (even with higher seq 6) MUST NOT clobber active mount m2
     await harness.call('office.setSpreadsheetDirty', {
@@ -493,12 +493,12 @@ describe('piframe-office backend RPC & path security', () => {
       mountId: 'm1',
       seq: 6
     })
-    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(true)
+    expect(isSpreadsheetDirty(project, 'book.xlsx')).toBe(true)
 
     // Critical #2: trackSpreadsheetWrite accepts lazy thunk and serializes overlapping writes (second does NOT start until first completes)
     const order: string[] = []
     let releaseFirst!: () => void
-    const first = trackSpreadsheetWrite(vault, 'book.xlsx', () => {
+    const first = trackSpreadsheetWrite(project, 'book.xlsx', () => {
       order.push('start-1')
       return new Promise<string>((resolve) => {
         releaseFirst = () => {
@@ -507,7 +507,7 @@ describe('piframe-office backend RPC & path security', () => {
         }
       })
     })
-    const second = trackSpreadsheetWrite(vault, 'book.xlsx', async () => {
+    const second = trackSpreadsheetWrite(project, 'book.xlsx', async () => {
       order.push('start-2')
       order.push('end-2')
       return 'two'
@@ -528,19 +528,19 @@ describe('piframe-office backend RPC & path security', () => {
       expectedHash: 'wrong-hash'
     })
     expect(conflictRes.status).toBe('conflict')
-    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(true)
+    expect(isSpreadsheetDirty(project, 'book.xlsx')).toBe(true)
 
-    // Important #4: reportSpreadsheetSaveResult from a DIFFERENT vault cannot resolve vault's pending waiter
+    // Important #4: reportSpreadsheetSaveResult from a DIFFERENT project cannot resolve project's pending waiter
     let capturedReqId = ''
     const savePromise = requestSpreadsheetSave(
-      vault,
+      project,
       'book.xlsx',
       (_event, payload) => {
         capturedReqId = payload.requestId
       },
       500
     )
-    const wrongVaultReport = await otherHarness.call<{ resolved: boolean }>(
+    const wrongProjectReport = await otherHarness.call<{ resolved: boolean }>(
       'office.reportSpreadsheetSaveResult',
       {
         relPath: 'book.xlsx',
@@ -548,8 +548,8 @@ describe('piframe-office backend RPC & path security', () => {
         ok: true
       }
     )
-    expect(wrongVaultReport.resolved).toBe(false)
-    const rightVaultReport = await harness.call<{ resolved: boolean }>(
+    expect(wrongProjectReport.resolved).toBe(false)
+    const rightProjectReport = await harness.call<{ resolved: boolean }>(
       'office.reportSpreadsheetSaveResult',
       {
         relPath: 'book.xlsx',
@@ -557,7 +557,7 @@ describe('piframe-office backend RPC & path security', () => {
         ok: true
       }
     )
-    expect(rightVaultReport.resolved).toBe(true)
+    expect(rightProjectReport.resolved).toBe(true)
     expect(await savePromise).toEqual({ ok: true })
 
     harness.dispose()
@@ -706,15 +706,15 @@ describe('piframe-office backend RPC & path security', () => {
   })
 
   it('registers folder and root context actions that create valid .xlsx and .docx files (blocking .pi/.piframe and respecting locked file layers)', async () => {
-    const vault = makeTempDir('piframe-office-ctx-actions-')
-    mkdirSync(path.join(vault, 'reports'), { recursive: true })
+    const project = makeTempDir('piframe-office-ctx-actions-')
+    mkdirSync(path.join(project, 'reports'), { recursive: true })
 
     const providers: any[] = []
     let disposedCount = 0
     const ctx: PiframeMainContext = {
       extensionId: 'piframe-office',
       extensionDir: process.cwd(),
-      vaultPath: vault,
+      projectPath: project,
       registerRpc: () => {},
       emit: () => {},
       registerFileTreeContextActions: (provider) => {
@@ -729,7 +729,7 @@ describe('piframe-office backend RPC & path security', () => {
     const provider = providers[0]!
 
     // Folder node gets "New Excel document here" and "New Word document here"
-    const folderActions = await provider.getContextActions(vault, {
+    const folderActions = await provider.getContextActions(project, {
       path: 'reports',
       name: 'reports',
       kind: 'folder',
@@ -741,7 +741,7 @@ describe('piframe-office backend RPC & path security', () => {
     ])
 
     // Root gets "New Excel document" and "New Word document"
-    const rootActions = await provider.getRootContextActions!(vault)
+    const rootActions = await provider.getRootContextActions!(project)
     expect(rootActions).toEqual([
       { id: 'new-excel', label: 'New Excel document', icon: 'table' },
       { id: 'new-word', label: 'New Word document', icon: 'fileText' }
@@ -749,31 +749,31 @@ describe('piframe-office backend RPC & path security', () => {
 
     // Files and reserved .pi / .piframe folders get no actions
     expect(
-      await provider.getContextActions(vault, { path: 'reports/a.xlsx', name: 'a.xlsx', kind: 'file', extension: 'xlsx' })
+      await provider.getContextActions(project, { path: 'reports/a.xlsx', name: 'a.xlsx', kind: 'file', extension: 'xlsx' })
     ).toEqual([])
     expect(
-      await provider.getContextActions(vault, { path: '.pi', name: '.pi', kind: 'folder', extension: '' })
+      await provider.getContextActions(project, { path: '.pi', name: '.pi', kind: 'folder', extension: '' })
     ).toEqual([])
     expect(
-      await provider.getContextActions(vault, { path: '.piframe', name: '.piframe', kind: 'folder', extension: '' })
+      await provider.getContextActions(project, { path: '.piframe', name: '.piframe', kind: 'folder', extension: '' })
     ).toEqual([])
 
     // Running new-excel in 'reports' creates a valid OOXML Untitled.xlsx and returns openPath/renamePath
-    const res1 = await provider.runContextAction(vault, 'new-excel', 'reports')
+    const res1 = await provider.runContextAction(project, 'new-excel', 'reports')
     expect(res1).toEqual({
       status: 'ok',
       openPath: 'reports/Untitled.xlsx',
       renamePath: 'reports/Untitled.xlsx'
     })
     // Running again picks non-colliding Untitled-2.xlsx
-    const res2 = await provider.runContextAction(vault, 'new-excel', 'reports')
+    const res2 = await provider.runContextAction(project, 'new-excel', 'reports')
     expect(res2).toEqual({
       status: 'ok',
       openPath: 'reports/Untitled-2.xlsx',
       renamePath: 'reports/Untitled-2.xlsx'
     })
-    // Running new-word at vault root '' creates a valid OOXML Untitled.docx
-    const res3 = await provider.runContextAction(vault, 'new-word', '')
+    // Running new-word at project root '' creates a valid OOXML Untitled.docx
+    const res3 = await provider.runContextAction(project, 'new-word', '')
     expect(res3).toEqual({
       status: 'ok',
       openPath: 'Untitled.docx',
@@ -781,20 +781,20 @@ describe('piframe-office backend RPC & path security', () => {
     })
 
     // Verify both created files are real, readable OOXML documents (not empty 0-byte files!)
-    const readXlsx = await readOfficeFile(vault, 'reports/Untitled.xlsx')
+    const readXlsx = await readOfficeFile(project, 'reports/Untitled.xlsx')
     expect(readXlsx.kind).toBe('spreadsheet')
     if (readXlsx.kind === 'spreadsheet') {
       expect(readXlsx.format).toBe('xlsx')
       expect(readXlsx.workbook.sheets).toHaveLength(1)
     }
-    const readDocx = await readOfficeFile(vault, 'Untitled.docx')
+    const readDocx = await readOfficeFile(project, 'Untitled.docx')
     expect(readDocx.kind).toBe('document')
     if (readDocx.kind === 'document') {
       expect(readDocx.format).toBe('docx')
     }
 
     // Reserved folder target is rejected even if invoked directly
-    const badRes = await provider.runContextAction(vault, 'new-excel', '.piframe')
+    const badRes = await provider.runContextAction(project, 'new-excel', '.piframe')
     expect(badRes.status).toBe('error')
 
     // Locked file layer error maps cleanly to needs_auth
@@ -802,7 +802,7 @@ describe('piframe-office backend RPC & path security', () => {
     const lockedDispose = activate({
       extensionId: 'piframe-office',
       extensionDir: process.cwd(),
-      vaultPath: vault,
+      projectPath: project,
       registerRpc: () => {},
       emit: () => {},
       files: {
@@ -821,7 +821,7 @@ describe('piframe-office backend RPC & path security', () => {
         return () => {}
       }
     })
-    const lockedRes = await lockedProviders[0]!.runContextAction(vault, 'new-excel', 'reports')
+    const lockedRes = await lockedProviders[0]!.runContextAction(project, 'new-excel', 'reports')
     expect(lockedRes).toEqual({
       status: 'needs_auth',
       mode: 'unlock',

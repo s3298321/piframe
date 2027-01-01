@@ -28,7 +28,7 @@ Chats are native Pi JSONL files stored in Pi's own session directory (see [Pi co
 
 ## Voice mode and dictation
 
-Configure voice or dictation providers in **Settings → Chat** (or per-folder overrides in `<vault>/.piframe/settings.json`, which require project trust). Voice sessions run with an isolated Pi session and microphone lease so concurrent chats do not collide on MCP servers.
+Configure voice or dictation providers in **Settings → Chat** (or per-folder overrides in `<project>/.piframe/settings.json`, which require project trust). Voice sessions run with an isolated Pi session and microphone lease so concurrent chats do not collide on MCP servers.
 
 ## Integrated terminal
 
@@ -38,7 +38,7 @@ Open a local login shell inside the workspace with **View → Terminal**. Termin
 
 Switch between **Bond** (dark), **Panda** (light), or **Match macOS** in **Settings → Appearance**.
 
-When you install workspace extensions (such as `piframe-organizer` or `piframe-opencourse`), their icons appear in the left ribbon. Switching between **Files** and other ribbon spaces parks inactive views in memory instead of unmounting them. Your scroll position, open editors, and zoom level stay exactly where you left them.
+When you install workspace extensions (such as `piframe-calendar`, `piframe-email`, or `piframe-opencourse`), their icons appear in the left ribbon. Switching between **Files** and other ribbon spaces parks inactive views in memory instead of unmounting them. Your scroll position, open editors, and zoom level stay exactly where you left them.
 
 ## Project trust
 

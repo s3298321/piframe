@@ -11,7 +11,7 @@ import {
   readOfficeFile,
   saveOfficeCopy,
   writeOfficeSpreadsheet
-} from '../../src/main/vault/office/index'
+} from '../../src/main/project/office/index'
 import {
   type XmlElement,
   ZipArchive,
@@ -23,7 +23,7 @@ import {
   getText,
   parseXml,
   serializeXml
-} from '../../src/main/vault/office/ooxml'
+} from '../../src/main/project/office/ooxml'
 import {
   createEmptyXlsBuffer,
   createEmptyXlsxBuffer,
@@ -31,17 +31,17 @@ import {
   readXlsxBuffer,
   writeXlsBuffer,
   writeXlsxBuffer
-} from '../../src/main/vault/office/spreadsheet-io'
+} from '../../src/main/project/office/spreadsheet-io'
 import {
   StyleBook,
   parseSheetPane,
   parseThemeColors,
   shiftSharedFormula
-} from '../../src/main/vault/office/xlsx'
+} from '../../src/main/project/office/xlsx'
 
 const tempDirs: string[] = []
 
-function makeTempVault(): string {
+function makeTempProject(): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'piframe-sheet-test-'))
   tempDirs.push(dir)
   return dir
@@ -921,7 +921,7 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     expect(sheet.rowHeights[1]).toBe(24)
   })
 
-  it('creates valid empty .xlsx and .xls buffers and vault files', async () => {
+  it('creates valid empty .xlsx and .xls buffers and project files', async () => {
     const emptyXlsx = await createEmptyXlsxBuffer()
     const zip = ZipArchive.fromBuffer(emptyXlsx)
     expect(zip.has('[Content_Types].xml')).toBe(true)
@@ -942,18 +942,18 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     const parsedXls = readXlsBuffer(emptyXls)
     expect(parsedXls.workbook.sheets[0]?.name).toBe('Sheet1')
 
-    const vault = makeTempVault()
-    await createEmptyOfficeFile(path.join(vault, 'blank.xlsx'))
-    await createEmptyOfficeFile(path.join(vault, 'blank.xls'))
+    const project = makeTempProject()
+    await createEmptyOfficeFile(path.join(project, 'blank.xlsx'))
+    await createEmptyOfficeFile(path.join(project, 'blank.xls'))
 
-    const r1 = await readOfficeFile(vault, 'blank.xlsx')
-    const r2 = await readOfficeFile(vault, 'blank.xls')
+    const r1 = await readOfficeFile(project, 'blank.xlsx')
+    const r2 = await readOfficeFile(project, 'blank.xls')
     expect(r1.kind).toBe('spreadsheet')
     expect(r2.kind).toBe('spreadsheet')
   })
 
   it('enforces SHA-256 conflict detection, converts .xls to .xlsx, saves copy, and extracts Markdown', async () => {
-    const vault = makeTempVault()
+    const project = makeTempProject()
     const workbook: SpreadsheetWorkbookData = {
       activeSheetIndex: 0,
       sheets: [
@@ -976,7 +976,7 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
       ]
     }
 
-    const w1 = await writeOfficeSpreadsheet(vault, 'finance/rev.xlsx', workbook)
+    const w1 = await writeOfficeSpreadsheet(project, 'finance/rev.xlsx', workbook)
     expect(w1.status).toBe('ok')
     if (w1.status !== 'ok') {
       throw new Error('Expected w1 to succeed')
@@ -984,7 +984,7 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
 
     // External modification causes conflict when saving with stale hash.
     const conflict = await writeOfficeSpreadsheet(
-      vault,
+      project,
       'finance/rev.xlsx',
       workbook,
       '1111111111111111111111111111111111111111111111111111111111111111'
@@ -994,11 +994,11 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
       expect(conflict.diskHash).toBe(w1.hash)
     }
 
-    const w2 = await writeOfficeSpreadsheet(vault, 'finance/rev.xlsx', workbook, w1.hash)
+    const w2 = await writeOfficeSpreadsheet(project, 'finance/rev.xlsx', workbook, w1.hash)
     expect(w2.status).toBe('ok')
 
     // Markdown plain-text extraction for AI read tool
-    const md = await extractOfficePlainText(path.join(vault, 'finance/rev.xlsx'))
+    const md = await extractOfficePlainText(path.join(project, 'finance/rev.xlsx'))
     expect(md).toContain('## Sheet: Revenue')
     expect(md).toContain('| Item | Amount |')
     expect(md).toContain('| Widget | 50 |')
@@ -1006,10 +1006,10 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
 
     // Legacy .xls -> .xlsx conversion
     const xlsBytes = writeXlsBuffer(workbook)
-    writeFileSync(path.join(vault, 'finance/legacy.xls'), xlsBytes)
-    const converted = await convertOfficeToModern(vault, 'finance/legacy.xls')
+    writeFileSync(path.join(project, 'finance/legacy.xls'), xlsBytes)
+    const converted = await convertOfficeToModern(project, 'finance/legacy.xls')
     expect(converted.relPath).toBe('finance/legacy.xlsx')
-    const convertedRead = await readOfficeFile(vault, converted.relPath)
+    const convertedRead = await readOfficeFile(project, converted.relPath)
     expect(convertedRead.kind).toBe('spreadsheet')
     if (convertedRead.kind === 'spreadsheet') {
       expect(convertedRead.format).toBe('xlsx')
@@ -1019,13 +1019,13 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     }
 
     // Save copy
-    const copy = await saveOfficeCopy(vault, 'finance/rev.xlsx', {
+    const copy = await saveOfficeCopy(project, 'finance/rev.xlsx', {
       kind: 'spreadsheet',
       workbook
     })
     expect(copy.relPath).toBe('finance/rev (copy).xlsx')
-    expect(existsSync(path.join(vault, copy.relPath))).toBe(true)
-    expect(readFileSync(path.join(vault, copy.relPath)).byteLength).toBeGreaterThan(500)
+    expect(existsSync(path.join(project, copy.relPath))).toBe(true)
+    expect(readFileSync(path.join(project, copy.relPath)).byteLength).toBeGreaterThan(500)
   })
 
   it('ignores empty placeholder wsDr drawings and omits default black text on unfilled cells', async () => {

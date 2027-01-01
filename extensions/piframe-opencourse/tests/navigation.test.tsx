@@ -63,7 +63,7 @@ function makeFakePdfProxy(numPages = 12) {
 }
 
 describe('piframe-opencourse Pi tool: opencourse_navigate', () => {
-  let vaultDir: string
+  let projectDir: string
   const courseId = 'course-algo'
   const mod1Id = 'mod-sorting'
   const mod2Id = 'mod-graphs'
@@ -79,14 +79,14 @@ describe('piframe-opencourse Pi tool: opencourse_navigate', () => {
   }
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-nav-tool-'))
+    projectDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-nav-tool-'))
     const coursePath = path.join(
-      vaultDir,
+      projectDir,
       '.pi/piframe-extension-data/piframe-opencourse/courses',
       courseId
     )
     const docPath = path.join(
-      vaultDir,
+      projectDir,
       '.pi/piframe-extension-data/piframe-opencourse/documents',
       docId
     )
@@ -154,7 +154,7 @@ describe('piframe-opencourse Pi tool: opencourse_navigate', () => {
 
   afterEach(() => {
     delete (globalThis as Record<string, unknown>).__PIFRAME__
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   function installHostBridge(
@@ -164,8 +164,8 @@ describe('piframe-opencourse Pi tool: opencourse_navigate', () => {
       impl ?? (async () => ({ ok: true, state: { ok: true } }))
     )
     ;(globalThis as Record<string, unknown>).__PIFRAME__ = {
-      apiVersion: 1,
-      getVaultPath: () => vaultDir,
+      apiVersion: 2,
+      getProjectPath: () => projectDir,
       navigation: {
         listWorkspaces: () => [],
         getActiveWorkspace: () => null,
@@ -180,7 +180,7 @@ describe('piframe-opencourse Pi tool: opencourse_navigate', () => {
   it('returns host_unavailable error outside piframe desktop', async () => {
     const tool = getNavigateTool()
     const res = await tool.execute('tc-1', { view: 'library' }, undefined, undefined, {
-      cwd: vaultDir
+      cwd: projectDir
     })
     expect(res.isError).toBe(true)
     expect((res.details as { reason?: string }).reason).toBe('host_unavailable')
@@ -190,7 +190,7 @@ describe('piframe-opencourse Pi tool: opencourse_navigate', () => {
   it('validates required IDs and parameters for every view', async () => {
     const { navigateWorkspace } = installHostBridge()
     const tool = getNavigateTool()
-    const ctx = { cwd: vaultDir, ui: { piframe: { sessionId: 'sess-1' } } }
+    const ctx = { cwd: projectDir, ui: { piframe: { sessionId: 'sess-1' } } }
 
     const invalidCases: Array<Record<string, unknown>> = [
       { view: 'nonexistent' },
@@ -221,7 +221,7 @@ describe('piframe-opencourse Pi tool: opencourse_navigate', () => {
   it('validates entities on disk and auto-resolves unique module_id from lesson_id', async () => {
     const { navigateWorkspace } = installHostBridge()
     const tool = getNavigateTool()
-    const ctx = { cwd: vaultDir, ui: { piframe: { sessionId: 'sess-2' } } }
+    const ctx = { cwd: projectDir, ui: { piframe: { sessionId: 'sess-2' } } }
 
     // Non-existent entities on disk must fail before dispatch
     const missingCourse = await tool.execute(
@@ -333,7 +333,7 @@ describe('piframe-opencourse Pi tool: opencourse_navigate', () => {
     })
 
     const tool = getNavigateTool()
-    const ctx = { cwd: vaultDir, ui: { piframe: { sessionId: 'sess-99' } } }
+    const ctx = { cwd: projectDir, ui: { piframe: { sessionId: 'sess-99' } } }
 
     const docRes = await tool.execute(
       'tc-doc',
@@ -535,7 +535,7 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
           return { enabled: true, envReady: false, envPath: null, kernel: 'stopped' }
         case 'project.open':
           return {
-            directory: '/tmp/vault/project',
+            directory: '/tmp/oc-project/subdir',
             relDirectory: 'project',
             missing: false,
             editors: [],
@@ -647,7 +647,7 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
       kind: 'workspace',
       extensionId: 'piframe-opencourse',
       workspaceId: 'opencourse',
-      vaultPath: '/tmp/oc-nav-vault',
+      projectPath: '/tmp/oc-nav-project',
       theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
       textScale: 1,
       rpc: {

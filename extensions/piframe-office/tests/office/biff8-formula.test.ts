@@ -11,7 +11,7 @@ import {
   decompileBiff8Formula,
   type Biff8FormulaDecodeContext,
   type Biff8FormulaEncodeContext
-} from '../../src/main/vault/office/xls/biff8-formula'
+} from '../../src/main/project/office/xls/biff8-formula'
 import {
   BIFF8_ERROR_TO_STRING,
   BIFF8_RECORD,
@@ -29,7 +29,7 @@ import {
   isDateNumFmt,
   readBiff8String,
   stringToBiff8Error
-} from '../../src/main/vault/office/xls/biff8-types'
+} from '../../src/main/project/office/xls/biff8-types'
 
 function createContexts(sheetNames: readonly string[] = ['Sheet1', 'Sheet2', 'Q1 Data', 'Q2 Data']) {
   const externSheets: Array<{ firstSheet: number; lastSheet: number; externalBookName?: string }> = []

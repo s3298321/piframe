@@ -6,7 +6,7 @@ A standard [Pi](https://github.com/earendil-works/pi) extension package with a `
 - **piframe GUI file handler:** Bundles a self-contained ES module (`./dist/piframe/image-viewer.mjs`) providing:
   - **Common raster formats:** `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.avif`, `.bmp`, `.ico`, `.apng`, and `.jfif` (preserving animated GIF, WebP, and APNG playback natively)
   - **Zoom, pan & backdrop controls:** Zoom in/out (`10%`–`1600%`), editable zoom percentage, Fit-to-viewport (capped at `100%` so small images stay crisp), `100%` actual size, `Ctrl`/`Cmd`+wheel zoom, drag-to-pan, double-click Fit/100% toggle, keyboard shortcuts (`⌘+`, `⌘−`, `⌘0`, `⌘1`), and Checkerboard / Light / Dark canvas backdrops
-  - **Fast streaming & live reload:** Streams bytes via `piframe-asset://` (compatible with `piframe-private` encrypted files) with dimensions and file size readout, SHA-256 cache-busting on external disk changes, and clean empty/error state cards
+  - **Fast streaming & live reload:** Streams bytes via `piframe-asset://` (compatible with external file layers) with dimensions and file size readout, SHA-256 cache-busting on external disk changes, and clean empty/error state cards
 
 ## Installation
 

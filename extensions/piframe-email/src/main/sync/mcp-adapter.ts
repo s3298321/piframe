@@ -67,11 +67,27 @@ import {
 } from './types'
 
 const MAX_PAGINATION_PAGES = 10
-const MAX_UNWRAP_DEPTH = 4
+const MAX_UNWRAP_DEPTH = 6
 const DEFAULT_MAX_MESSAGES = 50
 
+const OFFLOAD_PAYLOAD_KEYS = [
+  'saved_to_file',
+  'stored_in_file',
+  'file_path',
+  'output_file',
+  'workbench_file',
+  'results_file',
+  's3_url',
+  'download_url',
+  'offloaded',
+  'response_too_large'
+] as const
+
+const OFFLOAD_TEXT_RE =
+  /response\s+too\s+large|saved\s+to\s+(?:file|workbench|sandbox)|offloaded\s+to|output\s+(?:saved|written)\s+to|sync_response_to_workbench/i
+
 const COMPOSIO_SEARCH_QUERY =
-  'list emails messages, get email message by id, send email, reply to email thread, move email to trash, update email labels read starred, get mail user profile'
+  'list gmail and outlook emails or messages, get email message by id, send email, reply to email thread, move email to trash, update email labels read starred, get mail user profile'
 
 const TOOLKIT_AUTH_TEXT_RE =
   /connection_required|COMPOSIO_MANAGE_CONNECTIONS|no active connection|active connection.*required|toolkit.*not.*connected|not\s+connected.*(?:gmail|outlook|mail|email)|(?:please\s+|must\s+|need\s+to\s+)connect\s+(?:your\s+)?(?:gmail|outlook|email|mail)|(?:gmail|outlook|email|mail)\s+(?:is\s+)?(?:not\s+connected|disconnected|requires\s+(?:auth|connection|re-?authentication))/i
@@ -237,6 +253,13 @@ function extractToolkitConnectionStatuses(payload: unknown): RawToolkitStatus[] 
   if (isPlainObject(payload.data)) containers.push(payload.data)
   if (isPlainObject(payload.response_data)) containers.push(payload.response_data)
   if (isPlainObject(payload.result)) containers.push(payload.result)
+  for (const base of [...containers]) {
+    if (Array.isArray(base.results)) {
+      for (const item of base.results) {
+        if (isPlainObject(item)) containers.push(item)
+      }
+    }
+  }
 
   const out: RawToolkitStatus[] = []
   const seen = new Set<string>()
@@ -480,33 +503,70 @@ function looksLikeConcretePayload(obj: Record<string, unknown>): boolean {
   return false
 }
 
+function tryParseJsonString(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  const trimmed = value.trim()
+  if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return value
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    return value
+  }
+}
+
 function unwrapPayload(raw: unknown): unknown {
-  let current: unknown = raw
+  let current: unknown = tryParseJsonString(raw)
   for (let i = 0; i < MAX_UNWRAP_DEPTH; i++) {
-    if (!isPlainObject(current)) return current
-    if (looksLikeConcretePayload(current)) return current
-    if ('data' in current && (isPlainObject(current.data) || Array.isArray(current.data))) {
-      current = current.data
+    const parsed = tryParseJsonString(current)
+    if (!isPlainObject(parsed)) return parsed
+    if (looksLikeConcretePayload(parsed)) return parsed
+    let unwrapped = false
+    for (const key of ['data', 'response_data', 'result', 'response', 'output'] as const) {
+      if (!(key in parsed)) continue
+      const candidate = tryParseJsonString(parsed[key])
+      if (isPlainObject(candidate) || Array.isArray(candidate)) {
+        current = candidate
+        unwrapped = true
+        break
+      }
+    }
+    if (unwrapped) continue
+    if ('message' in parsed && isPlainObject(parsed.message) && looksLikeConcretePayload(parsed.message)) {
+      current = parsed.message
       continue
     }
-    if (
-      'response_data' in current &&
-      (isPlainObject(current.response_data) || Array.isArray(current.response_data))
-    ) {
-      current = current.response_data
-      continue
-    }
-    if ('result' in current && (isPlainObject(current.result) || Array.isArray(current.result))) {
-      current = current.result
-      continue
-    }
-    if ('message' in current && isPlainObject(current.message) && looksLikeConcretePayload(current.message)) {
-      current = current.message
-      continue
-    }
-    return current
+    return parsed
   }
   return current
+}
+
+function hasListArray(payload: unknown, keys: readonly string[]): boolean {
+  if (Array.isArray(payload)) return true
+  if (!isPlainObject(payload)) return false
+  return keys.some((key) => Array.isArray(payload[key]))
+}
+
+function isOffloadedPayload(payload: unknown, listKeys: readonly string[]): boolean {
+  if (hasListArray(payload, listKeys)) return false
+  if (typeof payload === 'string') {
+    return OFFLOAD_TEXT_RE.test(payload)
+  }
+  if (!isPlainObject(payload)) return false
+  for (const key of OFFLOAD_PAYLOAD_KEYS) {
+    if (key in payload && payload[key] !== null && payload[key] !== undefined && payload[key] !== false) {
+      return true
+    }
+  }
+  for (const textKey of ['message', 'summary', 'notice', 'info', 'note']) {
+    const val = payload[textKey]
+    if (typeof val === 'string' && OFFLOAD_TEXT_RE.test(val)) {
+      return true
+    }
+  }
+  if (isPlainObject(payload.file) && typeof payload.file.file_path === 'string') {
+    return true
+  }
+  return false
 }
 
 function findResultsArray(raw: unknown): unknown[] | null {
@@ -582,6 +642,16 @@ function extractInnerToolSchemas(raw: unknown): Map<string, ExtensionMcpToolDesc
     if (isPlainObject(raw.result)) containers.push(raw.result)
   }
 
+  const addSlugOnly = (slug: unknown): void => {
+    if (typeof slug !== 'string') return
+    const trimmed = slug.trim()
+    if (!trimmed || map.has(trimmed)) return
+    map.set(trimmed, {
+      name: trimmed,
+      inputSchema: { type: 'object', properties: {} }
+    })
+  }
+
   for (const container of containers) {
     if (isPlainObject(container.tool_schemas)) {
       for (const [slug, schemaObj] of Object.entries(container.tool_schemas)) {
@@ -599,6 +669,12 @@ function extractInnerToolSchemas(raw: unknown): Map<string, ExtensionMcpToolDesc
         if (slug) addInnerToolDescriptor(map, slug, item)
       }
     }
+    if (Array.isArray(container.primary_tool_slugs)) {
+      for (const slug of container.primary_tool_slugs) addSlugOnly(slug)
+    }
+    if (Array.isArray(container.related_tool_slugs)) {
+      for (const slug of container.related_tool_slugs) addSlugOnly(slug)
+    }
     if (Array.isArray(container.results)) {
       for (const res of container.results) {
         if (!isPlainObject(res)) continue
@@ -613,6 +689,12 @@ function extractInnerToolSchemas(raw: unknown): Map<string, ExtensionMcpToolDesc
             const slug = String(item.tool_slug ?? item.slug ?? item.name ?? '').trim()
             if (slug) addInnerToolDescriptor(map, slug, item)
           }
+        }
+        if (Array.isArray(res.primary_tool_slugs)) {
+          for (const slug of res.primary_tool_slugs) addSlugOnly(slug)
+        }
+        if (Array.isArray(res.related_tool_slugs)) {
+          for (const slug of res.related_tool_slugs) addSlugOnly(slug)
         }
       }
     }
@@ -764,12 +846,31 @@ function normalizeAddressListValue(raw: unknown): EmailAddress[] {
   return single ? [single] : []
 }
 
-function getHeaderMap(payload: unknown): Map<string, string> {
+function collectHeadersInto(source: unknown, map: Map<string, string>): void {
+  if (Array.isArray(source)) {
+    for (const h of source) {
+      if (!isPlainObject(h) || typeof h.name !== 'string' || typeof h.value !== 'string') continue
+      const key = h.name.trim().toLowerCase()
+      if (key && !map.has(key)) map.set(key, h.value)
+    }
+    return
+  }
+  if (isPlainObject(source)) {
+    for (const [k, v] of Object.entries(source)) {
+      if (typeof v !== 'string') continue
+      const key = k.trim().toLowerCase()
+      if (key && !map.has(key)) map.set(key, v)
+    }
+  }
+}
+
+function getHeaderMap(payload: unknown, topLevelHeaders?: unknown): Map<string, string> {
   const map = new Map<string, string>()
-  if (!isPlainObject(payload) || !Array.isArray(payload.headers)) return map
-  for (const h of payload.headers) {
-    if (!isPlainObject(h) || typeof h.name !== 'string' || typeof h.value !== 'string') continue
-    map.set(h.name.trim().toLowerCase(), h.value)
+  if (isPlainObject(payload) && payload.headers !== undefined) {
+    collectHeadersInto(payload.headers, map)
+  }
+  if (topLevelHeaders !== undefined) {
+    collectHeadersInto(topLevelHeaders, map)
   }
   return map
 }
@@ -929,23 +1030,32 @@ function normalizeRemoteMessage(
     return null
   }
 
-  const headers = getHeaderMap(raw.payload)
+  const headers = getHeaderMap(raw.payload, raw.headers)
   const upperLabels = new Set(labels.map((l) => l.toUpperCase()))
 
   const from =
     normalizeAddressValue(raw.from ?? raw.fromAddress ?? raw.sender ?? raw.from_email) ??
     normalizeAddressValue(headers.get('from')) ?? { email: '' }
 
-  const toList = normalizeAddressListValue(raw.to ?? raw.toRecipients ?? headers.get('to'))
+  const toList = normalizeAddressListValue(raw.to ?? raw.toRecipients ?? raw.receiver ?? headers.get('to'))
   const ccList = normalizeAddressListValue(raw.cc ?? raw.ccRecipients ?? headers.get('cc'))
   const bccList = normalizeAddressListValue(raw.bcc ?? raw.bccRecipients ?? headers.get('bcc'))
   const replyToList = normalizeAddressListValue(
     raw.replyTo ?? raw.reply_to ?? headers.get('reply-to')
   )
 
+  const previewObj = isPlainObject(raw.preview) ? raw.preview : undefined
+  const previewSubject =
+    typeof previewObj?.subject === 'string' && previewObj.subject.trim() ? previewObj.subject : undefined
+  const previewBody =
+    typeof previewObj?.body === 'string' && previewObj.body.trim() ? previewObj.body : undefined
+
   const hasExplicitSubject =
-    raw.subject !== undefined || raw.Subject !== undefined || headers.has('subject')
-  const subjectRaw = raw.subject ?? raw.Subject ?? headers.get('subject') ?? ''
+    raw.subject !== undefined ||
+    raw.Subject !== undefined ||
+    headers.has('subject') ||
+    previewSubject !== undefined
+  const subjectRaw = raw.subject ?? raw.Subject ?? headers.get('subject') ?? previewSubject ?? ''
   const subject = typeof subjectRaw === 'string' ? subjectRaw : ''
 
   const threadIdRaw =
@@ -1052,7 +1162,8 @@ function normalizeRemoteMessage(
     textBody = ''
   }
 
-  const snippetRaw = raw.snippet ?? raw.bodyPreview ?? raw.summary ?? raw.preview
+  const snippetRaw =
+    raw.snippet ?? raw.bodyPreview ?? raw.summary ?? (typeof raw.preview === 'string' ? raw.preview : previewBody)
   const hasExplicitSnippet = typeof snippetRaw === 'string' && snippetRaw.trim().length > 0
   const snippet = hasExplicitSnippet
     ? makeSnippet(snippetRaw)
@@ -1202,6 +1313,7 @@ export function createMcpEmailSyncAdapter(
   async function runToolRouterSearch(
     toolMap: Map<string, ExtensionMcpToolDescriptor>,
     tools: ExtensionMcpToolDescriptor[],
+    targetToolkit?: string,
     onDiscovered?: (info: {
       discoveredToolkits: DiscoveredToolkitInfo[]
       toolkit: string | null
@@ -1213,13 +1325,14 @@ export function createMcpEmailSyncAdapter(
     selectedToolkit: string | null
     raw: unknown
   }> {
+    const effectiveRequestedToolkit = targetToolkit?.trim().toLowerCase() || requestedToolkit
     const searchDescriptor = toolMap.get(DEFAULT_META_SEARCH_TOOL)
     if (!searchDescriptor) {
       return {
         sessionId: null,
         innerToolMap: new Map(),
         discoveredToolkits: [],
-        selectedToolkit: requestedToolkit ?? null,
+        selectedToolkit: effectiveRequestedToolkit ?? null,
         raw: null
       }
     }
@@ -1227,16 +1340,55 @@ export function createMcpEmailSyncAdapter(
     const schemaProps = isPlainObject(searchDescriptor.inputSchema?.properties)
       ? searchDescriptor.inputSchema.properties
       : {}
+    const queriesSchema = isPlainObject(schemaProps.queries) ? schemaProps.queries : undefined
+    const queryItemProps =
+      isPlainObject(queriesSchema?.items) && isPlainObject(queriesSchema.items.properties)
+        ? queriesSchema.items.properties
+        : {}
+    const queryItemAcceptsToolkit = Object.prototype.hasOwnProperty.call(queryItemProps, 'toolkit')
+
+    const makeQueryItem = (useCase: string, toolkitFilter?: string): Record<string, unknown> => ({
+      use_case: useCase,
+      ...(toolkitFilter && queryItemAcceptsToolkit ? { toolkit: toolkitFilter } : {})
+    })
+
     const searchArgs: Record<string, unknown> =
       'query' in schemaProps && !('queries' in schemaProps)
-        ? { query: COMPOSIO_SEARCH_QUERY }
-        : {
-            queries: [
-              { use_case: 'list and search emails or messages, get email message by id' },
-              { use_case: 'send email, reply to email thread, move email to trash, update labels read starred' },
-              { use_case: 'get user email profile' }
-            ]
+        ? {
+            query: effectiveRequestedToolkit
+              ? `${effectiveRequestedToolkit}: ${COMPOSIO_SEARCH_QUERY}`
+              : COMPOSIO_SEARCH_QUERY
           }
+        : effectiveRequestedToolkit
+          ? {
+              queries: [
+                makeQueryItem(
+                  `list and search ${effectiveRequestedToolkit} emails or messages, get ${effectiveRequestedToolkit} message by id`,
+                  effectiveRequestedToolkit
+                ),
+                makeQueryItem(
+                  `send ${effectiveRequestedToolkit} email, reply to ${effectiveRequestedToolkit} email thread or message, move ${effectiveRequestedToolkit} email to folder or trash, update ${effectiveRequestedToolkit} email read starred labels`,
+                  effectiveRequestedToolkit
+                ),
+                makeQueryItem(
+                  `get ${effectiveRequestedToolkit} user email profile`,
+                  effectiveRequestedToolkit
+                )
+              ]
+            }
+          : {
+              queries: [
+                makeQueryItem(
+                  'list and search gmail emails or messages, get gmail message by id, get gmail user profile'
+                ),
+                makeQueryItem(
+                  'list and search outlook emails or messages, get outlook message by id, get outlook user profile'
+                ),
+                makeQueryItem(
+                  'send email, reply to email thread, move email to trash, update email labels read starred'
+                )
+              ]
+            }
 
     let result: ExtensionMcpToolCallResult
     try {
@@ -1248,13 +1400,13 @@ export function createMcpEmailSyncAdapter(
     const raw = extractRawPayload(result)
     const innerToolMap = extractInnerToolSchemas(raw)
     const discoveredToolkits = buildDiscoveredToolkits(raw, tools, innerToolMap)
-    const selectedToolkit = selectActiveToolkit(requestedToolkit, discoveredToolkits)
+    const selectedToolkit = selectActiveToolkit(effectiveRequestedToolkit, discoveredToolkits)
     onDiscovered?.({ discoveredToolkits, toolkit: selectedToolkit })
 
     const authErr = detectToolkitAuthError(
       raw,
       result.isError === true,
-      selectedToolkit ?? requestedToolkit
+      selectedToolkit ?? effectiveRequestedToolkit
     )
     if (authErr) throw authErr
 
@@ -1318,8 +1470,28 @@ export function createMcpEmailSyncAdapter(
     }
 
     const toolMap = new Map(tools.map((t) => [t.name, t]))
-    const resolvedPreset: McpEmailPresetId | null =
+    let resolvedPreset: McpEmailPresetId | null =
       presetSetting === 'auto' ? detectEmailMcpPreset(tools) : presetSetting
+    let effectiveToolkit = requestedToolkit
+
+    // If a user selected Composio Gmail or Composio Outlook on a Composio Tool Router server
+    // (which exposes COMPOSIO_MULTI_EXECUTE_TOOL rather than direct GMAIL_*/OUTLOOK_* tools),
+    // automatically route through composio-tool-router targeting that toolkit.
+    if (
+      resolvedPreset === 'composio-gmail' &&
+      !tools.some((t) => t.name.startsWith('GMAIL_')) &&
+      toolMap.has(DEFAULT_META_EXECUTE_TOOL)
+    ) {
+      resolvedPreset = 'composio-tool-router'
+      effectiveToolkit = effectiveToolkit ?? 'gmail'
+    } else if (
+      resolvedPreset === 'composio-outlook' &&
+      !tools.some((t) => t.name.startsWith('OUTLOOK_')) &&
+      toolMap.has(DEFAULT_META_EXECUTE_TOOL)
+    ) {
+      resolvedPreset = 'composio-tool-router'
+      effectiveToolkit = effectiveToolkit ?? 'outlook'
+    }
 
     if (!resolvedPreset) {
       throw new Error(
@@ -1380,18 +1552,23 @@ export function createMcpEmailSyncAdapter(
         ? 'gmail'
         : resolvedPreset === 'composio-outlook'
           ? 'outlook'
-          : requestedToolkit ?? null
+          : effectiveToolkit ?? null
 
     if (resolvedPreset === 'composio-tool-router') {
-      const searchResult = await runToolRouterSearch(toolMap, tools, (info) => {
-        onInfo?.({
-          preset: resolvedPreset,
-          toolsFound: tools.map((t) => t.name),
-          supportsRouting: metaRouting.supported,
-          discoveredToolkits: info.discoveredToolkits,
-          toolkit: info.toolkit
-        })
-      })
+      const searchResult = await runToolRouterSearch(
+        toolMap,
+        tools,
+        effectiveToolkit,
+        (info) => {
+          onInfo?.({
+            preset: resolvedPreset,
+            toolsFound: tools.map((t) => t.name),
+            supportsRouting: metaRouting.supported,
+            discoveredToolkits: info.discoveredToolkits,
+            toolkit: info.toolkit
+          })
+        }
+      )
       sessionId = searchResult.sessionId
       innerToolMap = searchResult.innerToolMap
       discoveredToolkits = searchResult.discoveredToolkits
@@ -1429,7 +1606,11 @@ export function createMcpEmailSyncAdapter(
   }
 
   async function refreshToolRouterSession(session: DiscoveredSession): Promise<DiscoveredSession> {
-    const searchResult = await runToolRouterSearch(session.toolMap, session.tools)
+    const searchResult = await runToolRouterSearch(
+      session.toolMap,
+      session.tools,
+      session.toolkit ?? requestedToolkit
+    )
     const nextInner =
       searchResult.innerToolMap.size > 0 ? searchResult.innerToolMap : session.innerToolMap
     const nextToolkit = searchResult.selectedToolkit ?? session.toolkit
@@ -1510,13 +1691,20 @@ export function createMcpEmailSyncAdapter(
         }
         const metaExecuteTool =
           activeSession.matchedTools.metaExecuteTool || DEFAULT_META_EXECUTE_TOOL
+        const metaDesc = activeSession.toolMap.get(metaExecuteTool)
+        const metaSchemaProps = isPlainObject(metaDesc?.inputSchema?.properties)
+          ? metaDesc.inputSchema.properties
+          : {}
         const toolEntry: Record<string, unknown> = {
           tool_slug: activeToolName,
           arguments: mappedArgs
         }
         const metaArgs: Record<string, unknown> = {
           tools: [toolEntry],
-          ...(activeSession.sessionId ? { session_id: activeSession.sessionId } : {})
+          ...(activeSession.sessionId ? { session_id: activeSession.sessionId } : {}),
+          ...(Object.prototype.hasOwnProperty.call(metaSchemaProps, 'sync_response_to_workbench')
+            ? { sync_response_to_workbench: false }
+            : {})
         }
         if (connectedAccountId) {
           if (activeSession.metaRouting.itemKey) {
@@ -1546,14 +1734,15 @@ export function createMcpEmailSyncAdapter(
           const first = results[0]
           if (isPlainObject(first)) {
             handleEnvelopeFailure(first, Boolean(first.error), operation, activeSession.toolkit)
-            if (isPlainObject(first.response)) {
+            const parsedResponse = tryParseJsonString(first.response)
+            if (isPlainObject(parsedResponse)) {
               handleEnvelopeFailure(
-                first.response,
-                first.response.successful === false || first.response.success === false,
+                parsedResponse,
+                parsedResponse.successful === false || parsedResponse.success === false,
                 operation,
                 activeSession.toolkit
               )
-              return unwrapPayload(first.response)
+              return unwrapPayload(parsedResponse)
             }
           }
           return unwrapPayload(first)
@@ -1639,6 +1828,82 @@ export function createMcpEmailSyncAdapter(
           if (info.matchedTools) matchedTools = info.matchedTools
         })
 
+        const matchedRecord = toMatchedToolsRecord(session.matchedTools)
+        const discoveredNames = session.tools.map((t) => t.name)
+        const suggestedPreset = detectEmailMcpPreset(session.tools)
+
+        const makeProbeFailure = (error: string): EmailProbeResult => ({
+          ok: false,
+          serverName,
+          detectedPreset: session.preset,
+          toolkit: session.toolkit,
+          profileEmail: null,
+          profileName: null,
+          toolCount: session.tools.length,
+          toolsFound: discoveredNames,
+          matchedTools: matchedRecord,
+          ...(session.discoveredToolkits.length > 0
+            ? { discoveredToolkits: session.discoveredToolkits }
+            : {}),
+          supportsConnectedAccountRouting: session.metaRouting.supported,
+          error
+        })
+
+        if (session.preset === 'composio-tool-router' && !session.matchedTools.metaExecuteTool) {
+          const hint =
+            suggestedPreset && suggestedPreset !== session.preset
+              ? ` This server looks like "${suggestedPreset}" — switch Preset to "Auto-detect" or "${suggestedPreset}".`
+              : ''
+          return makeProbeFailure(
+            `Composio Tool Router execution tool not found on "${serverName}".${hint}`
+          )
+        }
+
+        if (
+          (session.preset === 'composio-gmail' || session.preset === 'composio-outlook') &&
+          !session.matchedTools.listMessages
+        ) {
+          const label = session.preset === 'composio-outlook' ? 'Outlook' : 'Gmail'
+          const hint =
+            suggestedPreset && suggestedPreset !== session.preset
+              ? ` This server looks like "${suggestedPreset}" — switch Preset to "Auto-detect" or "${suggestedPreset}".`
+              : ''
+          return makeProbeFailure(`No direct ${label} tools found on "${serverName}".${hint}`)
+        }
+
+        if (
+          session.preset === 'composio-tool-router' &&
+          !session.matchedTools.listMessages &&
+          !session.discoveredToolkits.some((tk) => Boolean(tk.matchedTools.listMessages))
+        ) {
+          const targetLabel = session.toolkit ? ` for toolkit "${session.toolkit}"` : ''
+          return makeProbeFailure(
+            `No email listing tool (listMessages) was discovered on "${serverName}"${targetLabel}.`
+          )
+        }
+
+        if (session.preset === 'custom') {
+          const configuredNames = [
+            session.matchedTools.getProfile,
+            session.matchedTools.listMessages,
+            session.matchedTools.searchMessages,
+            session.matchedTools.getMessage,
+            session.matchedTools.sendEmail,
+            session.matchedTools.replyEmail,
+            session.matchedTools.modifyMessage,
+            session.matchedTools.moveMessage,
+            session.matchedTools.trashMessage
+          ].filter((name): name is string => Boolean(name))
+          const matchedAnyCustom = configuredNames.some((name) => session.toolMap.has(name))
+          if (!matchedAnyCustom) {
+            return makeProbeFailure(
+              configuredNames.length === 0
+                ? 'No custom MCP tool names configured. Fill in at least one tool under Custom MCP tool mapping.'
+                : `None of the configured custom MCP tools were found on "${serverName}".`
+            )
+          }
+        }
+
         let profile: RemoteProfileInfo | null = null
         if (session.matchedTools.getProfile) {
           try {
@@ -1657,8 +1922,8 @@ export function createMcpEmailSyncAdapter(
           profileEmail: profile?.email ?? null,
           profileName: profile?.name ?? null,
           toolCount: session.tools.length,
-          toolsFound: session.tools.map((t) => t.name),
-          matchedTools: toMatchedToolsRecord(session.matchedTools),
+          toolsFound: discoveredNames,
+          matchedTools: matchedRecord,
           ...(session.discoveredToolkits.length > 0
             ? { discoveredToolkits: session.discoveredToolkits }
             : {}),
@@ -1753,22 +2018,74 @@ export function createMcpEmailSyncAdapter(
         listFilter = `receivedDateTime ge ${cutoffDate.toISOString()}`
       }
 
+      const listKeys = ['messages', 'emails', 'items', 'value', 'data', 'results'] as const
+      const canHydrateIndividually = Boolean(session.matchedTools.getMessage)
+      const listToolName = session.matchedTools.listMessages
+      const listDesc = listToolName
+        ? session.preset === 'composio-tool-router'
+          ? session.innerToolMap.get(listToolName)
+          : session.toolMap.get(listToolName)
+        : undefined
+      const listSchemaProps = isPlainObject(listDesc?.inputSchema?.properties)
+        ? listDesc.inputSchema.properties
+        : {}
+      const supportsIdsOnly =
+        canHydrateIndividually &&
+        (Object.prototype.hasOwnProperty.call(listSchemaProps, 'ids_only') ||
+          Object.prototype.hasOwnProperty.call(listSchemaProps, 'idsOnly'))
+
       const records: RemoteMessageRecord[] = []
       let pageToken = params?.cursor
       let nextCursor: string | undefined
       const seenTokens = new Set<string>()
+      let effectivePageCap = maxMessages
 
       for (let page = 0; page < MAX_PAGINATION_PAGES; page++) {
         const remaining = Math.max(1, maxMessages - records.length)
-        const payload = await invokeOperation('listMessages', {
+        let requestSize = Math.min(remaining, effectivePageCap)
+        let useIdsOnly = false
+
+        let payload = await invokeOperation('listMessages', {
           ...(listQuery ? { query: listQuery } : {}),
           ...(listFilter ? { filter: listFilter } : {}),
           ...(includeSpamTrash !== undefined ? { includeSpamTrash } : {}),
+          ...(canHydrateIndividually ? { includePayload: false, verbose: false } : {}),
           ...(pageToken ? { pageToken } : {}),
-          maxResults: remaining
+          maxResults: requestSize
         })
 
-        const items = extractList(payload, ['messages', 'emails', 'items', 'value', 'data', 'results'])
+        // If Composio Tool Router offloaded a large list response to a remote workbench file
+        // instead of returning inline messages, retry with a smaller page size (and ids_only
+        // when supported) rather than silently treating the offloaded envelope as 0 emails.
+        if (isOffloadedPayload(payload, listKeys)) {
+          const fallbackSizes = [Math.min(requestSize, 15), Math.min(requestSize, 5)].filter(
+            (size, idx, arr) => size > 0 && arr.indexOf(size) === idx && (size < requestSize || supportsIdsOnly)
+          )
+          for (const smallerSize of fallbackSizes) {
+            requestSize = smallerSize
+            effectivePageCap = Math.min(effectivePageCap, smallerSize)
+            useIdsOnly = supportsIdsOnly
+            payload = await invokeOperation('listMessages', {
+              ...(listQuery ? { query: listQuery } : {}),
+              ...(listFilter ? { filter: listFilter } : {}),
+              ...(includeSpamTrash !== undefined ? { includeSpamTrash } : {}),
+              ...(canHydrateIndividually ? { includePayload: false, verbose: false } : {}),
+              ...(useIdsOnly ? { idsOnly: true } : {}),
+              ...(pageToken ? { pageToken } : {}),
+              maxResults: requestSize
+            })
+            if (!isOffloadedPayload(payload, listKeys)) {
+              break
+            }
+          }
+          if (isOffloadedPayload(payload, listKeys)) {
+            throw new Error(
+              `MCP server "${serverName}" offloaded the listMessages response because it was too large for inline delivery. Try lowering "Max messages per account" in Settings -> Email.`
+            )
+          }
+        }
+
+        const items = extractList(payload, listKeys)
         for (const item of items) {
           const normalized = normalizeRemoteMessage(item, {
             isDetailFetch: false,

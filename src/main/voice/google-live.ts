@@ -96,7 +96,7 @@ export function buildGeminiLiveSetupPayload(req: {
             {
               name: 'delegate_to_agent',
               description:
-                'Delegate vault file reads/edits, terminal commands, installed extensions/skills, or multi-step reasoning to the background Pi workspace agent.',
+                'Delegate project file reads/edits, terminal commands, installed extensions/skills, or multi-step reasoning to the background Pi workspace agent.',
               behavior: 'NON_BLOCKING',
               parameters: {
                 type: 'OBJECT',
