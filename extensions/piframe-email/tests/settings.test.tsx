@@ -210,6 +210,15 @@ function createTestHarness(opts: HarnessOptions = {}) {
         accounts = [...accounts, created]
         return created
       }
+      case 'email.updateAccount': {
+        const rec = (params ?? {}) as { id: string; name?: string }
+        accounts = accounts.map((acc) =>
+          acc.id === rec.id && typeof rec.name === 'string'
+            ? { ...acc, name: rec.name.trim() }
+            : acc
+        )
+        return accounts.find((acc) => acc.id === rec.id)
+      }
       case 'email.removeAccount': {
         const rec = (params ?? {}) as { id: string }
         accounts = accounts.filter((acc) => acc.id !== rec.id)
@@ -793,5 +802,114 @@ describe('SettingsApp', () => {
     // Newer pushed syncStatus MUST NOT be clobbered back to Synced (idle)
     expect(container.textContent).toContain('Auth required')
     expect(container.textContent).toContain('Reconnect Outlook')
+  })
+
+  it('renames an existing connected account inline via email.updateAccount and supports cancel', async () => {
+    const account = makeAccount({
+      id: 'acc_gmail',
+      name: 'Gmail (composio)',
+      email: 's.kravtsov.official@gmail.com'
+    })
+    const harness = createTestHarness({
+      accounts: [account],
+      projectSettings: {
+        'sync.enabled': true,
+        'sync.accounts': [account.binding]
+      }
+    })
+
+    await act(async () => {
+      root.render(<SettingsApp ctx={harness.ctx} />)
+    })
+    await flushMicrotasks()
+
+    const renameBtn = container.querySelector(
+      '[aria-label="Rename Gmail (composio)"]'
+    ) as HTMLButtonElement | null
+    expect(renameBtn).not.toBeNull()
+
+    // Enter inline rename mode
+    await act(async () => {
+      renameBtn?.click()
+    })
+    const input = container.querySelector(
+      'input[aria-label="Rename connection"]'
+    ) as HTMLInputElement | null
+    expect(input).not.toBeNull()
+    expect(input?.value).toBe('Gmail (composio)')
+
+    // Cancel first — must not call updateAccount
+    const cancelBtn = findButtonByText(container, 'Cancel')
+    await act(async () => {
+      cancelBtn.click()
+    })
+    expect(container.querySelector('input[aria-label="Rename connection"]')).toBeNull()
+    expect(harness.rpcCall).not.toHaveBeenCalledWith('email.updateAccount', expect.anything())
+
+    // Re-open, type a custom name, and Save
+    await act(async () => {
+      const btn = container.querySelector(
+        '[aria-label="Rename Gmail (composio)"]'
+      ) as HTMLButtonElement | null
+      btn?.click()
+    })
+    const renameInput = container.querySelector(
+      'input[aria-label="Rename connection"]'
+    ) as HTMLInputElement
+    await act(async () => {
+      setNativeValue(renameInput, 'Personal Gmail')
+    })
+    const saveBtn = findButtonByText(container, 'Save')
+    await act(async () => {
+      saveBtn.click()
+    })
+    await flushMicrotasks()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith('email.updateAccount', {
+      id: 'acc_gmail',
+      name: 'Personal Gmail'
+    })
+    expect(container.querySelector('input[aria-label="Rename connection"]')).toBeNull()
+    expect(container.textContent).toContain('Personal Gmail')
+    expect(container.textContent).not.toContain('Gmail (composio)')
+  })
+
+  it('uses optional Display name input when adding a new connection', async () => {
+    const harness = createTestHarness({
+      projectTrusted: true,
+      projectSettings: {
+        'sync.enabled': true,
+        'sync.accounts': []
+      }
+    })
+
+    await act(async () => {
+      root.render(<SettingsApp ctx={harness.ctx} />)
+    })
+    await flushMicrotasks()
+
+    const serverSelect = container.querySelector('[aria-label="MCP Server"]') as HTMLSelectElement
+    const nameInput = container.querySelector(
+      'input[aria-label="Account name"]'
+    ) as HTMLInputElement | null
+    expect(nameInput).not.toBeNull()
+
+    await act(async () => {
+      setNativeValue(serverSelect, 'composio-router')
+      setNativeValue(nameInput!, 'Personal')
+    })
+
+    const addBtn = findButtonByText(container, /Add Account/i)
+    await act(async () => {
+      addBtn.click()
+    })
+    await flushMicrotasks()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith(
+      'email.createAccount',
+      expect.objectContaining({
+        name: 'Personal'
+      })
+    )
   })
 })
