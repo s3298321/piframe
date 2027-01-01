@@ -52,6 +52,7 @@ import {
 } from '../shared/types'
 import { DictationService } from './dictation'
 import { createApplicationMenuController, type ApplicationMenuController } from './menu'
+import { allowSessionPermission } from './permissions'
 import {
   PIFRAME_EXT_SCHEME_PRIVILEGE,
   PiframeExtensionManager,
@@ -165,26 +166,6 @@ let unsubSettingsEvents: (() => void) | null = null
 let unsubFileLayerStatus: (() => void) | null = null
 let shutdownPromise: Promise<void> | null = null
 const isDev = Boolean(process.env['ELECTRON_RENDERER_URL'])
-
-/**
- * Deny by default. Allow `'media'` ONLY when the request comes from the main frame,
- * requests audio-only media, and that WebContents currently holds the single-owner mic lease.
- */
-function allowPermission(permission: string, details: unknown, senderId?: number): boolean {
-  if (permission !== 'media') return false
-  const d = (details ?? {}) as { mediaTypes?: unknown; mediaType?: unknown }
-  const types = Array.isArray(d.mediaTypes)
-    ? (d.mediaTypes as unknown[])
-    : typeof d.mediaType === 'string'
-      ? [d.mediaType]
-      : []
-  return (
-    senderId !== undefined &&
-    wantsMic(senderId) &&
-    types.length > 0 &&
-    types.every((t) => t === 'audio')
-  )
-}
 
 function broadcastToWindows(
   channel: string,
@@ -2031,14 +2012,10 @@ app.whenReady().then(async () => {
   }
 
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
-    const reqDetails = details as { isMainFrame?: boolean } | undefined
-    const isMain = reqDetails?.isMainFrame !== false
-    callback(isMain && allowPermission(permission, details, wc.id))
+    callback(allowSessionPermission(permission, details, wc.id, wantsMic))
   })
   session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
-    const checkDetails = details as { isMainFrame?: boolean } | undefined
-    const isMain = checkDetails?.isMainFrame !== false
-    return isMain && allowPermission(permission, details, wc?.id)
+    return allowSessionPermission(permission, details, wc?.id, wantsMic)
   })
 
   initializeServices()

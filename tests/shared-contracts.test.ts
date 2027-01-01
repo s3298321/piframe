@@ -174,10 +174,19 @@ describe('shared contracts', () => {
       appSource.indexOf('className="piframe-center-column"')
     )
 
-    // Terminal header inside the rounded card keeps a solid tinted surface distinct from Panda reduced-transparency --glass (#f6f4f0).
+    // Terminal host floats inside the shell gutter with a subtle border radius, and its header keeps a solid tinted surface distinct from Panda reduced-transparency --glass (#f6f4f0).
+    expect(terminalCss).toMatch(
+      /\.piframe-terminal-host\s*\{[^}]*margin:\s*0 10px 10px 0;[^}]*border:\s*1px solid var\(--border\);[^}]*border-radius:\s*var\(--pf-radius-xs,\s*4px\);/
+    )
+    expect(terminalCss).toMatch(
+      /\.piframe-terminal-host\[data-open='false'\]\s*\{[^}]*margin:\s*0;[^}]*border-width:\s*0;/
+    )
     expect(terminalCss).not.toMatch(/\.terminal-header\s*\{[^}]*background:\s*var\(--sidebar-bg\)/)
     expect(terminalCss).toMatch(
-      /\.terminal-header\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--card\)\s*78%,\s*var\(--bg\)\)/
+      /\.terminal-header\s*\{[^}]*border-radius:\s*calc\(var\(--pf-radius-xs,\s*4px\) - 1px\) calc\(var\(--pf-radius-xs,\s*4px\) - 1px\) 0 0;[^}]*background:\s*color-mix\(in srgb,\s*var\(--card\)\s*78%,\s*var\(--bg\)\)/
+    )
+    expect(terminalCss).toMatch(
+      /\.terminal-stage\s*\{[^}]*border-radius:\s*0 0 calc\(var\(--pf-radius-xs,\s*4px\) - 1px\) calc\(var\(--pf-radius-xs,\s*4px\) - 1px\);/
     )
 
     // Center workspace column clips rounded opaque islands while remaining transparent by default
