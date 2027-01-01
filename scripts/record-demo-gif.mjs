@@ -11,7 +11,7 @@
  * stdlib mock Gemini Live WebSocket server so capture requires no API keys or mic prompts
  * and modifies zero production source files.
  *
- * Usage (requires Node.js >= 22.19 and Python 3 with Pillow):
+ * Usage (requires Node.js >= 24 and Python 3 with Pillow):
  *   node scripts/record-demo-gif.mjs [--out site/src/assets/demo.gif] [--width 1120] [--keep-tmp]
  */
 
@@ -607,7 +607,7 @@ async function startMockVoiceServer() {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal CDP Client over Node 22 native WebSocket (with event listeners)
+// Minimal CDP Client over Node native WebSocket (with event listeners)
 // ---------------------------------------------------------------------------
 
 class CdpClient {

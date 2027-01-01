@@ -247,6 +247,13 @@
   gap: 6px;
 }
 
+.mail-sync-trigger .pf-btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
+}
+
 .mail-banner-strip {
   flex: none;
   padding: 0 16px 10px;

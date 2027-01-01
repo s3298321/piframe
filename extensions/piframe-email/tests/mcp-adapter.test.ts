@@ -1838,4 +1838,358 @@ describe('review hardening regressions', () => {
     const olArgs = outlookMock.callTool.mock.calls[0][2] as Record<string, unknown>
     expect(String(olArgs.filter)).toMatch(/^receivedDateTime ge \d{4}-\d{2}-\d{2}T/)
   })
+
+  it('auto-routes composio-outlook preset through Tool Router with outlook-targeted search queries and primary_tool_slugs support', async () => {
+    const searchQueriesSeen: unknown[] = []
+    const { mcp } = createMockMcp(makeToolRouterTools(), (_server, toolName, args) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        searchQueriesSeen.push(args)
+        const serialized = JSON.stringify(args).toLowerCase()
+        if (!serialized.includes('outlook')) {
+          return jsonResult({
+            successful: true,
+            data: {
+              session_id: 'sess_gmail_only',
+              toolkit_connection_statuses: [
+                { toolkit: 'gmail', has_active_connection: true, status: 'active' }
+              ],
+              tool_schemas: {
+                GMAIL_FETCH_EMAILS: {
+                  input_schema: { type: 'object', properties: { user_id: { type: 'string' } } }
+                }
+              }
+            }
+          })
+        }
+        return jsonResult({
+          successful: true,
+          data: {
+            session_id: 'sess_ol_router',
+            results: [
+              {
+                toolkit_connection_statuses: [
+                  { toolkit: 'outlook', has_active_connection: true, status: 'active' }
+                ],
+                primary_tool_slugs: ['OUTLOOK_LIST_MESSAGES', 'OUTLOOK_GET_MESSAGE']
+              }
+            ],
+            tool_schemas: {
+              OUTLOOK_LIST_MESSAGES: {
+                input_schema: {
+                  type: 'object',
+                  properties: { top: { type: 'number' }, filter: { type: 'string' } }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        const items = args?.tools as Array<{ tool_slug: string; arguments: Record<string, unknown> }>
+        if (items[0].tool_slug === 'OUTLOOK_LIST_MESSAGES') {
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'OUTLOOK_LIST_MESSAGES',
+                  response: {
+                    successful: true,
+                    data: {
+                      value: [
+                        {
+                          id: 'ol_tr_1',
+                          subject: 'Outlook via Tool Router',
+                          from: { emailAddress: { address: 'boss@contoso.com', name: 'Boss' } },
+                          bodyPreview: 'Hello from Outlook',
+                          receivedDateTime: '2026-12-30T10:00:00Z',
+                          isRead: false
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          })
+        }
+        if (items[0].tool_slug === 'OUTLOOK_GET_MESSAGE') {
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'OUTLOOK_GET_MESSAGE',
+                  response: {
+                    successful: true,
+                    data: {
+                      id: 'ol_tr_1',
+                      body: { contentType: 'Text', content: 'Full Outlook body' }
+                    }
+                  }
+                }
+              ]
+            }
+          })
+        }
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-outlook'
+    })
+
+    const probe = await adapter.probe()
+    expect(probe.ok).toBe(true)
+    expect(probe.detectedPreset).toBe('composio-tool-router')
+    expect(probe.toolkit).toBe('outlook')
+    expect(probe.matchedTools.listMessages).toBe('OUTLOOK_LIST_MESSAGES')
+    expect(probe.matchedTools.getMessage).toBe('OUTLOOK_GET_MESSAGE')
+    expect(JSON.stringify(searchQueriesSeen[0]).toLowerCase()).toContain('outlook')
+
+    const pulled = await adapter.pullMessages()
+    expect(pulled.messages).toHaveLength(1)
+    expect(pulled.messages[0]).toMatchObject({
+      remoteId: 'ol_tr_1',
+      subject: 'Outlook via Tool Router',
+      textBody: 'Full Outlook body'
+    })
+  })
+
+  it('probe() fails with actionable error when a direct preset matches zero tools on a non-Tool-Router server', async () => {
+    const { mcp } = createMockMcp(GMAIL_TOOLS, () => jsonResult({}))
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'gmail-only-mcp',
+      preset: 'composio-outlook'
+    })
+
+    const probe = await adapter.probe()
+    expect(probe.ok).toBe(false)
+    expect(probe.error).toMatch(/no.*outlook|listMessages|composio-gmail/i)
+  })
+
+  it('passes lightweight metadata flags for Gmail listMessages, disables workbench offload, retries smaller on offloaded response, and parses object headers/preview', async () => {
+    const routerToolsWithWorkbench: ExtensionMcpToolDescriptor[] = [
+      {
+        name: 'COMPOSIO_SEARCH_TOOLS',
+        inputSchema: {
+          type: 'object',
+          properties: { queries: { type: 'array', items: { type: 'object' } } }
+        }
+      },
+      {
+        name: 'COMPOSIO_MULTI_EXECUTE_TOOL',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            session_id: { type: 'string' },
+            sync_response_to_workbench: { type: 'boolean' },
+            tools: { type: 'array', items: { type: 'object' } }
+          }
+        }
+      }
+    ]
+
+    const listCalls: Array<{ meta: Record<string, unknown>; inner: Record<string, unknown> }> = []
+    const { mcp } = createMockMcp(routerToolsWithWorkbench, (_server, toolName, args) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session_id: 'sess_gm_offload',
+            toolkit_connection_statuses: [
+              { toolkit: 'gmail', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              GMAIL_FETCH_EMAILS: {
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    user_id: { type: 'string' },
+                    query: { type: 'string' },
+                    max_results: { type: 'number' },
+                    include_payload: { type: 'boolean' },
+                    verbose: { type: 'boolean' },
+                    ids_only: { type: 'boolean' },
+                    include_spam_trash: { type: 'boolean' }
+                  }
+                }
+              },
+              GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: {
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    user_id: { type: 'string' },
+                    message_id: { type: 'string' }
+                  }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        const meta = (args ?? {}) as Record<string, unknown>
+        const entry = (meta.tools as Array<{ tool_slug: string; arguments: Record<string, unknown> }>)[0]
+        if (entry.tool_slug === 'GMAIL_FETCH_EMAILS') {
+          listCalls.push({ meta, inner: entry.arguments })
+          // First call simulates Composio offloading a large response to a workbench file
+          if (listCalls.length === 1) {
+            return jsonResult({
+              successful: true,
+              data: {
+                results: [
+                  {
+                    tool_slug: 'GMAIL_FETCH_EMAILS',
+                    response: {
+                      successful: true,
+                      data: {
+                        saved_to_file: '/workbench/outputs/gmail_100.json',
+                        message: 'Response too large; saved to file.'
+                      }
+                    }
+                  }
+                ]
+              }
+            })
+          }
+          // Retry with smaller page / ids_only returns inline messages (even JSON-stringified response!)
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'GMAIL_FETCH_EMAILS',
+                  response: JSON.stringify({
+                    successful: true,
+                    data: {
+                      messages: [
+                        {
+                          messageId: 'gm_inline_1',
+                          threadId: 'gm_thr_1',
+                          labelIds: ['INBOX', 'UNREAD'],
+                          receiver: 'me@gmail.com',
+                          headers: {
+                            From: 'Sender <sender@example.com>',
+                            Subject: 'Recovered Email',
+                            Date: 'Wed, 30 Dec 2026 12:00:00 +0000'
+                          },
+                          preview: {
+                            subject: 'Recovered Email',
+                            body: 'Preview body snippet'
+                          }
+                        }
+                      ]
+                    }
+                  })
+                }
+              ]
+            }
+          })
+        }
+        if (entry.tool_slug === 'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID') {
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID',
+                  response: {
+                    successful: true,
+                    data: {
+                      id: 'gm_inline_1',
+                      messageText: 'Full hydrated Gmail body'
+                    }
+                  }
+                }
+              ]
+            }
+          })
+        }
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-tool-router',
+      toolkit: 'gmail'
+    })
+
+    const pulled = await adapter.pullMessages({ maxMessages: 100 })
+    expect(listCalls).toHaveLength(2)
+    expect(listCalls[0].meta.sync_response_to_workbench).toBe(false)
+    expect(listCalls[0].inner.include_payload).toBe(false)
+    expect(listCalls[0].inner.verbose).toBe(false)
+    expect(Number(listCalls[1].inner.max_results)).toBeLessThan(100)
+    expect(listCalls[1].inner.ids_only).toBe(true)
+
+    expect(pulled.messages).toHaveLength(1)
+    expect(pulled.messages[0]).toMatchObject({
+      remoteId: 'gm_inline_1',
+      subject: 'Recovered Email',
+      from: { name: 'Sender', email: 'sender@example.com' },
+      to: [{ email: 'me@gmail.com' }],
+      snippet: 'Preview body snippet',
+      textBody: 'Full hydrated Gmail body'
+    })
+  })
+
+  it('throws a diagnostic error instead of silently returning 0 messages when listMessages stays offloaded', async () => {
+    const { mcp } = createMockMcp(makeToolRouterTools(), (_server, toolName) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session_id: 'sess_stuck_offload',
+            toolkit_connection_statuses: [
+              { toolkit: 'gmail', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              GMAIL_FETCH_EMAILS: {
+                input_schema: {
+                  type: 'object',
+                  properties: { user_id: { type: 'string' }, max_results: { type: 'number' } }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        return jsonResult({
+          successful: true,
+          data: {
+            results: [
+              {
+                tool_slug: 'GMAIL_FETCH_EMAILS',
+                response: {
+                  successful: true,
+                  data: {
+                    file_path: '/workbench/outputs/too_large.json',
+                    message: 'Response too large; saved to workbench.'
+                  }
+                }
+              }
+            ]
+          }
+        })
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-tool-router',
+      toolkit: 'gmail'
+    })
+
+    await expect(adapter.pullMessages({ maxMessages: 50 })).rejects.toThrow(/offload|too large|Max messages/i)
+  })
 })

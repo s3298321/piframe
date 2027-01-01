@@ -906,6 +906,18 @@ export class EmailSyncEngine {
       // 4. Update persisted account record metadata if it exists in accounts.json.
       await this.updatePersistedAccountMetadata(binding, adapter, finishedAtIso)
 
+      this.safeAppendLog({
+        level: 'info',
+        action: 'sync_complete',
+        accountId,
+        message: `Synced ${pullOutcome.result.messages.length} message${pullOutcome.result.messages.length === 1 ? '' : 's'} (${pullOutcome.createdCount} new, ${pullOutcome.updatedCount} updated).`,
+        details: {
+          pulled: pullOutcome.result.messages.length,
+          created: pullOutcome.createdCount,
+          updated: pullOutcome.updatedCount
+        }
+      })
+
       this.resetAccountBackoff(accountId)
       const status = this.updateAccountStatus(accountId, binding, {
         state: 'idle',
@@ -994,11 +1006,18 @@ export class EmailSyncEngine {
     config: EmailSyncSettings,
     binding: EmailAccountSyncBinding,
     adapter: EmailSyncAdapter
-  ): Promise<{ result: EmailPullMessagesResult; dataChanged: boolean }> {
+  ): Promise<{
+    result: EmailPullMessagesResult
+    dataChanged: boolean
+    createdCount: number
+    updatedCount: number
+  }> {
     const accountId = binding.accountId
     const lookbackDays =
-      Number.isFinite(config.lookbackDays) && config.lookbackDays > 0
-        ? config.lookbackDays
+      Number.isFinite(config.lookbackDays) && config.lookbackDays >= 0
+        ? config.lookbackDays === 0
+          ? undefined
+          : config.lookbackDays
         : DEFAULT_LOOKBACK_DAYS
     const maxMessages =
       Number.isFinite(config.maxMessagesPerAccount) && config.maxMessagesPerAccount > 0
@@ -1013,7 +1032,7 @@ export class EmailSyncEngine {
 
     let pullResult = await adapter.pullMessages({
       maxMessages,
-      lookbackDays,
+      ...(lookbackDays !== undefined ? { lookbackDays } : {}),
       hydrateBodies: true,
       shouldHydrate
     })
@@ -1035,7 +1054,7 @@ export class EmailSyncEngine {
       shouldHydrateInvokedFor.clear()
       pullResult = await adapter.pullMessages({
         maxMessages,
-        lookbackDays,
+        ...(lookbackDays !== undefined ? { lookbackDays } : {}),
         hydrateBodies: true,
         shouldHydrate
       })
@@ -1045,6 +1064,8 @@ export class EmailSyncEngine {
     }
 
     let dataChanged = false
+    let createdCount = 0
+    let updatedCount = 0
     for (const record of pullResult.messages) {
       let hydrated = record
       const hasBody = hydrated.textBody !== undefined || hydrated.htmlBody !== undefined
@@ -1068,12 +1089,16 @@ export class EmailSyncEngine {
         skipBodyWriteIfExists: true,
         preserveLocalFlags
       })
-      if (upserted.created || upserted.updated) {
+      if (upserted.created) {
+        createdCount++
+        dataChanged = true
+      } else if (upserted.updated) {
+        updatedCount++
         dataChanged = true
       }
     }
 
-    return { result: pullResult, dataChanged }
+    return { result: pullResult, dataChanged, createdCount, updatedCount }
   }
 
   private async pushPhase(

@@ -161,7 +161,7 @@ Bring your own model keys in **Settings → Providers** or reuse your existing `
 
 ## Development
 
-Requires **Node.js 22.19 or later**.
+Requires **Node.js 24 or later**.
 
 ```bash
 npm install
