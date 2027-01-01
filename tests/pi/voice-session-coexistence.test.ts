@@ -48,7 +48,7 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
     rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('commits voice turns with pi-CLI-safe entries (zero undeclared toolCalls, preserves chat model, hydrates childTools)', async () => {
+  it('commits voice turns with pi-CLI-safe entries (zero undeclared toolCalls, preserves chat model, hydrates unwrapped childTools)', async () => {
     const created = await service.createSession()
     const initialContext = await service.getVoiceContext(created.id)
     expect(initialContext.projectName).toBe('project')
@@ -77,6 +77,16 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
               outputPreview: '# Roadmap\n1. Voice',
               startedAt: 1000,
               endedAt: 1050
+            },
+            {
+              toolCallId: 'tool-bash-1',
+              toolName: 'bash',
+              args: { command: 'ls notes' },
+              status: 'error',
+              isError: true,
+              outputPreview: 'exit 1',
+              startedAt: 1060,
+              endedAt: 1080
             }
           ]
         }
@@ -86,7 +96,7 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
       timestamp: 2000
     })
 
-    // 1. UI messages hydrate the Background agent ToolActivityCard with nested childTools
+    // 1. UI messages hydrate actual child tools directly as top-level toolCalls (no Background agent wrapper)
     expect(messages).toHaveLength(2)
     expect(messages[0]!.role).toBe('user')
     expect(messages[0]!.text).toBe('Read notes/roadmap.md and summarize it')
@@ -95,11 +105,12 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
     expect(messages[1]!.provider).toBe('google')
     expect(messages[1]!.modelId).toBe('gemini-live-duplex-1')
     expect(messages[1]!.thinkingLevel).toBeUndefined()
-    expect(messages[1]!.toolCalls).toHaveLength(1)
-    expect(messages[1]!.toolCalls![0]!.toolName).toBe('delegate_to_agent')
-    expect(messages[1]!.toolCalls![0]!.label).toBe('Background agent · claude-sonnet-4-5')
-    expect(messages[1]!.toolCalls![0]!.childTools).toHaveLength(1)
-    expect(messages[1]!.toolCalls![0]!.childTools![0]!.toolName).toBe('read')
+    expect(messages[1]!.toolCalls).toHaveLength(2)
+    expect(messages[1]!.toolCalls!.map((t) => t.toolName)).toEqual(['read', 'bash'])
+    expect(messages[1]!.toolCalls![0]!.args).toEqual({ path: 'notes/roadmap.md' })
+    expect(messages[1]!.toolCalls![1]!.status).toBe('error')
+    expect(messages[1]!.toolCalls![1]!.isError).toBe(true)
+    expect(messages[1]!.toolCalls!.some((t) => t.toolName === 'delegate_to_agent')).toBe(false)
 
     // 2. JSONL file contains zero synthetic `delegate_to_agent` toolCall blocks and zero `model_change` for voice model
     const rawJsonl = readFileSync(created.sessionFile, 'utf8')
@@ -134,5 +145,56 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
         (t) => t.role === 'assistant' && t.text.includes('three milestones')
       )
     ).toBe(true)
+  })
+
+  it('omits toolCalls when a voice delegation executes zero child tools (both ok and error)', async () => {
+    const created = await service.createSession()
+
+    const afterOk = await service.commitVoiceTurn(created.id, {
+      userText: 'Explain our architecture',
+      assistantText: 'Here is a summary.',
+      delegation: {
+        callId: 'del-empty-ok',
+        task: 'Explain our architecture',
+        result: {
+          ok: true,
+          outputForVoice: 'Here is a summary.',
+          fullOutput: 'Here is a summary.',
+          backgroundProvider: 'openai',
+          backgroundModel: 'gpt-5',
+          childTools: []
+        }
+      },
+      voiceProvider: 'openai',
+      voiceModel: 'gpt-live-1.2',
+      timestamp: 3000
+    })
+
+    expect(afterOk).toHaveLength(2)
+    expect(afterOk[1]!.toolCalls).toBeUndefined()
+
+    const afterErr = await service.commitVoiceTurn(created.id, {
+      userText: 'Try another thing',
+      assistantText: 'That failed before calling tools.',
+      delegation: {
+        callId: 'del-empty-err',
+        task: 'Try another thing',
+        result: {
+          ok: false,
+          outputForVoice: 'Background task failed: quota exceeded',
+          fullOutput: 'quota exceeded',
+          backgroundProvider: 'openai',
+          backgroundModel: 'gpt-5',
+          childTools: [],
+          error: 'quota exceeded'
+        }
+      },
+      voiceProvider: 'openai',
+      voiceModel: 'gpt-live-1.2',
+      timestamp: 4000
+    })
+
+    expect(afterErr).toHaveLength(4)
+    expect(afterErr[3]!.toolCalls).toBeUndefined()
   })
 })
