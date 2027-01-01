@@ -236,6 +236,8 @@ interface ManagedSession {
   session: AgentSession
   sessionManager: SessionManager
   unsubscribe: () => void
+  resourceEpoch: number
+  activePrompts: number
   busy: boolean
   isCompacting: boolean
   isRetrying: boolean
@@ -532,11 +534,13 @@ export class PiSdkService {
   private resourceLoader: DefaultResourceLoader | null = null
   private resourceLoaderProjectPath: string | null = null
   private pendingExtensionCacheReset = false
+  private resourceEpoch = 0
   private resourcesReadyPromise: Promise<void> | null = null
   private unsubPkgProgress: (() => void) | null = null
 
   private readonly registry = new SessionRegistry<ManagedSession>()
   private readonly sessions = this.registry.live
+  private readonly recyclingSessions = new Map<string, Promise<void>>()
   private readonly sessionLastWindow = new Map<string, number>()
   private readonly activeVoiceDelegations = new Map<string, ActiveVoiceDelegation>()
   private readonly thinkingDurations = new Map<string, number>()
@@ -667,6 +671,7 @@ export class PiSdkService {
   /** Initializes or refreshes `DefaultResourceLoader` and `PiframeExtensionManager`. */
   async ensureResourcesLoaded(forceReload = false): Promise<void> {
     if (forceReload) {
+      this.resourceEpoch += 1
       this.pendingExtensionCacheReset = true
       bumpPiExtensionReloadGeneration()
       this.resourcesReadyPromise = null
@@ -815,12 +820,20 @@ export class PiSdkService {
     const projectPath = this.requireProjectPath()
     setProjectTrustDecision(projectPath, decision, { piAgentDir: this.agentDir })
     this.project.setProjectTrusted?.(projectPath, decision === 'approved')
-    return this.reloadResources()
+    return this.reloadResources({ forceDisposeBusySessions: decision !== 'approved' })
   }
 
-  async reloadResources(): Promise<PiEnvironmentInfo> {
-    await this.disposeActiveSessions()
-    await this.ensureResourcesLoaded(true)
+  async reloadResources(options?: {
+    forceDisposeBusySessions?: boolean
+  }): Promise<PiEnvironmentInfo> {
+    if (options?.forceDisposeBusySessions) {
+      await this.disposeActiveSessions()
+      await this.ensureResourcesLoaded(true)
+    } else {
+      await this.disposeIdleSessions()
+      await this.ensureResourcesLoaded(true)
+      await this.disposeIdleSessions(this.resourceEpoch)
+    }
     const env = await this.getEnvironment()
     this.emit({ sessionId: '', type: 'environment_changed', environment: env })
     return env
@@ -1246,7 +1259,7 @@ export class PiSdkService {
     // unflushed drafts and background work alive until they can be reopened.
     if (managed?.persisted && this.registry.owner(id) === null && !this.isManagedSessionActive(managed)
       && !managed.titleAbortController) {
-      void this.disposeManagedSession(managed)
+      void this.recycleManagedSession(managed)
     }
   }
 
@@ -1257,7 +1270,7 @@ export class PiSdkService {
       // A turn that was running when the window closed may have since settled.
       const managed = this.sessions.get(sessionId)
       if (managed?.persisted && !this.isManagedSessionActive(managed) && !managed.titleAbortController) {
-        void this.disposeManagedSession(managed)
+        void this.recycleManagedSession(managed)
       }
       if (!this.sessions.has(sessionId)) {
         this.registry.opened.set(sessionId, this.repository.open(sessionId, file))
@@ -1399,6 +1412,8 @@ export class PiSdkService {
   async deleteSession(sessionId: string, windowId?: number): Promise<void> {
     this.assertSessionAccessible(sessionId, windowId)
     await this.cancelVoiceDelegation(sessionId)
+    const pendingRecycle = this.recyclingSessions.get(sessionId)
+    if (pendingRecycle) await pendingRecycle
     const file = this.requireSessionFile(sessionId)
     const managed = this.sessions.get(sessionId)
     if (managed) await this.disposeManagedSession(managed)
@@ -1634,6 +1649,14 @@ export class PiSdkService {
     // Once started, the rest of the turn is reported through stream events.
     const waitForPreflight = Boolean(images || preparedFiles)
     let preflightSettled = false
+    managed.activePrompts += 1
+    let promptDone = false
+    const finishPrompt = (): void => {
+      if (promptDone) return
+      promptDone = true
+      managed.activePrompts = Math.max(0, managed.activePrompts - 1)
+      this.maybeRecycleStaleSession(managed)
+    }
     return new Promise<void>((resolve, reject) => {
       void managed.session.prompt(composed, {
         ...(images ? { images } : {}),
@@ -1650,18 +1673,25 @@ export class PiSdkService {
           }
           resolve()
         }
-      }).then(resolve, (err: unknown) => {
-        if (!preflightSettled) {
-          preparedFiles?.rollback()
+      }).then(
+        () => {
+          finishPrompt()
+          resolve()
+        },
+        (err: unknown) => {
+          if (!preflightSettled) {
+            preparedFiles?.rollback()
+          }
+          const message = err instanceof Error ? err.message : String(err)
+          this.emit({ sessionId, type: 'error', message })
+          if (this.sessions.get(sessionId) === managed) {
+            this.emitSessionStatus(managed)
+            this.finalizePendingAutoTitle(managed, message)
+          }
+          finishPrompt()
+          reject(err)
         }
-        const message = err instanceof Error ? err.message : String(err)
-        this.emit({ sessionId, type: 'error', message })
-        if (this.sessions.get(sessionId) === managed) {
-          this.emitSessionStatus(managed)
-          this.finalizePendingAutoTitle(managed, message)
-        }
-        reject(err)
-      })
+      )
       if (!waitForPreflight) resolve()
     })
   }
@@ -1673,6 +1703,7 @@ export class PiSdkService {
     this.cancelPendingPrompts(managed)
     await managed.session.abort()
     this.media.releaseSession(sessionId)
+    this.maybeRecycleStaleSession(managed)
   }
 
   async clearQueue(
@@ -1685,6 +1716,7 @@ export class PiSdkService {
     const cleared = managed.session.clearQueue()
     this.media.releaseSession(sessionId)
     this.emit({ sessionId, type: 'queue_update', steering: [], followUp: [] })
+    this.maybeRecycleStaleSession(managed)
     return cleared
   }
 
@@ -1708,6 +1740,7 @@ export class PiSdkService {
     this.emit({ sessionId, type: 'extension_dialog', pending: null })
     handle.resolve(response)
     this.emitSessionStatus(managed)
+    this.maybeRecycleStaleSession(managed)
     return true
   }
 
@@ -1731,6 +1764,7 @@ export class PiSdkService {
     this.emit({ sessionId, type: 'extension_chat_block_request', pending: null })
     handle.resolve(response)
     this.emitSessionStatus(managed)
+    this.maybeRecycleStaleSession(managed)
     return true
   }
 
@@ -2021,6 +2055,7 @@ export class PiSdkService {
     this.requireSessionFile(sessionId)
     await managed.session.compact(customInstructions)
     this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+    this.maybeRecycleStaleSession(managed)
   }
 
   async listCommands(sessionId?: string): Promise<ExtensionCommandInfo[]> {
@@ -2029,7 +2064,10 @@ export class PiSdkService {
     const seen = new Set<string>()
 
     const managed = sessionId ? this.sessions.get(sessionId) : undefined
-    const extRunner = managed?.session.extensionRunner
+    const extRunner =
+      managed && managed.resourceEpoch >= this.resourceEpoch
+        ? managed.session.extensionRunner
+        : undefined
     if (extRunner) {
       for (const cmd of extRunner.getRegisteredCommands()) {
         if (seen.has(cmd.name)) continue
@@ -2424,6 +2462,7 @@ export class PiSdkService {
       this.emitSessionStatus(managed)
       unsubChild()
       await this.shutdownAndDisposeSession(childSession)
+      this.maybeRecycleStaleSession(managed)
     }
   }
 
@@ -2614,6 +2653,8 @@ export class PiSdkService {
     this.mcpAuthListeners.clear()
     await this.mcpService.dispose()
     await this.disposeActiveSessions()
+    await Promise.allSettled([...this.recyclingSessions.values()])
+    this.recyclingSessions.clear()
     this.resourceLoader = null
     this.resourceLoaderProjectPath = null
     this.pendingExtensionCacheReset = false
@@ -2652,9 +2693,28 @@ export class PiSdkService {
   }
 
   private async ensureManagedSession(id: string): Promise<ManagedSession> {
+    const pendingRecycle = this.recyclingSessions.get(id)
+    if (pendingRecycle) await pendingRecycle
     const file = this.requireSessionFile(id)
     const existing = this.sessions.get(id)
-    if (existing) return existing
+    if (existing) {
+      if (
+        existing.resourceEpoch < this.resourceEpoch &&
+        !this.isManagedSessionActive(existing)
+      ) {
+        if (existing.persisted) {
+          await this.recycleManagedSession(existing, { preserveOpened: true })
+        } else {
+          const { sessionFile, sessionManager, title, userRenamed } = existing
+          await this.recycleManagedSession(existing)
+          return this.registry.load(id, () =>
+            this.openManagedSession(id, sessionFile, sessionManager, title, userRenamed, false)
+          )
+        }
+      } else {
+        return existing
+      }
+    }
     return this.registry.load(id, async () => {
       const manager = this.registry.opened.get(id) ?? this.repository.open(id, file)
       const disk = this.repository.summary(id, file)
@@ -2672,6 +2732,7 @@ export class PiSdkService {
     persisted = false
   ): Promise<ManagedSession> {
     await this.ensureResourcesLoaded()
+    const resourceEpoch = this.resourceEpoch
     const projectPath = this.requireProjectPath()
     const pkgSvc = this.ensurePackageService()
     const settingsManager = pkgSvc.getSettingsManager()
@@ -2714,6 +2775,8 @@ export class PiSdkService {
       session,
       sessionManager,
       unsubscribe: () => {},
+      resourceEpoch,
+      activePrompts: 0,
       busy: false,
       isCompacting: false,
       isRetrying: false,
@@ -3015,6 +3078,7 @@ export class PiSdkService {
         this.emit({ sessionId, type: 'session_updated', session: updated })
         this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
         this.finalizePendingAutoTitle(managed)
+        this.maybeRecycleStaleSession(managed)
         break
       }
 
@@ -3212,6 +3276,7 @@ export class PiSdkService {
           errorMessage: event.errorMessage
         })
         this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+        this.maybeRecycleStaleSession(managed)
         break
       }
 
@@ -3224,6 +3289,7 @@ export class PiSdkService {
       case 'auto_retry_end': {
         managed.isRetrying = false
         this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+        this.maybeRecycleStaleSession(managed)
         break
       }
 
@@ -3353,7 +3419,10 @@ export class PiSdkService {
   private isManagedSessionActive(managed: ManagedSession): boolean {
     return (
       managed.busy ||
+      managed.activePrompts > 0 ||
       !managed.session.isIdle ||
+      Boolean(managed.session.isStreaming) ||
+      managed.session.pendingMessageCount > 0 ||
       managed.isCompacting ||
       managed.isRetrying ||
       Boolean(managed.session.isCompacting) ||
@@ -3558,6 +3627,7 @@ export class PiSdkService {
     } finally {
       if (managed.titleAbortController === controller) {
         managed.titleAbortController = null
+        this.maybeRecycleStaleSession(managed)
       }
     }
   }
@@ -3618,6 +3688,52 @@ export class PiSdkService {
           this.emit({ sessionId: managed.id, type: 'state_changed', state: live })
         }
       }
+    }
+  }
+
+  private async recycleManagedSession(
+    managed: ManagedSession,
+    options?: { preserveOpened?: boolean }
+  ): Promise<void> {
+    if (this.sessions.get(managed.id) !== managed) {
+      const pending = this.recyclingSessions.get(managed.id)
+      if (pending) await pending
+      return
+    }
+    if (
+      !this.disposed &&
+      managed.persisted &&
+      (options?.preserveOpened || this.registry.owner(managed.id) !== null)
+    ) {
+      this.registry.opened.set(managed.id, managed.sessionManager)
+    }
+    const pending = this.disposeManagedSession(managed)
+    this.recyclingSessions.set(managed.id, pending)
+    try {
+      await pending
+    } finally {
+      if (this.recyclingSessions.get(managed.id) === pending) {
+        this.recyclingSessions.delete(managed.id)
+      }
+    }
+  }
+
+  private maybeRecycleStaleSession(managed: ManagedSession): void {
+    if (this.disposed) return
+    if (this.sessions.get(managed.id) !== managed) return
+    if (managed.resourceEpoch >= this.resourceEpoch) return
+    if (!managed.persisted) return
+    if (this.isManagedSessionActive(managed) || managed.titleAbortController) return
+    void this.recycleManagedSession(managed)
+  }
+
+  private async disposeIdleSessions(staleBeforeEpoch?: number): Promise<void> {
+    const all = [...this.sessions.values()]
+    for (const managed of all) {
+      if (!managed.persisted) continue
+      if (this.isManagedSessionActive(managed) || managed.titleAbortController) continue
+      if (staleBeforeEpoch !== undefined && managed.resourceEpoch >= staleBeforeEpoch) continue
+      await this.recycleManagedSession(managed)
     }
   }
 

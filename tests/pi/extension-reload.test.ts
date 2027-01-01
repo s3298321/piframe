@@ -152,4 +152,80 @@ describe('PiSdkService .mjs extension hot-reload after in-place update', () => {
     await piService.ensureResourcesLoaded(true)
     expect(await invokeLoadedDemoTool(piService)).toBe('v3')
   })
+
+  it('reloads updated .mjs extension for a busy session only after its active turn finishes', async () => {
+    projectManager = new ProjectManager({ piframeHomeDir: piframeHome })
+    projectManager.open(projectDir)
+    extManager = new PiframeExtensionManager()
+    const authManager = new PiAuthManager({ agentDir })
+    piService = new PiSdkService(projectManager, {
+      authManager,
+      extensionManager: extManager,
+      agentDir
+    })
+
+    const session = await piService.createSession('Active Tool Session', 101)
+
+    type DemoToolEntry = {
+      definition: {
+        execute: (...args: unknown[]) => Promise<{ content: Array<{ text: string }> }>
+      }
+    }
+    type ManagedSessionView = {
+      busy: boolean
+      persisted: boolean
+      session: {
+        resourceLoader: {
+          getExtensions: () => { extensions: Array<{ tools: Map<string, DemoToolEntry> }> }
+        }
+      }
+      sessionManager: {
+        appendMessage: (msg: { role: 'user'; content: string; timestamp: number }) => void
+      }
+    }
+    const internals = piService as unknown as {
+      sessions: Map<string, ManagedSessionView>
+      ensureManagedSession: (id: string) => Promise<ManagedSessionView>
+      handleAgentEvent: (managed: ManagedSessionView, event: { type: 'agent_end' }) => void
+    }
+
+    async function invokeSessionDemoTool(managed: ManagedSessionView): Promise<string> {
+      const toolEntry = managed.session.resourceLoader
+        .getExtensions()
+        .extensions.flatMap((ext) => [...ext.tools.entries()])
+        .find(([name]) => name === 'demo_version')?.[1]
+      expect(toolEntry).toBeDefined()
+      const res = await toolEntry!.definition.execute('tc-1', {}, undefined, undefined, {
+        cwd: projectDir
+      })
+      return res.content[0]!.text
+    }
+
+    const initialManaged = internals.sessions.get(session.id)!
+    expect(initialManaged).toBeDefined()
+    expect(await invokeSessionDemoTool(initialManaged)).toBe('v1')
+
+    initialManaged.sessionManager.appendMessage({
+      role: 'user',
+      content: 'Working on task',
+      timestamp: Date.now()
+    })
+    initialManaged.persisted = true
+    initialManaged.busy = true
+
+    // Update extension on disk to v2 and reload while the session is busy.
+    writeMjsExtension(extEntry, 'v2')
+    await piService.reloadResources()
+
+    // Global loader already sees v2, while the busy session continues uninterrupted with v1.
+    expect(await invokeLoadedDemoTool(piService)).toBe('v2')
+    expect(internals.sessions.get(session.id)).toBe(initialManaged)
+    expect(await invokeSessionDemoTool(initialManaged)).toBe('v1')
+
+    // Once the active turn completes, the session recycles and its next open gets v2.
+    internals.handleAgentEvent(initialManaged, { type: 'agent_end' })
+    const refreshedManaged = await internals.ensureManagedSession(session.id)
+    expect(refreshedManaged).not.toBe(initialManaged)
+    expect(await invokeSessionDemoTool(refreshedManaged)).toBe('v2')
+  })
 })
