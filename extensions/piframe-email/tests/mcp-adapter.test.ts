@@ -2716,4 +2716,138 @@ describe('review hardening regressions', () => {
       htmlBody: '<div><p>Full extracted job listing details from LinkedIn.</p></div>'
     })
   })
+
+  it('routes raw HTML in Gmail messageText into htmlBody and derives plain textBody', async () => {
+    const { mcp } = createMockMcp(GMAIL_TOOLS, (_server, toolName) => {
+      if (toolName === 'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID') {
+        return jsonResult({
+          successful: true,
+          data: {
+            messageId: 'gm_raw_html_1',
+            threadId: 'gm_thr_html_1',
+            subject: 'Twitch Gift Sub',
+            sender: 'Twitch <no-reply@twitch.tv>',
+            to: 'me@gmail.com',
+            labelIds: ['INBOX'],
+            messageText:
+              '<!doctype html><html><body><h1>Félicitations !</h1><p>Regardez maintenant</p></body></html>'
+          }
+        })
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-gmail'
+    })
+
+    const msg = await adapter.getMessage('gm_raw_html_1')
+    expect(msg).not.toBeNull()
+    expect(msg?.htmlBody).toContain('<h1>Félicitations !</h1>')
+    expect(msg?.textBody).toContain('Félicitations !')
+    expect(msg?.textBody).not.toMatch(/<!doctype/i)
+  })
+
+  it('reassembles chunked HTML across multiple COMPOSIO_REMOTE_WORKBENCH calls when htmlTotal exceeds one chunk', async () => {
+    let wbCallCount = 0
+    const routerTools: ExtensionMcpToolDescriptor[] = [
+      ...makeToolRouterTools(),
+      {
+        name: 'COMPOSIO_REMOTE_WORKBENCH',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            code_to_execute: { type: 'string' },
+            thought: { type: 'string' },
+            session_id: { type: 'string' }
+          }
+        }
+      }
+    ]
+
+    const { mcp } = createMockMcp(routerTools, (_server, toolName) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session: { id: 'warn' },
+            toolkit_connection_statuses: [
+              { toolkit: 'gmail', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: {
+                input_schema: {
+                  type: 'object',
+                  properties: { user_id: { type: 'string' }, message_id: { type: 'string' } }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        return jsonResult({
+          successful: true,
+          data: {
+            results: [
+              {
+                tool_slug: 'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID',
+                response: {
+                  successful: true,
+                  data_preview: { messageId: 'gm_twitch_1', messageText: '<!doctype html>...' }
+                }
+              }
+            ],
+            remote_file_info: { file_path: '/mnt/files/mex/twitch.json' }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_REMOTE_WORKBENCH') {
+        wbCallCount++
+        if (wbCallCount === 1) {
+          return jsonResult({
+            successful: true,
+            data: {
+              stdout: JSON.stringify({
+                messageId: 'gm_twitch_1',
+                threadId: 'gm_thr_twitch',
+                subject: 'Twitch Gift Sub',
+                sender: 'Twitch <no-reply@twitch.tv>',
+                to: 'me@gmail.com',
+                labelIds: ['INBOX'],
+                textBody: 'Félicitations ! Regardez maintenant',
+                htmlChunk: '<div><h1>Félicitations !</h1>',
+                htmlTotal: 59
+              })
+            }
+          })
+        }
+        return jsonResult({
+          successful: true,
+          data: {
+            stdout: JSON.stringify({
+              htmlChunk: '<p>Regardez maintenant</p></div>',
+              htmlTotal: 59
+            })
+          }
+        })
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-tool-router',
+      toolkit: 'gmail'
+    })
+
+    const msg = await adapter.getMessage('gm_twitch_1')
+    expect(wbCallCount).toBe(2)
+    expect(msg).not.toBeNull()
+    expect(msg?.htmlBody).toBe('<div><h1>Félicitations !</h1><p>Regardez maintenant</p></div>')
+    expect(msg?.textBody).toBe('Félicitations ! Regardez maintenant')
+  })
 })

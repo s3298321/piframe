@@ -661,4 +661,42 @@ describe('EmailStore', () => {
     expect(() => store.deleteDraft(draft.id)).toThrow(EmailValidationError)
     expect(store.getDraft(draft.id)?.status).toBe('sent')
   })
+
+  it('treats corrupted body files containing raw HTML in textBody without htmlBody as needing re-hydration', () => {
+    const store = new EmailStore(tmpDir)
+    store.createAccount({ id: 'gmail', name: 'Gmail', email: 'me@gmail.com' })
+
+    const corrupted = store.upsertRemoteMessage('gmail', {
+      remoteId: 'gm_corrupt_1',
+      folder: 'inbox',
+      from: 'Twitch <no-reply@twitch.tv>',
+      to: 'me@gmail.com',
+      subject: 'Gift sub',
+      textBody: '<!doctype html><html><body><p>Raw HTML leaked into textBody</p></body></html>',
+      date: '2026-12-31T21:30:00.000Z'
+    }).message
+
+    expect(store.hasMessageBody('gmail', corrupted.id)).toBe(false)
+
+    // Subsequent upsert with skipBodyWriteIfExists: true overwrites the corrupted body file
+    store.upsertRemoteMessage(
+      'gmail',
+      {
+        remoteId: 'gm_corrupt_1',
+        folder: 'inbox',
+        from: 'Twitch <no-reply@twitch.tv>',
+        to: 'me@gmail.com',
+        subject: 'Gift sub',
+        textBody: 'Clean plain text',
+        htmlBody: '<div><p>Rendered HTML</p></div>',
+        date: '2026-12-31T21:30:00.000Z'
+      },
+      { skipBodyWriteIfExists: true }
+    )
+
+    expect(store.hasMessageBody('gmail', corrupted.id)).toBe(true)
+    const healed = store.getMessage(corrupted.id)
+    expect(healed?.textBody).toBe('Clean plain text')
+    expect(healed?.htmlBody).toBe('<div><p>Rendered HTML</p></div>')
+  })
 })

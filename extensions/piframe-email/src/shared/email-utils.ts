@@ -195,6 +195,8 @@ function decodeHtmlEntities(input: string): string {
   })
 }
 
+const INVISIBLE_PREHEADER_RE = /[\u00ad\u034f\u200b-\u200f\u2060\ufeff]+/g
+
 export function htmlToPlainText(html: string): string {
   if (!html || typeof html !== 'string') return ''
   const withoutHidden = html
@@ -212,10 +214,10 @@ export function htmlToPlainText(html: string): string {
     )
     .replace(/<[^>]+>/g, '')
 
-  const decoded = decodeHtmlEntities(withBreaks)
+  const decoded = decodeHtmlEntities(withBreaks).replace(INVISIBLE_PREHEADER_RE, '')
   return decoded
     .replace(/\r\n?/g, '\n')
-    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/[ \t\f\v\u00a0]+/g, ' ')
     .split('\n')
     .map((line) => line.trim())
     .join('\n')
@@ -225,7 +227,10 @@ export function htmlToPlainText(html: string): string {
 
 export function makeSnippet(text: string, maxLen = 140): string {
   if (!text || typeof text !== 'string') return ''
-  const normalized = text.replace(/\s+/g, ' ').trim()
+  const normalized = decodeHtmlEntities(text)
+    .replace(INVISIBLE_PREHEADER_RE, '')
+    .replace(/[\s\u00a0]+/g, ' ')
+    .trim()
   if (normalized.length <= maxLen) return normalized
   if (maxLen <= 1) return '…'.slice(0, Math.max(0, maxLen))
   return `${normalized.slice(0, maxLen - 1).trimEnd()}…`

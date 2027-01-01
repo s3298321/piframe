@@ -71,6 +71,14 @@ const MAX_UNWRAP_DEPTH = 6
 const DEFAULT_MAX_MESSAGES = 50
 const DEFAULT_META_WORKBENCH_TOOL = 'COMPOSIO_REMOTE_WORKBENCH'
 const SAFE_WORKBENCH_FILE_PATH_RE = /^\/mnt\/files\/[a-zA-Z0-9._/-]+$/
+const WORKBENCH_HTML_CHUNK_SIZE = 24_000
+const MAX_WORKBENCH_HTML_CHUNKS = 5
+const HTML_CONTENT_START_RE =
+  /^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<table\b|<div\b|<style\b|<meta\b)/i
+
+function looksLikeHtmlContent(value: string): boolean {
+  return HTML_CONTENT_START_RE.test(value)
+}
 
 const OFFLOAD_PAYLOAD_KEYS = [
   'saved_to_file',
@@ -609,10 +617,16 @@ function extractToolRouterOffloadMeta(
   return Object.keys(meta).length > 0 ? meta : null
 }
 
-function buildCompactMessageExtractorPython(filePath: string): string {
+function buildCompactMessageExtractorPython(
+  filePath: string,
+  htmlOffset = 0,
+  htmlChunkSize = WORKBENCH_HTML_CHUNK_SIZE
+): string {
   return [
     'import base64, json, re',
     'from html.parser import HTMLParser',
+    'HTML_START_RE = re.compile(r"^\\s*(?:<!doctype\\s+html|<html\\b|<head\\b|<body\\b|<table\\b|<div\\b|<style\\b|<meta\\b)", re.I)',
+    'INVISIBLE_RE = re.compile(r"[\\u00ad\\u034f\\u200b-\\u200f\\u2060\\ufeff]+")',
     'class TextExtractor(HTMLParser):',
     '    def __init__(self):',
     '        super().__init__()',
@@ -636,13 +650,16 @@ function buildCompactMessageExtractorPython(filePath: string): string {
     'def html_to_text(h):',
     '    p = TextExtractor()',
     '    p.feed(h)',
-    '    txt = "".join(p.parts)',
-    '    txt = re.sub(r"[ \\t]+", " ", txt)',
+    '    txt = INVISIBLE_RE.sub("", "".join(p.parts))',
+    '    txt = re.sub(r"[ \\t\\u00a0]+", " ", txt)',
+    '    txt = re.sub(r" *\\n *", "\\n", txt)',
     '    txt = re.sub(r"\\n{3,}", "\\n\\n", txt)',
     '    return txt.strip()',
     'def compact_html(h):',
     '    h = re.sub(r"(?is)<(style|script|head|svg)[^>]*>.*?</\\1>", "", h)',
     '    h = re.sub(r"(?is)<!--.*?-->", "", h)',
+    '    h = re.sub(r"(?is)\\s+(?:class|data-[a-z0-9_-]+|xmlns(?::[a-z0-9_-]+)?)\\s*=\\s*(?:\\"[^\\"]*\\"|\'[^\']*\'|[^\\s>]+)", "", h)',
+    '    h = INVISIBLE_RE.sub("", h)',
     '    h = re.sub(r"\\s{2,}", " ", h).strip()',
     '    return h',
     'def walk_parts(part, texts, htmls):',
@@ -664,9 +681,6 @@ function buildCompactMessageExtractorPython(filePath: string): string {
     'r0 = (doc.get("results") or [doc])[0] if isinstance(doc, dict) else {}',
     'resp = r0.get("response", r0) if isinstance(r0, dict) else {}',
     'd = resp.get("data", resp) if isinstance(resp, dict) else {}',
-    'out = {}',
-    'for k in ("id","messageId","threadId","conversationId","subject","from","sender","to","toRecipients","cc","ccRecipients","bcc","bccRecipients","receivedDateTime","sentDateTime","messageTimestamp","date","labelIds","isRead","flag","bodyPreview","snippet","preview","hasAttachments","internetMessageId","attachmentList","attachments"):',
-    '    if k in d: out[k] = d[k]',
     'text_body = d.get("messageText") or d.get("textBody") or ""',
     'html_body = d.get("htmlBody") or ""',
     'if isinstance(d.get("body"), dict):',
@@ -677,20 +691,31 @@ function buildCompactMessageExtractorPython(filePath: string): string {
     'if isinstance(d.get("payload"), dict):',
     '    tp, hp = [], []',
     '    walk_parts(d["payload"], tp, hp)',
-    '    if tp and not text_body: text_body = "\\n".join(tp)',
+    '    if tp and (not text_body or HTML_START_RE.match(text_body)): text_body = "\\n".join(tp)',
     '    if hp and not html_body: html_body = "\\n".join(hp)',
-    '    hdrs = d["payload"].get("headers")',
-    '    if isinstance(hdrs, list):',
-    '        keep = {"from","to","cc","bcc","subject","date","message-id","in-reply-to","references","reply-to"}',
-    '        out["headers"] = [h for h in hdrs if isinstance(h, dict) and str(h.get("name","")).lower() in keep]',
+    'if text_body and HTML_START_RE.match(text_body):',
+    '    if not html_body: html_body = text_body',
+    '    text_body = ""',
     'cleaned_html = compact_html(html_body) if html_body else ""',
-    'if not text_body and cleaned_html:',
-    '    text_body = html_to_text(cleaned_html)',
-    'if text_body:',
-    '    out["textBody"] = text_body[:32000]',
-    'if cleaned_html and len(cleaned_html) <= 32000:',
-    '    out["htmlBody"] = cleaned_html',
-    'print(json.dumps(out))'
+    `offset = ${htmlOffset}`,
+    `chunk_size = ${htmlChunkSize}`,
+    'if offset > 0:',
+    '    print(json.dumps({"htmlChunk": cleaned_html[offset:offset+chunk_size], "htmlTotal": len(cleaned_html)}))',
+    'else:',
+    '    out = {}',
+    '    for k in ("id","messageId","threadId","conversationId","subject","from","sender","to","toRecipients","cc","ccRecipients","bcc","bccRecipients","receivedDateTime","sentDateTime","messageTimestamp","date","labelIds","isRead","flag","bodyPreview","snippet","preview","hasAttachments","internetMessageId","attachmentList","attachments"):',
+    '        if k in d: out[k] = d[k]',
+    '    if isinstance(d.get("payload"), dict) and isinstance(d["payload"].get("headers"), list):',
+    '        keep = {"from","to","cc","bcc","subject","date","message-id","in-reply-to","references","reply-to"}',
+    '        out["headers"] = [h for h in d["payload"]["headers"] if isinstance(h, dict) and str(h.get("name","")).lower() in keep]',
+    '    if not text_body and cleaned_html:',
+    '        text_body = html_to_text(cleaned_html)',
+    '    if text_body:',
+    '        out["textBody"] = INVISIBLE_RE.sub("", text_body)[:24000]',
+    '    if cleaned_html:',
+    '        out["htmlChunk"] = cleaned_html[:chunk_size]',
+    '        out["htmlTotal"] = len(cleaned_html)',
+    '    print(json.dumps(out))'
   ].join('\n')
 }
 
@@ -1258,17 +1283,25 @@ function normalizeRemoteMessage(
     textBody = textBody ?? raw.body
   }
 
-  if (textBody === undefined) {
-    const flatText = raw.messageText ?? raw.textBody ?? raw.text_body ?? raw.plainText ?? raw.text ?? raw.content
-    if (typeof flatText === 'string' && flatText.length > 0) {
-      textBody = flatText
-    }
-  }
   if (htmlBody === undefined) {
     const flatHtml = raw.htmlBody ?? raw.html_body ?? raw.html ?? raw.bodyHtml
     if (typeof flatHtml === 'string' && flatHtml.length > 0) {
       htmlBody = flatHtml
     }
+  }
+  if (textBody === undefined) {
+    const flatText = raw.messageText ?? raw.textBody ?? raw.text_body ?? raw.plainText ?? raw.text ?? raw.content
+    if (typeof flatText === 'string' && flatText.length > 0) {
+      if (looksLikeHtmlContent(flatText)) {
+        htmlBody = htmlBody ?? flatText
+      } else {
+        textBody = flatText
+      }
+    }
+  }
+  if (textBody !== undefined && looksLikeHtmlContent(textBody)) {
+    htmlBody = htmlBody ?? textBody
+    textBody = undefined
   }
 
   if (Array.isArray(raw.attachments)) {
@@ -1959,13 +1992,20 @@ export function createMcpEmailSyncAdapter(
     ) {
       return null
     }
-    try {
+    const runChunk = async (offset: number): Promise<Record<string, unknown> | null> => {
       const wbResult = await mcp.callTool(
         serverName,
         DEFAULT_META_WORKBENCH_TOOL,
         {
-          code_to_execute: buildCompactMessageExtractorPython(filePath),
-          thought: 'Extract compact email body from offloaded message JSON',
+          code_to_execute: buildCompactMessageExtractorPython(
+            filePath,
+            offset,
+            WORKBENCH_HTML_CHUNK_SIZE
+          ),
+          thought:
+            offset === 0
+              ? 'Extract compact email body from offloaded message JSON'
+              : 'Fetch remaining HTML chunk from offloaded message JSON',
           ...(session.sessionId ? { session_id: session.sessionId } : {})
         },
         callOptions
@@ -1975,8 +2015,34 @@ export function createMcpEmailSyncAdapter(
       const stdout = extractWorkbenchStdout(wbRaw)
       if (!stdout) return null
       const parsed = tryParseJsonString(stdout)
-      if (!isPlainObject(parsed)) return null
-      return normalizeRemoteMessage(parsed, { isDetailFetch: true, skipNonInboxSpecial: false })
+      return isPlainObject(parsed) ? parsed : null
+    }
+
+    try {
+      const first = await runChunk(0)
+      if (!first) return null
+
+      if (typeof first.htmlChunk === 'string') {
+        let assembledHtml = first.htmlChunk
+        const htmlTotal =
+          typeof first.htmlTotal === 'number' && Number.isFinite(first.htmlTotal)
+            ? first.htmlTotal
+            : assembledHtml.length
+        let chunksFetched = 1
+        while (assembledHtml.length < htmlTotal && chunksFetched < MAX_WORKBENCH_HTML_CHUNKS) {
+          const next = await runChunk(assembledHtml.length)
+          const nextChunk = next && typeof next.htmlChunk === 'string' ? next.htmlChunk : ''
+          if (!nextChunk) break
+          assembledHtml += nextChunk
+          chunksFetched += 1
+        }
+        // Only attach htmlBody when completely assembled so we never store broken half-tags.
+        if (assembledHtml.length >= htmlTotal) {
+          first.htmlBody = assembledHtml
+        }
+      }
+
+      return normalizeRemoteMessage(first, { isDetailFetch: true, skipNonInboxSpecial: false })
     } catch {
       return null
     }
@@ -2018,7 +2084,9 @@ export function createMcpEmailSyncAdapter(
               typeof bodyObj.content === 'string' &&
               bodyObj.content.trim().length > 0 &&
               String(bodyObj.contentType ?? 'text').toLowerCase() !== 'html') ||
-            (typeof previewObj.body === 'string' && previewObj.body.trim().length > 0) ||
+            (typeof previewObj.body === 'string' &&
+              previewObj.body.trim().length > 0 &&
+              !looksLikeHtmlContent(previewObj.body)) ||
             [
               previewObj.messageText,
               previewObj.textBody,
@@ -2026,7 +2094,7 @@ export function createMcpEmailSyncAdapter(
               previewObj.plainText,
               previewObj.text,
               previewObj.content
-            ].some((v) => typeof v === 'string' && v.trim().length > 0)
+            ].some((v) => typeof v === 'string' && v.trim().length > 0 && !looksLikeHtmlContent(v))
           const hadHtmlOnly = previewRecord.htmlBody !== undefined && !hasExplicitPlainText
           delete previewRecord.htmlBody
           if ((hadHtmlOnly || !previewRecord.textBody?.trim()) && previewRecord.snippet) {

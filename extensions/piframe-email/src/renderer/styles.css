@@ -859,9 +859,13 @@
   position: relative;
   contain: layout paint;
   isolation: isolate;
+  color-scheme: light;
+  padding: 16px;
+  border-radius: 8px;
+  background: rgb(255 255 255);
   font-size: 0.86rem;
   line-height: 1.55;
-  color: var(--fg);
+  color: rgb(24 24 27);
   word-break: break-word;
   overflow-x: auto;
 }
@@ -875,7 +879,7 @@
 }
 
 .mail-html-body a {
-  color: var(--status-unread, var(--accent));
+  color: rgb(29 78 216);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -888,8 +892,8 @@
 
 .mail-html-body blockquote {
   padding-left: 12px;
-  border-left: 2px solid var(--pane-divider);
-  color: var(--muted);
+  border-left: 2px solid rgb(212 212 216);
+  color: rgb(82 82 91);
 }
 
 .mail-html-body pre,
