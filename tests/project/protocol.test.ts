@@ -397,6 +397,9 @@ describe('createPiframeAssetHandler HTML CSP hardening', () => {
     expect(getMediaMimeType('m4a')).toBe('audio/mp4')
     expect(getMediaMimeType('flac')).toBe('audio/flac')
     expect(getMediaMimeType('eot')).toBe('application/vnd.ms-fontobject')
+    expect(getMediaMimeType('bmp')).toBe('image/bmp')
+    expect(getMediaMimeType('apng')).toBe('image/apng')
+    expect(getMediaMimeType('jfif')).toBe('image/jpeg')
   })
 
   it('serves piframe-asset://project/ and rejects legacy piframe-asset://vault/', async () => {

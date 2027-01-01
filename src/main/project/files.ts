@@ -41,12 +41,15 @@ export const TEMP_FILE_SUFFIX = '.piframe.tmp'
 
 const MIME_BY_EXT: Record<string, string> = {
   png: 'image/png',
+  apng: 'image/apng',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
   webp: 'image/webp',
   gif: 'image/gif',
   svg: 'image/svg+xml',
   avif: 'image/avif',
+  bmp: 'image/bmp',
   mp4: 'video/mp4',
   m4v: 'video/mp4',
   webm: 'video/webm',

@@ -1,0 +1,72 @@
+{
+  "name": "piframe-image",
+  "version": "0.2.0",
+  "description": "Raster image viewer extension for Pi and piframe",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://piframe.dev/extensions/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s3298321/piframe.git",
+    "directory": "extensions/piframe-image"
+  },
+  "bugs": {
+    "url": "https://github.com/s3298321/piframe/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "index.ts",
+    "dist/piframe/",
+    "dev-fixtures/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 2,
+    "topics": [
+      "Research",
+      "Writing",
+      "Office"
+    ],
+    "fileHandlers": [
+      {
+        "id": "image-viewer",
+        "label": "Image Viewer",
+        "extensions": [
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".avif",
+          ".bmp",
+          ".ico",
+          ".apng",
+          ".jfif"
+        ],
+        "entry": "./dist/piframe/image-viewer.mjs"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "vite build",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@piframe/ui": "file:../../packages/piframe-ui",
+    "@types/node": "^24.19.5",
+    "jsdom": "^31.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

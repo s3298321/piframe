@@ -18,10 +18,10 @@ test('top-level docs discovery includes all 6 user docs and ignores docs/superpo
   assert.ok(!files.some((f) => f.includes('superpowers')))
 })
 
-test('extension scanner reads all 12 extensions with npm:<name> install specs and surfaces', async () => {
+test('extension scanner reads all 13 extensions with npm:<name> install specs and surfaces', async () => {
   const { scanExtensions } = await import('./build-resources.mjs')
   const list = scanExtensions(repoDir)
-  assert.equal(list.length, 12)
+  assert.equal(list.length, 13)
   const md = list.find((e) => e.name === 'piframe-markdown')
   assert.ok(md)
   assert.equal(md.installSpec, 'npm:piframe-markdown')
@@ -314,12 +314,12 @@ test('extension scanner discovers optional screenshots for visual extensions and
   }
 })
 
-test('all 12 first-party extensions declare non-empty piframe.topics', async () => {
+test('all 13 first-party extensions declare non-empty piframe.topics', async () => {
   const { readdirSync, readFileSync, existsSync } = await import('node:fs')
   const { join } = await import('node:path')
   const extRoot = join(repoDir, 'extensions')
   const dirs = readdirSync(extRoot).filter((d) => existsSync(join(extRoot, d, 'package.json'))).sort()
-  assert.equal(dirs.length, 12)
+  assert.equal(dirs.length, 13)
   for (const dir of dirs) {
     const pkg = JSON.parse(readFileSync(join(extRoot, dir, 'package.json'), 'utf8'))
     assert.ok(
