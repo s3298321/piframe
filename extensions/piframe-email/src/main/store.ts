@@ -21,6 +21,7 @@ import {
   parseAddressList,
   parseEmailAddress
 } from '../shared/email-utils'
+import { getRemoteExplicitFields } from './sync/types'
 import {
   ACCOUNT_COLORS,
   type CreateDraftInput,
@@ -597,7 +598,63 @@ export class EmailStore {
   private readMessageIndex(): EmailMessageSummary[] {
     const parsed = this.readJsonFile<Partial<MessagesIndexPayload>>(this.getMessagesIndexPath())
     if (!parsed || !Array.isArray(parsed.messages)) return []
-    return parsed.messages.map(cloneSummary)
+    const summaries = parsed.messages.map(cloneSummary)
+    let repairedAny = false
+
+    // Self-heal summaries previously clobbered by ID-only stubs (empty sender & subject)
+    // whenever the intact cached body JSON on disk still holds valid metadata.
+    for (let i = 0; i < summaries.length; i++) {
+      const msg = summaries[i]
+      if (msg.from?.email || msg.subject) continue
+      const msgPath = this.getMessagePath(msg.accountId, msg.id)
+      if (!fs.existsSync(msgPath)) continue
+      try {
+        const real = assertInsideRoot(this.rootDir, msgPath, false)
+        const bodyDoc = JSON.parse(fs.readFileSync(real, 'utf8')) as Partial<EmailMessageDetail>
+        const bodyFrom = normalizeSenderAddress(bodyDoc.from)
+        const bodySubject = typeof bodyDoc.subject === 'string' ? bodyDoc.subject : ''
+        if (!bodyFrom.email && !bodySubject) continue
+
+        if (bodyFrom.email) msg.from = bodyFrom
+        if (bodySubject) msg.subject = bodySubject
+        if (typeof bodyDoc.date === 'string' && Number.isFinite(Date.parse(bodyDoc.date))) {
+          msg.date = new Date(Date.parse(bodyDoc.date)).toISOString()
+        }
+        if (msg.to.length === 0 && Array.isArray(bodyDoc.to) && bodyDoc.to.length > 0) {
+          msg.to = bodyDoc.to.map(cloneAddress)
+        }
+        if (msg.labels.length === 0 && Array.isArray(bodyDoc.labels) && bodyDoc.labels.length > 0) {
+          msg.labels = [...bodyDoc.labels]
+          const upper = new Set(bodyDoc.labels.map((l) => l.toUpperCase()))
+          if (typeof bodyDoc.isRead === 'boolean') {
+            msg.isRead = bodyDoc.isRead
+          } else {
+            msg.isRead = !upper.has('UNREAD')
+          }
+          if (typeof bodyDoc.isStarred === 'boolean') {
+            msg.isStarred = bodyDoc.isStarred
+          } else {
+            msg.isStarred = upper.has('STARRED')
+          }
+          if (typeof bodyDoc.folder === 'string' && VALID_FOLDERS.has(bodyDoc.folder as EmailFolder)) {
+            msg.folder = bodyDoc.folder as EmailFolder
+          }
+        }
+        repairedAny = true
+      } catch {
+        // Best-effort self-heal; never break index reads on malformed body files.
+      }
+    }
+
+    if (repairedAny) {
+      try {
+        this.writeMessageIndex(summaries)
+      } catch {
+        // Best-effort persistence of repaired index.
+      }
+    }
+
+    return summaries
   }
 
   private writeMessageIndex(messages: EmailMessageSummary[]): void {
@@ -945,8 +1002,13 @@ export class EmailStore {
         ? assertSafeId(remote.id, 'message')
         : deterministicId('msg', safeAccountId, remoteId))
 
+    const explicit = getRemoteExplicitFields(remote)
+    const hasExplicit = (field: string): boolean => explicit === undefined || explicit.has(field)
+
     const subject =
-      remote.subject !== undefined ? remote.subject : existing?.subject ?? ''
+      remote.subject !== undefined && (!existing || hasExplicit('subject'))
+        ? remote.subject
+        : existing?.subject ?? ''
     const threadId =
       remote.threadId !== undefined
         ? assertSafeId(remote.threadId, 'thread')
@@ -960,24 +1022,24 @@ export class EmailStore {
     const preserveFlags = Boolean(existing && options?.preserveLocalFlags)
     const folder = preserveFlags
       ? existing!.folder
-      : remote.folder !== undefined
+      : remote.folder !== undefined && (!existing || hasExplicit('folder'))
         ? assertValidFolder(remote.folder)
         : existing?.folder ?? 'inbox'
     const labels = preserveFlags
       ? [...existing!.labels]
-      : remote.labels !== undefined
+      : remote.labels !== undefined && (!existing || hasExplicit('labels'))
         ? [...remote.labels]
         : existing
           ? [...existing.labels]
           : []
     const isRead = preserveFlags
       ? existing!.isRead
-      : remote.isRead !== undefined
+      : remote.isRead !== undefined && (!existing || hasExplicit('isRead'))
         ? Boolean(remote.isRead)
         : existing?.isRead ?? false
     const isStarred = preserveFlags
       ? existing!.isStarred
-      : remote.isStarred !== undefined
+      : remote.isStarred !== undefined && (!existing || hasExplicit('isStarred'))
         ? Boolean(remote.isStarred)
         : existing?.isStarred ?? false
 
@@ -1024,6 +1086,20 @@ export class EmailStore {
         ? parseAddressList(remote.replyTo)
         : existing?.replyTo?.map(cloneAddress)
 
+    const incomingFrom = normalizeSenderAddress(remote.from)
+    const from =
+      existing && (!hasExplicit('from') || (!incomingFrom.email && existing.from.email))
+        ? cloneAddress(existing.from)
+        : incomingFrom
+    const to =
+      remote.to !== undefined && (!existing || hasExplicit('to'))
+        ? parseAddressList(remote.to)
+        : existing?.to.map(cloneAddress) ?? []
+    const date =
+      !existing || hasExplicit('date')
+        ? normalizeIsoDate(remote.date, existing?.date ?? now)
+        : existing.date
+
     const summary: EmailMessageSummary = {
       id,
       accountId: safeAccountId,
@@ -1034,14 +1110,14 @@ export class EmailStore {
         : {}),
       folder,
       labels,
-      from: normalizeSenderAddress(remote.from),
-      to: remote.to !== undefined ? parseAddressList(remote.to) : existing?.to.map(cloneAddress) ?? [],
+      from,
+      to,
       ...(cc !== undefined ? { cc } : {}),
       ...(bcc !== undefined ? { bcc } : {}),
       ...(replyTo !== undefined ? { replyTo } : {}),
       subject,
       snippet,
-      date: normalizeIsoDate(remote.date, existing?.date ?? now),
+      date,
       isRead,
       isStarred,
       hasAttachments,

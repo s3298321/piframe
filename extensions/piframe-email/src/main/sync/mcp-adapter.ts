@@ -54,6 +54,7 @@ import {
 } from './presets'
 import {
   EmailSyncAuthRequiredError,
+  getRemoteExplicitFields,
   markRemoteExplicitFields,
   mergeRemoteMessage,
   type EmailPullMessagesParams,
@@ -1395,17 +1396,17 @@ function normalizeRemoteMessage(
     ...(includeBodyFields && references ? { references } : {})
   }
 
-  if (options.isDetailFetch) {
-    const explicitFields = new Set<string>()
-    if (explicitFolder) explicitFields.add('folder')
-    if (hasExplicitLabels) explicitFields.add('labels')
-    if (hasExplicitIsRead) explicitFields.add('isRead')
-    if (hasExplicitIsStarred) explicitFields.add('isStarred')
-    if (hasExplicitDate) explicitFields.add('date')
-    if (hasExplicitSubject) explicitFields.add('subject')
-    if (hasExplicitSnippet) explicitFields.add('snippet')
-    markRemoteExplicitFields(record, explicitFields)
-  }
+  const explicitFields = new Set<string>()
+  if (from.email) explicitFields.add('from')
+  if (toList.length > 0) explicitFields.add('to')
+  if (explicitFolder) explicitFields.add('folder')
+  if (hasExplicitLabels) explicitFields.add('labels')
+  if (hasExplicitIsRead) explicitFields.add('isRead')
+  if (hasExplicitIsStarred) explicitFields.add('isStarred')
+  if (hasExplicitDate) explicitFields.add('date')
+  if (hasExplicitSubject) explicitFields.add('subject')
+  if (hasExplicitSnippet) explicitFields.add('snippet')
+  markRemoteExplicitFields(record, explicitFields)
 
   return record
 }
@@ -2356,16 +2357,33 @@ export function createMcpEmailSyncAdapter(
         })
 
         // If Composio Tool Router offloaded a large list response to a remote workbench file
-        // instead of returning inline messages, retry with a smaller page size (and ids_only
-        // when supported) rather than silently treating the offloaded envelope as 0 emails.
+        // instead of returning inline messages, retry with smaller metadata-bearing pages first
+        // (without ids_only) so sender, subject, timestamp, and labels stay intact. Only fall back
+        // to ids_only as a last resort if smaller metadata pages still offload.
         if (isOffloadedPayload(payload, listKeys)) {
-          const fallbackSizes = [Math.min(requestSize, 15), Math.min(requestSize, 5)].filter(
-            (size, idx, arr) => size > 0 && arr.indexOf(size) === idx && (size < requestSize || supportsIdsOnly)
-          )
-          for (const smallerSize of fallbackSizes) {
-            requestSize = smallerSize
-            effectivePageCap = Math.min(effectivePageCap, smallerSize)
-            useIdsOnly = supportsIdsOnly
+          const retryPlans: Array<{ size: number; idsOnly: boolean }> = []
+          for (const candidateSize of [15, 5]) {
+            const size = Math.min(requestSize, candidateSize)
+            if (
+              size > 0 &&
+              size < requestSize &&
+              !retryPlans.some((p) => !p.idsOnly && p.size === size)
+            ) {
+              retryPlans.push({ size, idsOnly: false })
+            }
+          }
+          if (supportsIdsOnly) {
+            for (const candidateSize of [15, 5]) {
+              const size = Math.min(requestSize, candidateSize)
+              if (size > 0 && !retryPlans.some((p) => p.idsOnly && p.size === size)) {
+                retryPlans.push({ size, idsOnly: true })
+              }
+            }
+          }
+
+          for (const plan of retryPlans) {
+            requestSize = plan.size
+            useIdsOnly = plan.idsOnly
             payload = await invokeOperation('listMessages', {
               ...(listQuery ? { query: listQuery } : {}),
               ...(listFilter ? { filter: listFilter } : {}),
@@ -2376,6 +2394,7 @@ export function createMcpEmailSyncAdapter(
               maxResults: requestSize
             })
             if (!isOffloadedPayload(payload, listKeys)) {
+              effectivePageCap = Math.min(effectivePageCap, plan.size)
               break
             }
           }
@@ -2419,8 +2438,14 @@ export function createMcpEmailSyncAdapter(
         for (let i = 0; i < records.length; i++) {
           const stub = records[i]
           const hasBody = stub.textBody !== undefined || stub.htmlBody !== undefined
-          if (hasBody) continue
-          if (params?.shouldHydrate && !params.shouldHydrate(stub)) continue
+          const explicit = getRemoteExplicitFields(stub)
+          const isMetadataIncomplete =
+            explicit !== undefined &&
+            !explicit.has('from') &&
+            !explicit.has('subject') &&
+            !explicit.has('date')
+          if (hasBody && !isMetadataIncomplete) continue
+          if (!isMetadataIncomplete && params?.shouldHydrate && !params.shouldHydrate(stub)) continue
           const detail = await fetchMessageDetail(stub.remoteId)
           if (detail) {
             records[i] = mergeRemoteMessage(stub, detail)

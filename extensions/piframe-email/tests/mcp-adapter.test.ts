@@ -2127,7 +2127,7 @@ describe('review hardening regressions', () => {
     expect(listCalls[0].inner.include_payload).toBe(false)
     expect(listCalls[0].inner.verbose).toBe(false)
     expect(Number(listCalls[1].inner.max_results)).toBeLessThan(100)
-    expect(listCalls[1].inner.ids_only).toBe(true)
+    expect(listCalls[1].inner.ids_only).toBeUndefined()
 
     expect(pulled.messages).toHaveLength(1)
     expect(pulled.messages[0]).toMatchObject({
@@ -2849,5 +2849,152 @@ describe('review hardening regressions', () => {
     expect(msg).not.toBeNull()
     expect(msg?.htmlBody).toBe('<div><h1>Félicitations !</h1><p>Regardez maintenant</p></div>')
     expect(msg?.textBody).toBe('Félicitations ! Regardez maintenant')
+  })
+
+  it('falls back to ids_only only after smaller metadata pages offload and still hydrates incomplete stubs even when shouldHydrate returns false', async () => {
+    const listCalls: Array<Record<string, unknown>> = []
+    const getMessageCalls: string[] = []
+
+    const { mcp } = createMockMcp(makeToolRouterTools(), (_server, toolName, args) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session_id: 'sess_ids_only_last_resort',
+            toolkit_connection_statuses: [
+              { toolkit: 'gmail', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              GMAIL_FETCH_EMAILS: {
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    user_id: { type: 'string' },
+                    query: { type: 'string' },
+                    max_results: { type: 'number' },
+                    include_payload: { type: 'boolean' },
+                    verbose: { type: 'boolean' },
+                    ids_only: { type: 'boolean' }
+                  }
+                }
+              },
+              GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: {
+                input_schema: {
+                  type: 'object',
+                  properties: { user_id: { type: 'string' }, message_id: { type: 'string' } }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        const entry = (args?.tools as Array<{ tool_slug: string; arguments: Record<string, unknown> }>)[0]
+        if (entry.tool_slug === 'GMAIL_FETCH_EMAILS') {
+          listCalls.push({ ...entry.arguments })
+          // Offload every non-ids_only call (100, 15, 5), only succeed when ids_only is true
+          if (entry.arguments.ids_only !== true) {
+            return jsonResult({
+              successful: true,
+              data: {
+                results: [
+                  {
+                    tool_slug: 'GMAIL_FETCH_EMAILS',
+                    response: {
+                      successful: true,
+                      data_preview: { messages: [] }
+                    }
+                  }
+                ],
+                remote_file_info: { file_path: '/mnt/files/mex/list_offload.json' }
+              }
+            })
+          }
+          // Real Composio Gmail ids_only response contains ONLY messageId, threadId, display_url
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'GMAIL_FETCH_EMAILS',
+                  response: {
+                    successful: true,
+                    data: {
+                      messages: [
+                        {
+                          display_url: 'https://mail.google.com/mail/u/0/#inbox/gm_id_only_1',
+                          messageId: 'gm_id_only_1',
+                          threadId: 'gm_thr_only_1'
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          })
+        }
+        if (entry.tool_slug === 'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID') {
+          const id = String(entry.arguments.message_id)
+          getMessageCalls.push(id)
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID',
+                  response: {
+                    successful: true,
+                    data: {
+                      messageId: id,
+                      threadId: 'gm_thr_only_1',
+                      sender: 'Netflix <info@members.netflix.com>',
+                      to: 'me@gmail.com',
+                      subject: 'NFL Netflix Gameday',
+                      messageTimestamp: '2026-12-31T16:04:24Z',
+                      labelIds: ['INBOX', 'UNREAD'],
+                      messageText: 'Game starts soon.'
+                    }
+                  }
+                }
+              ]
+            }
+          })
+        }
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-tool-router',
+      toolkit: 'gmail'
+    })
+
+    // Simulate a message whose body already exists on disk (shouldHydrate returns false)
+    const pulled = await adapter.pullMessages({
+      maxMessages: 100,
+      shouldHydrate: () => false
+    })
+
+    // Must try 100 (no ids_only), 15 (no ids_only), 5 (no ids_only), THEN ids_only: true
+    expect(listCalls.map((c) => ({ max: c.max_results, idsOnly: c.ids_only ?? false }))).toEqual([
+      { max: 100, idsOnly: false },
+      { max: 15, idsOnly: false },
+      { max: 5, idsOnly: false },
+      { max: 15, idsOnly: true }
+    ])
+    // Even though shouldHydrate returned false, incomplete ids_only stub MUST be hydrated
+    expect(getMessageCalls).toEqual(['gm_id_only_1'])
+    expect(pulled.messages).toHaveLength(1)
+    expect(pulled.messages[0]).toMatchObject({
+      remoteId: 'gm_id_only_1',
+      from: { name: 'Netflix', email: 'info@members.netflix.com' },
+      subject: 'NFL Netflix Gameday',
+      date: '2026-12-31T16:04:24.000Z',
+      isRead: false,
+      labels: ['INBOX', 'UNREAD']
+    })
   })
 })
