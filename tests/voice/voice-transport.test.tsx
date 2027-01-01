@@ -1355,6 +1355,9 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
     expect(delegation?.result.error).toBe('Background model quota exceeded.')
     expect(delegation?.result.childTools.map((t) => t.toolCallId)).toEqual(['del-fail-1-child-1'])
     expect(delegation?.result.childTools.some((t) => t.toolCallId === 'del-fail-1')).toBe(false)
+    expect(delegation?.result.childTools[0]!.status).toBe('error')
+    expect(delegation?.result.childTools[0]!.isError).toBe(true)
+    expect(typeof delegation?.result.childTools[0]!.endedAt).toBe('number')
   })
 
   it('keeps multi-delta post-delegation reply on Turn 1 after an intervening user backchannel, preserves chronological commit order, and ignores cancelled delegation tool_end leaks', async () => {

@@ -197,4 +197,71 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
     expect(afterErr).toHaveLength(4)
     expect(afterErr[3]!.toolCalls).toBeUndefined()
   })
+
+  it('normalizes stale running status on persisted voice child tools when hydrating settled turns', async () => {
+    const created = await service.createSession()
+
+    const afterFailed = await service.commitVoiceTurn(created.id, {
+      userText: 'Read notes',
+      assistantText: 'Failed mid-tool.',
+      delegation: {
+        callId: 'del-stale-err',
+        task: 'Read notes',
+        result: {
+          ok: false,
+          outputForVoice: 'Background task failed: timeout',
+          fullOutput: 'timeout',
+          backgroundProvider: 'openai',
+          backgroundModel: 'gpt-5',
+          error: 'timeout',
+          childTools: [
+            {
+              toolCallId: 'tool-stale-1',
+              toolName: 'read',
+              status: 'running',
+              startedAt: 5000
+            }
+          ]
+        }
+      },
+      voiceProvider: 'openai',
+      voiceModel: 'gpt-live-1.2',
+      timestamp: 5100
+    })
+
+    expect(afterFailed[1]!.toolCalls).toHaveLength(1)
+    expect(afterFailed[1]!.toolCalls![0]!.status).toBe('error')
+    expect(afterFailed[1]!.toolCalls![0]!.isError).toBe(true)
+
+    const afterOk = await service.commitVoiceTurn(created.id, {
+      userText: 'Check calendar',
+      assistantText: 'Done.',
+      delegation: {
+        callId: 'del-stale-ok',
+        task: 'Check calendar',
+        result: {
+          ok: true,
+          outputForVoice: 'Done.',
+          fullOutput: 'Done.',
+          backgroundProvider: 'openai',
+          backgroundModel: 'gpt-5',
+          childTools: [
+            {
+              toolCallId: 'tool-stale-2',
+              toolName: 'calendar_list_events',
+              status: 'running',
+              startedAt: 6000
+            }
+          ]
+        }
+      },
+      voiceProvider: 'openai',
+      voiceModel: 'gpt-live-1.2',
+      timestamp: 6100
+    })
+
+    expect(afterOk[3]!.toolCalls).toHaveLength(1)
+    expect(afterOk[3]!.toolCalls![0]!.status).toBe('done')
+    expect(afterOk[3]!.toolCalls![0]!.isError).toBeUndefined()
+  })
 })

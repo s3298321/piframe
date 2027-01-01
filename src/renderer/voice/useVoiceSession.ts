@@ -385,18 +385,27 @@ export function useVoiceSession({
         const message = cleanIpcErrorMessage(
           error instanceof Error ? error.message : String(error)
         )
+        const settledAt = Date.now()
+        const settledTools: PiToolActivity[] = delegation.tools
+          .filter((tool) => tool.toolCallId !== delegationId && tool.toolName !== 'delegate_to_agent')
+          .map((tool) =>
+            tool.status === 'running'
+              ? { ...tool, status: 'error', isError: true, endedAt: tool.endedAt ?? settledAt }
+              : tool
+          )
         const fallbackResult: VoiceDelegationResult = {
           ok: false,
           outputForVoice: `Background task failed: ${message}`,
           fullOutput: message,
-          childTools: delegation.tools.filter((tool) => tool.toolCallId !== delegationId),
+          childTools: settledTools,
           backgroundProvider: null,
           backgroundModel: null,
           error: message
         }
+        delegation.tools = settledTools
         delegation.status = 'completed'
         delegation.result = fallbackResult
-        delegation.completedDurationMs = Math.max(0, Date.now() - delegation.createdWallMs)
+        delegation.completedDurationMs = Math.max(0, settledAt - delegation.createdWallMs)
         activeDelegationCallIdRef.current = null
         setStatusText(null)
         updateVisualState('listening')

@@ -635,12 +635,22 @@ function parseVoiceTurnDisplayRecord(data: unknown, fallbackTimestamp: number): 
         const c = item as Record<string, unknown>
         if (typeof c.toolCallId !== 'string' || typeof c.toolName !== 'string') continue
         if (c.toolName === 'delegate_to_agent') continue
-        const status =
-          c.status === 'running' || c.status === 'done' || c.status === 'error' || c.status === 'blocked'
+        const status: PiToolActivity['status'] =
+          c.status === 'done' || c.status === 'error' || c.status === 'blocked'
             ? c.status
-            : c.isError
-              ? 'error'
-              : 'done'
+            : c.status === 'running'
+              ? del.ok === false
+                ? 'error'
+                : 'done'
+              : c.isError
+                ? 'error'
+                : 'done'
+        const isError =
+          typeof c.isError === 'boolean'
+            ? c.isError
+            : status === 'error'
+              ? true
+              : undefined
         childTools.push({
           toolCallId: c.toolCallId,
           toolName: c.toolName,
@@ -651,7 +661,7 @@ function parseVoiceTurnDisplayRecord(data: unknown, fallbackTimestamp: number): 
           status,
           ...(typeof c.outputPreview === 'string' ? { outputPreview: c.outputPreview } : {}),
           ...(c.details !== undefined ? { details: c.details } : {}),
-          ...(typeof c.isError === 'boolean' ? { isError: c.isError } : {}),
+          ...(isError !== undefined ? { isError } : {}),
           startedAt: typeof c.startedAt === 'number' ? c.startedAt : fallbackTimestamp,
           ...(typeof c.endedAt === 'number' ? { endedAt: c.endedAt } : {})
         })
