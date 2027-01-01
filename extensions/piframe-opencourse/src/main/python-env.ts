@@ -25,7 +25,7 @@ const STRIPPED_ENV_KEYS = new Set([
   'NODE_ENV'
 ])
 const STRIPPED_ENV_PREFIXES = ['npm_', 'ELECTRON_NO_', 'VSCODE_']
-const VAULT_SKIP_DIRS = new Set([
+const PROJECT_SKIP_DIRS = new Set([
   '.git', '.pi', '.piframe', 'node_modules', 'dist', 'build', 'out',
   '__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache'
 ])
@@ -258,7 +258,7 @@ export interface ValidatePythonOptions {
   kindHint?: PythonEnvKind
   labelHint?: string
   isCustom?: boolean
-  vaultPath?: string | null
+  projectPath?: string | null
   timeoutMs?: number
 }
 
@@ -315,11 +315,11 @@ function inferMeta(
   }
   if (kind === 'venv' && venvDir) {
     const dirName = path.basename(venvDir)
-    if (options?.vaultPath && isInsideDir(options.vaultPath, venvDir)) {
-      const rel = path.relative(realpathSync(options.vaultPath), venvDir).split(path.sep).join('/')
+    if (options?.projectPath && isInsideDir(options.projectPath, venvDir)) {
+      const rel = path.relative(realpathSync(options.projectPath), venvDir).split(path.sep).join('/')
       return {
         kind,
-        name: rel && rel !== dirName ? `${rel} (Vault)` : `${dirName} (Vault)`,
+        name: rel && rel !== dirName ? `${rel} (Project)` : `${dirName} (Project)`,
         isVenv: true,
         venvDir
       }
@@ -455,11 +455,11 @@ interface CandidateSpec {
   priority: number
 }
 
-function scanVaultForVenvs(vaultPath: string, addCandidate: (spec: CandidateSpec) => void): void {
-  if (!existsSync(vaultPath)) return
-  let realVault: string
+function scanProjectForVenvs(projectPath: string, addCandidate: (spec: CandidateSpec) => void): void {
+  if (!existsSync(projectPath)) return
+  let realProject: string
   try {
-    realVault = realpathSync(vaultPath)
+    realProject = realpathSync(projectPath)
   } catch {
     return
   }
@@ -472,7 +472,7 @@ function scanVaultForVenvs(vaultPath: string, addCandidate: (spec: CandidateSpec
       return
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || VAULT_SKIP_DIRS.has(entry.name)) continue
+      if (!entry.isDirectory() || PROJECT_SKIP_DIRS.has(entry.name)) continue
       const full = path.join(dir, entry.name)
       const looksLikeVenv =
         COMMON_VENV_DIR_NAMES.has(entry.name) ||
@@ -492,7 +492,7 @@ function scanVaultForVenvs(vaultPath: string, addCandidate: (spec: CandidateSpec
       if (!entry.name.startsWith('.') && depth < 2) walk(full, depth + 1)
     }
   }
-  walk(realVault, 0)
+  walk(realProject, 0)
 }
 
 function scanSubdirEnvs(
@@ -535,7 +535,7 @@ function scanBinDir(
 }
 
 export async function discoverPythonEnvironments(options?: {
-  vaultPath?: string | null
+  projectPath?: string | null
   customEnvs?: Array<{ pythonPath: string; label?: string }>
   skipSystemScan?: boolean
   env?: Readonly<Record<string, string | undefined>>
@@ -580,7 +580,7 @@ export async function discoverPythonEnvironments(options?: {
     }
   }
 
-  if (options?.vaultPath) scanVaultForVenvs(options.vaultPath, addCandidate)
+  if (options?.projectPath) scanProjectForVenvs(options.projectPath, addCandidate)
 
   if (!options?.skipSystemScan) {
     if (envVars['VIRTUAL_ENV']) {
@@ -645,7 +645,7 @@ export async function discoverPythonEnvironments(options?: {
         kindHint: current.kindHint,
         labelHint: current.labelHint,
         isCustom: current.isCustom,
-        vaultPath: options?.vaultPath
+        projectPath: options?.projectPath
       })
       if (validated.status === 'ready' || current.isCustom) {
         results.push(validated)

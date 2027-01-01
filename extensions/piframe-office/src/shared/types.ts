@@ -641,7 +641,7 @@ export interface ExtensionBackendFilesApi {
   ) => OfficeWriteResult
 }
 
-export interface VaultTreeNode {
+export interface ProjectTreeNode {
   path: string
   name: string
   kind: 'file' | 'folder'
@@ -651,7 +651,7 @@ export interface VaultTreeNode {
   badge?: string
   protected?: boolean
   contextActions?: FileTreeContextAction[]
-  children?: VaultTreeNode[]
+  children?: ProjectTreeNode[]
 }
 
 export interface FileTreeContextAction {
@@ -671,14 +671,14 @@ export type FileLayerActionResult =
 
 export interface FileTreeContextActionProvider {
   getContextActions: (
-    vaultPath: string,
-    node: VaultTreeNode
+    projectPath: string,
+    node: ProjectTreeNode
   ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
   getRootContextActions?: (
-    vaultPath: string
+    projectPath: string
   ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
   runContextAction: (
-    vaultPath: string,
+    projectPath: string,
     actionId: string,
     logicalRelPath: string
   ) => Promise<FileLayerActionResult> | FileLayerActionResult
@@ -687,7 +687,7 @@ export interface FileTreeContextActionProvider {
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
-  vaultPath: string | null
+  projectPath: string | null
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
   files?: ExtensionBackendFilesApi
@@ -710,7 +710,7 @@ export interface SpreadsheetSelectSheetPayload {
 }
 
 export interface SpreadsheetSaveRequestPayload {
-  vaultPath: string
+  projectPath: string
   relPath: string
   requestId: string
 }
@@ -793,7 +793,7 @@ export interface FileHandlerHeaderApi {
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly filePath: string
   readonly externalChangeVersion: number
   readonly theme: ThemeState

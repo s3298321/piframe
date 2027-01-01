@@ -111,7 +111,7 @@ function makeSnapshot(overrides: Partial<EmailSnapshot> = {}): EmailSnapshot {
 }
 
 interface HarnessOptions {
-  vaultPath?: string | null
+  projectPath?: string | null
   projectTrusted?: boolean
   servers?: ExtensionMcpServerSummary[]
   accounts?: EmailAccountView[]
@@ -268,7 +268,7 @@ function createTestHarness(opts: HarnessOptions = {}) {
     extensionId: EXTENSION_ID,
     tabId: 'email',
     tabKey: 'ext:piframe-email:email',
-    vaultPath: opts.vaultPath === undefined ? '/vault' : opts.vaultPath,
+    projectPath: opts.projectPath === undefined ? '/project' : opts.projectPath,
     projectTrusted: opts.projectTrusted ?? true,
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     rpc: {
@@ -428,7 +428,7 @@ describe('SettingsApp', () => {
     })
     await flushMicrotasks()
 
-    expect(container.textContent).toMatch(/trust this vault/i)
+    expect(container.textContent).toMatch(/trust this project/i)
 
     const masterSwitch = container.querySelector(
       '[aria-label="Enable email sync"]'

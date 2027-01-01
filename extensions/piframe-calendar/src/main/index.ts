@@ -173,9 +173,9 @@ function disabledSyncStatus(serverName: string | null = null): CalendarSyncStatu
  * `calendar.*` RPC handlers, background sync lifecycle, and `globalThis.__PIFRAME_CALENDAR__`.
  */
 export function activate(ctx: PiframeMainContext): () => void {
-  const store = ctx.vaultPath ? new CalendarStore(ctx.vaultPath) : null
-  const syncStateStore = ctx.vaultPath ? new SyncStateStore(ctx.vaultPath) : null
-  const inheritableScope = ctx.vaultPath ? 'effective' : 'user'
+  const store = ctx.projectPath ? new CalendarStore(ctx.projectPath) : null
+  const syncStateStore = ctx.projectPath ? new SyncStateStore(ctx.projectPath) : null
+  const inheritableScope = ctx.projectPath ? 'effective' : 'user'
 
   let disposed = false
   let activeContext: CalendarActiveContext | null = null
@@ -193,9 +193,9 @@ export function activate(ctx: PiframeMainContext): () => void {
   }
 
   const readSyncSettings = (): CalendarSyncSettings => {
-    // Strictly vault-scoped only: NEVER inherit sync.enabled or sync.linkedCalendars from Global.
-    const enabled = ctx.vaultPath ? ctx.settings.get('sync.enabled', 'project') === true : false
-    const linkedCalendars = ctx.vaultPath
+    // Strictly project-scoped only: NEVER inherit sync.enabled or sync.linkedCalendars from Global.
+    const enabled = ctx.projectPath ? ctx.settings.get('sync.enabled', 'project') === true : false
+    const linkedCalendars = ctx.projectPath
       ? normalizeLinkedCalendars(ctx.settings.get('sync.linkedCalendars', 'project'))
       : []
 
@@ -318,7 +318,7 @@ export function activate(ctx: PiframeMainContext): () => void {
 
   const requireStore = (): CalendarStore => {
     if (!store) {
-      throw new Error('No vault is currently open.')
+      throw new Error('No project is currently open.')
     }
     return store
   }
@@ -404,7 +404,7 @@ export function activate(ctx: PiframeMainContext): () => void {
   }
 
   const bridge: CalendarGlobalBridge = {
-    vaultPath: ctx.vaultPath,
+    projectPath: ctx.projectPath,
     getActiveContext: () => (activeContext ? { ...activeContext } : null),
     notifyChanged: () => emitChanged('local'),
     notifyMutation,
@@ -412,7 +412,7 @@ export function activate(ctx: PiframeMainContext): () => void {
   }
   globalThis.__PIFRAME_CALENDAR__ = bridge
 
-  // Start background polling strictly when vault-scoped sync is enabled.
+  // Start background polling strictly when project-scoped sync is enabled.
   const initialSyncConfig = readSyncSettings()
   if (
     syncEngine &&
@@ -563,7 +563,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const id = requireString(rec, 'id')
     const result = activeStore.deleteCalendar(id)
     if (result.deleted) {
-      if (ctx.vaultPath) {
+      if (ctx.projectPath) {
         const currentLinks = normalizeLinkedCalendars(
           ctx.settings.get('sync.linkedCalendars', 'project')
         )
@@ -785,7 +785,7 @@ export function activate(ctx: PiframeMainContext): () => void {
 
   ctx.registerRpc('calendar.clearSyncLogs', () => {
     if (!syncStateStore) return { ok: true }
-    // Keep untouched vaults clean: only write sync-state.json if logs already exist.
+    // Keep untouched projects clean: only write sync-state.json if logs already exist.
     const current = syncStateStore.read()
     if (current.log.length > 0) {
       syncStateStore.mutate((state) => {

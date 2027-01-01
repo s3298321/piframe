@@ -11,14 +11,14 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 
 describe('Pi skills discovery and enable/disable via settings.json', () => {
   let tempDir: string
   let userDataDir: string
-  let vaultDir: string
+  let projectDir: string
   let agentDir: string
-  let vm: VaultManager
+  let vm: ProjectManager
   let authManager: PiAuthManager
   let extManager: PiframeExtensionManager
   let service: PiSdkService
@@ -26,14 +26,14 @@ describe('Pi skills discovery and enable/disable via settings.json', () => {
   beforeEach(() => {
     tempDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-skills-cfg-')))
     userDataDir = path.join(tempDir, 'user-data')
-    vaultDir = path.join(tempDir, 'vault')
+    projectDir = path.join(tempDir, 'project')
     agentDir = path.join(tempDir, 'pi-agent')
     mkdirSync(userDataDir, { recursive: true })
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     mkdirSync(agentDir, { recursive: true })
 
-    vm = new VaultManager({ piframeHomeDir: userDataDir })
-    vm.open(vaultDir)
+    vm = new ProjectManager({ piframeHomeDir: userDataDir })
+    vm.open(projectDir)
     authManager = new PiAuthManager({ agentDir })
     extManager = new PiframeExtensionManager()
     service = new PiSdkService(vm, {

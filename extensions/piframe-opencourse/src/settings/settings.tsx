@@ -1,6 +1,6 @@
 /**
  * `piframe` Settings tab for `piframe-opencourse`.
- * Lets the user inspect and select the vault-default existing Python 3 environment,
+ * Lets the user inspect and select the project-default existing Python 3 environment,
  * add/remove custom interpreter paths, and see the file-backed storage path.
  */
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type JSX } from 'react'
@@ -419,7 +419,7 @@ function OpenCourseSettingsView({ ctx }: { ctx: SettingsTabExtensionContext }): 
         lead={
           <>
             Local-only courses, PDFs, flashcards, Python notebooks, and exercises stored as plain
-            files in <code>{OPENCOURSE_REL_ROOT}/</code> inside the active vault.
+            files in <code>{OPENCOURSE_REL_ROOT}/</code> inside the active project.
           </>
         }
       />

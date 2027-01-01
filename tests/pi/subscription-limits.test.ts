@@ -11,7 +11,7 @@ import {
   SubscriptionLimitsTracker,
   type SubscriptionLimitAdapter
 } from '../../src/main/pi/subscription-limits'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 
 function makeFakeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url')
@@ -372,13 +372,13 @@ describe('PiSdkService subscription limits integration', () => {
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-sub-limits-')))
     tempDirs.push(root)
     const userDataDir = path.join(root, 'userData')
-    const vaultDir = path.join(root, 'vault')
+    const projectDir = path.join(root, 'project')
     const agentDir = path.join(root, 'agent')
     mkdirSync(userDataDir, { recursive: true })
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     mkdirSync(agentDir, { recursive: true })
-    const vm = new VaultManager({ piframeHomeDir: userDataDir })
-    vm.open(vaultDir)
+    const vm = new ProjectManager({ piframeHomeDir: userDataDir })
+    vm.open(projectDir)
 
     const token = makeFakeJwt({
       'https://api.openai.com/auth': { chatgpt_account_id: 'acct_live_42' }

@@ -353,18 +353,18 @@ function tryRemoveEmptyDir(dirPath: string): void {
 }
 
 export class CalendarStore {
-  readonly vaultPath: string
+  readonly projectPath: string
 
-  constructor(vaultPath: string) {
-    if (!vaultPath || typeof vaultPath !== 'string') {
-      throw new CalendarPathError('Vault path must be a non-empty string')
+  constructor(projectPath: string) {
+    if (!projectPath || typeof projectPath !== 'string') {
+      throw new CalendarPathError('Project path must be a non-empty string')
     }
-    this.vaultPath = vaultPath
+    this.projectPath = projectPath
   }
 
   private getDataRoot(): string {
-    const candidate = path.join(this.vaultPath, CALENDAR_DATA_REL)
-    assertInsideRoot(this.vaultPath, candidate, false)
+    const candidate = path.join(this.projectPath, CALENDAR_DATA_REL)
+    assertInsideRoot(this.projectPath, candidate, false)
     return candidate
   }
 
@@ -389,10 +389,10 @@ export class CalendarStore {
     return target
   }
 
-  private toVaultRelPosix(absPath: string): string {
-    const vaultReal = resolveRealPathWithClosestAncestor(this.vaultPath)
+  private toProjectRelPosix(absPath: string): string {
+    const projectReal = resolveRealPathWithClosestAncestor(this.projectPath)
     const fileReal = resolveRealPathWithClosestAncestor(absPath)
-    return path.relative(vaultReal, fileReal).split(path.sep).join('/')
+    return path.relative(projectReal, fileReal).split(path.sep).join('/')
   }
 
   private readCalendarsFile(): CalendarRecord[] | null {
@@ -469,7 +469,7 @@ export class CalendarStore {
         const raw = fs.readFileSync(fileReal, 'utf8')
         try {
           const { event, extraFrontmatter } = parseEventMarkdown(raw)
-          const relPath = this.toVaultRelPosix(fileReal)
+          const relPath = this.toProjectRelPosix(fileReal)
           event.filePath = relPath
           located.push({ event, extraFrontmatter, absPath: fileReal, relPath })
         } catch {
@@ -519,7 +519,7 @@ export class CalendarStore {
         try {
           const { event, extraFrontmatter } = parseEventMarkdown(raw)
           if (event.id === id) {
-            const relPath = this.toVaultRelPosix(fileReal)
+            const relPath = this.toProjectRelPosix(fileReal)
             event.filePath = relPath
             return { event, extraFrontmatter, absPath: fileReal, relPath }
           }
@@ -551,7 +551,7 @@ export class CalendarStore {
     const targetPath = explicitTargetPath ?? this.buildEventTargetPath(event)
     const content = serializeEventMarkdown(event, extraFrontmatter)
     const writtenReal = atomicWriteFile(dataRoot, targetPath, content)
-    const relPath = this.toVaultRelPosix(writtenReal)
+    const relPath = this.toProjectRelPosix(writtenReal)
     return {
       ...cloneEvent(event),
       filePath: relPath
@@ -1107,7 +1107,7 @@ export class CalendarStore {
 
     const newTargetPath = this.buildEventTargetPath(updated)
     const written = this.writeEventFile(updated, extraFrontmatter, newTargetPath)
-    const newAbsPath = assertInsideRoot(this.vaultPath, path.join(this.vaultPath, written.filePath!), false)
+    const newAbsPath = assertInsideRoot(this.projectPath, path.join(this.projectPath, written.filePath!), false)
 
     if (newAbsPath !== found.absPath && fs.existsSync(found.absPath)) {
       fs.unlinkSync(found.absPath)
@@ -1245,8 +1245,8 @@ export class CalendarStore {
       const targetPath = this.buildEventTargetPath(updated)
       const written = this.writeEventFile(updated, found.extraFrontmatter, targetPath)
       const newAbsPath = assertInsideRoot(
-        this.vaultPath,
-        path.join(this.vaultPath, written.filePath!),
+        this.projectPath,
+        path.join(this.projectPath, written.filePath!),
         false
       )
       if (newAbsPath !== found.absPath && fs.existsSync(found.absPath)) {

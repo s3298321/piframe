@@ -17,7 +17,7 @@
   background: transparent;
 }
 
-/* Standardized 40px File Pane Header (aligned with vault & chat header pills) */
+/* Standardized 40px File Pane Header (aligned with project & chat header pills) */
 .pf-pane-header {
   box-sizing: border-box;
   flex: none;

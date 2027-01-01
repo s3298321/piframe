@@ -51,7 +51,7 @@ export interface WorkspaceExtensionContext {
   readonly kind: 'workspace'
   readonly extensionId: string
   readonly workspaceId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly theme: ThemeState
   readonly textScale?: number
   readonly rpc: ExtensionRpcApi
@@ -73,7 +73,7 @@ export interface WorkspaceExtensionContext {
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
-  vaultPath: string | null
+  projectPath: string | null
   registerRpc: (method: string, handler: (params: unknown) => Promise<unknown> | unknown) => void
   emit: (event: string, payload?: unknown) => void
 }

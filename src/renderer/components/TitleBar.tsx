@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, JSX } from 'react'
-import type { PiframeTitleBarItemContribution, VaultInfo } from '@shared/types'
+import type { PiframeTitleBarItemContribution, ProjectInfo } from '@shared/types'
 import {
   ExtensionMount,
   type ExtensionModuleLoader,
@@ -38,7 +38,7 @@ export function computeTitleBarLeftWidth(
 }
 
 export interface TitleBarProps {
-  vault: VaultInfo | null
+  project: ProjectInfo | null
   activeTitle: string | null
   chatOpen: boolean
   chatToggleDisabled?: boolean
@@ -57,7 +57,7 @@ export interface TitleBarProps {
  * CSS grid, and right-side signature ChatToggle.
  */
 export default function TitleBar({
-  vault,
+  project,
   activeTitle,
   chatOpen,
   chatToggleDisabled = false,
@@ -91,7 +91,7 @@ export default function TitleBar({
     return () => observer.disconnect()
   }, [])
 
-  const centerTitle = activeTitle ?? vault?.name ?? 'piframe'
+  const centerTitle = activeTitle ?? project?.name ?? 'piframe'
 
   return (
     <header
@@ -128,12 +128,12 @@ export default function TitleBar({
 
       <div className="titlebar-right" ref={controlsRef}>
         <UpdateButton onOpenSettings={onOpenUpdateSettings} />
-        {vault && (
+        {project && (
           <ChatToggle
             open={chatOpen}
             disabled={chatToggleDisabled}
             onClick={onToggleChat}
-            subject={vault.name}
+            subject={project.name}
           />
         )}
       </div>

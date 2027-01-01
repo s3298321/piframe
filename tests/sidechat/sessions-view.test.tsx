@@ -99,7 +99,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(async () => undefined),
     reloadResources: vi.fn(async () => undefined),
-    setVaultTrust: vi.fn(async () => undefined),
+    setProjectTrust: vi.fn(async () => undefined),
     refreshSessions: vi.fn(async () => sessions),
     searchSessions: vi.fn(async () => []),
     setViewedSession: vi.fn(async () => undefined),
@@ -227,7 +227,7 @@ describe('SideChatPanel sessions view and navigation', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -338,7 +338,7 @@ describe('SideChatPanel sessions view and navigation', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -426,7 +426,7 @@ describe('SideChatPanel sessions view and navigation', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -527,7 +527,7 @@ describe('SideChatPanel sessions view and navigation', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -620,7 +620,7 @@ describe('SideChatPanel sessions view and navigation', () => {
     const renderPanel = (sessions: PiSessionSummary[]): void => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -695,7 +695,7 @@ describe('SideChatPanel sessions view and navigation', () => {
     const renderPanel = (sessions: PiSessionSummary[]): void => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -759,7 +759,7 @@ describe('SideChatPanel sessions view and navigation', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -799,7 +799,7 @@ describe('SideChatPanel sessions view and navigation', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -843,7 +843,7 @@ describe('SideChatPanel sessions view and navigation', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -873,7 +873,7 @@ describe('usePiChat session status and viewed sync', () => {
   let latestChat: PiChatState | null = null
 
   function Harness(): null {
-    latestChat = usePiChat('/tmp/vault', true)
+    latestChat = usePiChat('/tmp/project', true)
     return null
   }
 
@@ -1096,7 +1096,7 @@ describe('usePiChat session status and viewed sync', () => {
 
   it('starts secondary windows on a fresh draft, isolates state_changed, blocks owned sessions, and handles session_deleted', async () => {
     function SecondaryHarness(): null {
-      latestChat = usePiChat('/vault-test', true, { windowId: 2, isSecondaryWindow: true })
+      latestChat = usePiChat('/project-test', true, { windowId: 2, isSecondaryWindow: true })
       return null
     }
 
@@ -1135,7 +1135,7 @@ describe('usePiChat session status and viewed sync', () => {
           type: 'state_changed',
           state: {
             sessionId: 's-1',
-            sessionFile: '/vault-test/.piframe/sessions/s-1.jsonl',
+            sessionFile: '/project-test/.piframe/sessions/s-1.jsonl',
             sessionName: 'Owned by W1',
             model: null,
             thinkingLevel: 'max',

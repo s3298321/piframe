@@ -164,7 +164,7 @@ describe('ask_questions execution — piframe inline chat block mode', () => {
         mode: 'rpc',
         ui: {
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             sessionId: 'sess-1',
             requestChatBlock: async <T = unknown>(opts: {
               requestType: string

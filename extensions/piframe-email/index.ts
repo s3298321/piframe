@@ -147,10 +147,10 @@ function getEmailBridge(): EmailGlobalBridge | undefined {
   return (globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__
 }
 
-function resolveVaultPath(ctx?: PiToolContext): string {
+function resolveProjectPath(ctx?: PiToolContext): string {
   const bridge = getEmailBridge()
-  if (typeof bridge?.vaultPath === 'string' && bridge.vaultPath.trim().length > 0) {
-    return bridge.vaultPath
+  if (typeof bridge?.projectPath === 'string' && bridge.projectPath.trim().length > 0) {
+    return bridge.projectPath
   }
   if (typeof ctx?.cwd === 'string' && ctx.cwd.trim().length > 0) {
     return ctx.cwd
@@ -159,7 +159,7 @@ function resolveVaultPath(ctx?: PiToolContext): string {
 }
 
 function createStore(ctx?: PiToolContext): EmailStore {
-  return new EmailStore(resolveVaultPath(ctx))
+  return new EmailStore(resolveProjectPath(ctx))
 }
 
 function listKnownAccounts(store: EmailStore): EmailAccountView[] {
@@ -1269,7 +1269,7 @@ export function createEmailTools(): PiToolDefinition[] {
           synced: false,
           mode: 'cli' as const,
           message:
-            'Local email drafts and changes are saved in your vault. Automatic MCP email sync runs inside piframe desktop when sync is enabled for this vault.'
+            'Local email drafts and changes are saved in your project. Automatic MCP email sync runs inside piframe desktop when sync is enabled for this project.'
         }
       }
     }),

@@ -139,7 +139,7 @@ export default function DictionarySettingsTab(): JSX.Element {
     <SettingsStack>
       <SettingsHeader
         title="Dictionary"
-        lead="Global spellcheck and custom words shared across all vaults."
+        lead="Global spellcheck and custom words shared across all projects."
       />
 
       <SettingsSection>

@@ -4,9 +4,9 @@
  * Registers all RPC handlers for Courses, Documents, FSRS Flashcards, Python
  * Notebooks / Lesson Cells, Exercise Workbench, Course Projects, Existing
  * Python 3 Environment discovery/selection, and Active Learner Context.
- * Zero database: domain data lives under `<vault>/.pi/piframe-extension-data/piframe-opencourse/`,
- * the generated viz-bridge under `<vault>/.piframe/extension-data/piframe-opencourse/`, and Python env config under
- * `<vault>/.piframe/extension-settings/piframe-opencourse.json`.
+ * Zero database: domain data lives under `<project>/.pi/piframe-extension-data/piframe-opencourse/`,
+ * the generated viz-bridge under `<project>/.piframe/extension-data/piframe-opencourse/`, and Python env config under
+ * `<project>/.piframe/extension-settings/piframe-opencourse.json`.
  */
 import path from 'node:path'
 import { lessonKey } from '../core/manifest'
@@ -53,7 +53,7 @@ import { discoverPythonEnvironments, validatePythonInterpreter } from './python-
 import { ReviewService } from './review-service'
 
 export interface OpenCourseHostHook {
-  vaultPath: string
+  projectPath: string
   getActiveView: () => ActiveOpenCourseView
   notifyReviewChanged: (target: ReviewTarget) => void
   notifyCoursesChanged: () => void
@@ -135,9 +135,9 @@ function registerPomodoroHandlers(ctx: PiframeMainContext): () => void {
 
 export function activate(ctx: PiframeMainContext): () => Promise<void> {
   const disposePomodoro = registerPomodoroHandlers(ctx)
-  const vaultPath = ctx.vaultPath
-  if (!vaultPath) {
-    // Vault not yet opened; register a friendly error handler on basic calls.
+  const projectPath = ctx.projectPath
+  if (!projectPath) {
+    // Project not yet opened; register a friendly error handler on basic calls.
     ctx.registerRpc('courses.list', () => [])
     ctx.registerRpc('documents.list', () => [])
     ctx.registerRpc('env.discover', async () => discoverPythonEnvironments())
@@ -209,14 +209,14 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   const workerPath = path.join(ctx.extensionDir, 'resources', 'worker.py')
   const pdfWorkerPath = path.join(ctx.extensionDir, 'dist', 'piframe', 'document-worker.mjs')
 
-  const envStore = new OpenCourseEnvStore(vaultPath, ctx.settings)
+  const envStore = new OpenCourseEnvStore(projectPath, ctx.settings)
   let activeView: ActiveOpenCourseView = { kind: 'library' }
 
   let notebooks!: NotebookService
   let exercises!: ExerciseService
   let reviews!: ReviewService
 
-  const courses = new CourseService(vaultPath, {
+  const courses = new CourseService(projectPath, {
     onCoursesChanged: () => ctx.emit(EVENT_COURSES_CHANGED),
     beforeRemoveCourse: async (courseId) => {
       reviews.invalidateTarget(courseId)
@@ -227,7 +227,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
 
   notebooks = new NotebookService({
-    vaultPath,
+    projectPath,
     workerPath,
     courses,
     envStore,
@@ -235,22 +235,22 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
 
   exercises = new ExerciseService({
-    vaultPath,
+    projectPath,
     courses,
     notebooks,
     onRunData: (event) => ctx.emit(EVENT_RUN_DATA, event)
   })
 
-  const projects = new ProjectService(vaultPath, courses)
+  const projects = new ProjectService(projectPath, courses)
 
   const documents = new DocumentService({
-    vaultPath,
+    projectPath,
     workerScriptPath: pdfWorkerPath,
     onChanged: (documentId) => ctx.emit(EVENT_DOCUMENTS_CHANGED, { documentId })
   })
 
   reviews = new ReviewService({
-    vaultPath,
+    projectPath,
     courses,
     documents,
     onReviewChanged: (target) => ctx.emit(EVENT_REVIEW_CHANGED, target)
@@ -278,7 +278,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
 
   const hook: OpenCourseHostHook = {
-    vaultPath,
+    projectPath,
     getActiveView: () => activeView,
     notifyReviewChanged: (target) => ctx.emit(EVENT_REVIEW_CHANGED, target),
     notifyCoursesChanged: () => ctx.emit(EVENT_COURSES_CHANGED),
@@ -328,7 +328,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const p = asRecord(params)
     const res = await courses.importCourseBytes(normalizeBytes(p.bytes))
     if (res.status === 'ok') {
-      logOpenCourseActivity(vaultPath, {
+      logOpenCourseActivity(projectPath, {
         actor: 'user',
         action: 'course_imported',
         entityType: 'course',
@@ -343,7 +343,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const p = asRecord(params)
     const res = await courses.importCourseFile(requireString(p, 'zipPath'))
     if (res.status === 'ok') {
-      logOpenCourseActivity(vaultPath, {
+      logOpenCourseActivity(projectPath, {
         actor: 'user',
         action: 'course_imported',
         entityType: 'course',
@@ -359,7 +359,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const courseId = requireString(p, 'courseId')
     const title = courseTitle(courseId)
     await courses.removeCourse(courseId)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'course_deleted',
       entityType: 'course',
@@ -395,7 +395,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const key = lessonKey(moduleId, lessonId)
     const completed = progress.completedLessons.includes(key)
     const title = lessonTitle(courseId, moduleId, lessonId)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: completed ? 'lesson_completed' : 'lesson_uncompleted',
       entityType: 'lesson',
@@ -413,7 +413,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const answers = Array.isArray(p.answers) ? p.answers.map(String) : []
     const verdict = courses.submitQuiz(courseId, blockId, answers)
     const cTitle = courseTitle(courseId)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'quiz_submitted',
       entityType: 'quiz',
@@ -431,7 +431,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const done = Boolean(p.done)
     const progress = courses.setExerciseDone(courseId, blockId, done)
     const cTitle = courseTitle(courseId)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: done ? 'exercise_completed' : 'exercise_uncompleted',
       entityType: 'exercise',
@@ -447,7 +447,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const courseId = requireString(p, 'courseId')
     const blockId = requireString(p, 'blockId')
     const solution = courses.getExerciseSolution(courseId, blockId)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'exercise_solution_viewed',
       entityType: 'exercise',
@@ -462,7 +462,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   // --- Existing Python 3 Environments (Zero Bundling) ---
   ctx.registerRpc('env.discover', async () => {
     return discoverPythonEnvironments({
-      vaultPath,
+      projectPath,
       customEnvs: envStore.listCustomEnvs()
     })
   })
@@ -473,7 +473,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     return {
       environment: await validatePythonInterpreter(pythonPath, {
         labelHint: label,
-        vaultPath
+        projectPath
       })
     }
   })
@@ -484,14 +484,14 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const validated = await validatePythonInterpreter(pythonPath, {
       labelHint: label,
       isCustom: true,
-      vaultPath
+      projectPath
     })
     if (validated.status !== 'ready') {
       throw new Error(validated.statusMessage ?? 'Selected path is not a valid Python 3 interpreter.')
     }
     envStore.upsertCustomEnv(validated.pythonPath, label)
     ctx.emit(EVENT_ENV_CHANGED, { courseId: null })
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'python_env_added',
       entityType: 'python_env',
@@ -507,7 +507,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const removed = envStore.removeCustomEnv(pythonPath)
     if (removed) {
       ctx.emit(EVENT_ENV_CHANGED, { courseId: null })
-      logOpenCourseActivity(vaultPath, {
+      logOpenCourseActivity(projectPath, {
         actor: 'user',
         action: 'python_env_removed',
         entityType: 'python_env',
@@ -533,31 +533,31 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
         : typeof rawPath === 'string' && rawPath.trim()
           ? rawPath.trim()
           : null
-    const setAsVaultDefault = p.setAsVaultDefault === true
+    const setAsProjectDefault = p.setAsProjectDefault === true
 
     if (pythonPath) {
-      const validated = await validatePythonInterpreter(pythonPath, { vaultPath })
+      const validated = await validatePythonInterpreter(pythonPath, { projectPath })
       if (validated.status !== 'ready') {
         throw new Error(validated.statusMessage ?? 'Selected Python environment is not ready.')
       }
-      envStore.setCoursePython(courseId, validated.pythonPath, setAsVaultDefault)
+      envStore.setCoursePython(courseId, validated.pythonPath, setAsProjectDefault)
     } else {
-      envStore.setCoursePython(courseId, null, setAsVaultDefault)
+      envStore.setCoursePython(courseId, null, setAsProjectDefault)
     }
 
-    await notebooks.onEnvChanged(setAsVaultDefault || !courseId ? null : courseId)
+    await notebooks.onEnvChanged(setAsProjectDefault || !courseId ? null : courseId)
     ctx.emit(EVENT_ENV_CHANGED, { courseId })
     const resolved = await notebooks.resolveSelection(courseId)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'python_env_selected',
       entityType: 'python_env',
-      entityId: courseId ?? 'vault-default',
+      entityId: courseId ?? 'project-default',
       entityTitle: resolved.environment?.name ?? pythonPath ?? 'None',
       summary: pythonPath
-        ? `Selected Python environment "${resolved.environment?.name ?? pythonPath}"${courseId ? ` for "${courseTitle(courseId)}"` : ' as vault default'}`
+        ? `Selected Python environment "${resolved.environment?.name ?? pythonPath}"${courseId ? ` for "${courseTitle(courseId)}"` : ' as project default'}`
         : `Cleared Python environment${courseId ? ` for "${courseTitle(courseId)}"` : ''}`,
-      details: { courseId, pythonPath: resolved.pythonPath, setAsVaultDefault }
+      details: { courseId, pythonPath: resolved.pythonPath, setAsProjectDefault }
     })
     return resolved
   })
@@ -576,7 +576,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const res = notebooks.saveNotebook(courseId, Number(p.revision), cells)
     if (res.ok) {
       const cTitle = courseTitle(courseId)
-      logOpenCourseActivity(vaultPath, {
+      logOpenCourseActivity(projectPath, {
         actor: 'user',
         action: 'notebook_saved',
         entityType: 'notebook',
@@ -593,7 +593,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const courseId = requireString(p, 'courseId')
     const cellId = requireString(p, 'cellId')
     const res = notebooks.clearCellOutput(courseId, cellId)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'notebook_outputs_cleared',
       entityType: 'notebook',
@@ -608,7 +608,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const p = asRecord(params)
     const courseId = requireString(p, 'courseId')
     const res = notebooks.clearAllOutputs(courseId)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'notebook_outputs_cleared',
       entityType: 'notebook',
@@ -629,7 +629,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const code = typeof p.code === 'string' ? p.code : undefined
     const execution = await notebooks.runCell(target, code)
     const courseId = target.courseId
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'notebook_cell_executed',
       entityType: 'notebook',
@@ -674,7 +674,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
       typeof p.expectedMtimeMs === 'number' ? p.expectedMtimeMs : null
     )
     if (res.ok) {
-      logOpenCourseActivity(vaultPath, {
+      logOpenCourseActivity(projectPath, {
         actor: 'user',
         action: 'exercise_code_saved',
         entityType: 'exercise',
@@ -690,7 +690,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const p = asRecord(params)
     const target = p as unknown as ExerciseTarget
     const res = exercises.resetExerciseFile(target)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'exercise_reset',
       entityType: 'exercise',
@@ -711,7 +711,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
       typeof p.expectedMtimeMs === 'number' ? p.expectedMtimeMs : null,
       typeof p.cols === 'number' ? p.cols : 80
     )
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'exercise_tests_run',
       entityType: 'exercise',
@@ -734,7 +734,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const moduleId = requireString(p, 'moduleId')
     const recreate = Boolean(p.recreate)
     const res = projects.openProject({ courseId, moduleId }, recreate)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'project_opened',
       entityType: 'project',
@@ -751,7 +751,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const moduleId = requireString(p, 'moduleId')
     const done = Boolean(p.done)
     const progress = courses.setProjectDone(courseId, moduleId, done)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: done ? 'project_completed' : 'project_uncompleted',
       entityType: 'project',
@@ -782,7 +782,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const filename = typeof p.filename === 'string' ? p.filename : 'document.pdf'
     const res = documents.importDocumentBytes(filename, normalizeBytes(p.bytes))
     if (res.status === 'ok' && !res.duplicate) {
-      logOpenCourseActivity(vaultPath, {
+      logOpenCourseActivity(projectPath, {
         actor: 'user',
         action: 'document_imported',
         entityType: 'document',
@@ -800,7 +800,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const title = documentTitle(id)
     reviews.invalidateTarget(id)
     await documents.removeDocument(id)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'document_deleted',
       entityType: 'document',
@@ -817,7 +817,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const nextTitle = requireString(p, 'title')
     const updated = documents.renameDocument(id, nextTitle)
     if (prevTitle !== updated.title) {
-      logOpenCourseActivity(vaultPath, {
+      logOpenCourseActivity(projectPath, {
         actor: 'user',
         action: 'document_renamed',
         entityType: 'document',
@@ -837,7 +837,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
       ...(typeof p.description === 'string' ? { description: p.description } : {}),
       ...(Array.isArray(p.tags) ? { tags: p.tags.map(String) } : {})
     })
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'document_updated',
       entityType: 'document',
@@ -863,7 +863,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     }
     const updated = documents.setProgress(id, Number(p.page))
     if (prevReadPage !== null && updated.readPage !== prevReadPage) {
-      logOpenCourseActivity(vaultPath, {
+      logOpenCourseActivity(projectPath, {
         actor: 'user',
         action: 'document_progress_updated',
         entityType: 'document',
@@ -904,7 +904,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
       (p.target ?? p.courseId) as string | ReviewTarget,
       Number(p.count) as ReviewCount
     )
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'review_started',
       entityType: 'review_session',
@@ -929,7 +929,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const cardId = requireString(p, 'cardId')
     const rating = requireString(p, 'rating') as ReviewRating
     const next = reviews.rateCard(sessionId, cardId, rating)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'review_rated',
       entityType: 'review_session',
@@ -946,7 +946,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
       }
     })
     if (!next.card) {
-      logOpenCourseActivity(vaultPath, {
+      logOpenCourseActivity(projectPath, {
         actor: 'user',
         action: 'review_completed',
         entityType: 'review_session',
@@ -973,7 +973,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const target = (p.target ?? p.courseId) as string | ReviewTarget
     const cardId = requireString(p, 'cardId')
     reviews.resetCardProgress(target, cardId)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'flashcard_reset',
       entityType: 'flashcard',
@@ -998,7 +998,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
       typeof p.source === 'string' ? p.source : undefined
     )
     const targetTitle = target.kind === 'course' ? courseTitle(target.id) : documentTitle(target.id)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'flashcard_created',
       entityType: 'flashcard',
@@ -1015,7 +1015,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const cardId = requireString(p, 'cardId')
     reviews.deletePersonalCard(target, cardId)
     const targetTitle = target.kind === 'course' ? courseTitle(target.id) : documentTitle(target.id)
-    logOpenCourseActivity(vaultPath, {
+    logOpenCourseActivity(projectPath, {
       actor: 'user',
       action: 'flashcard_deleted',
       entityType: 'flashcard',

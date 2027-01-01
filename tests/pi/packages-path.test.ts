@@ -245,9 +245,9 @@ exit 0
   })
 
   it('preserves user-configured npmCommand in PiPackageService instead of overwriting it', () => {
-    const vaultDir = path.join(tempDir, 'vault')
+    const projectDir = path.join(tempDir, 'project')
     const agentDir = path.join(tempDir, 'agent')
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     mkdirSync(agentDir, { recursive: true })
     writeFileSync(
       path.join(agentDir, 'settings.json'),
@@ -256,20 +256,20 @@ exit 0
     )
 
     const svc = new PiPackageService({
-      cwd: vaultDir,
+      cwd: projectDir,
       agentDir,
       projectTrusted: true
     })
     // Trigger internal ensureHostPath via remove('')? No, remove('') returns early before ensureHostPath.
     // Call install with untrusted project scope throws AFTER ensureHostPath:
     const untrustedSvc = new PiPackageService({
-      cwd: vaultDir,
+      cwd: projectDir,
       agentDir,
       projectTrusted: false
     })
     return expect(
       untrustedSvc.install('npm:some-pkg', 'project')
-    ).rejects.toThrow(/Trust this vault/).then(() => {
+    ).rejects.toThrow(/Trust this project/).then(() => {
       expect(untrustedSvc.getSettingsManager().getNpmCommand()).toEqual(['pnpm'])
       expect(svc.getSettingsManager().getNpmCommand()).toEqual(['pnpm'])
     })

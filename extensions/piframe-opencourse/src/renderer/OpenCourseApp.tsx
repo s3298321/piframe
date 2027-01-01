@@ -37,7 +37,7 @@ import { ReviewView } from './views/ReviewView'
 
 export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Element {
   const client = useMemo(() => createOpenCourseClient(ctx.rpc), [ctx.rpc])
-  const initialNav = useMemo(() => loadNavState(ctx.vaultPath), [ctx.vaultPath])
+  const initialNav = useMemo(() => loadNavState(ctx.projectPath), [ctx.projectPath])
 
   const [activeSection, setActiveSection] = useState<'courses' | 'documents'>(
     initialNav.activeSection
@@ -345,14 +345,14 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
     }
   }, [client, visitedDocuments, documentsScreen.name])
 
-  // Persist navigation state per vault so reloads/restarts land in the exact same place.
+  // Persist navigation state per project so reloads/restarts land in the exact same place.
   useEffect(() => {
-    saveNavState(ctx.vaultPath, {
+    saveNavState(ctx.projectPath, {
       activeSection,
       coursesScreen,
       documentsScreen
     })
-  }, [ctx.vaultPath, activeSection, coursesScreen, documentsScreen])
+  }, [ctx.projectPath, activeSection, coursesScreen, documentsScreen])
 
   const activeCourseId =
     coursesScreen.name === 'course' ||
@@ -574,7 +574,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
               courseId={coursesScreen.courseId}
               moduleId={coursesScreen.moduleId}
               lessonId={coursesScreen.lessonId}
-              vaultPath={ctx.vaultPath}
+              projectPath={ctx.projectPath}
               active={coursesActive}
               appearance={theme.effectiveAppearance}
               readingScale={textScale}
@@ -592,7 +592,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
             <NotebookView
               key={coursesScreen.courseId}
               courseId={coursesScreen.courseId}
-              vaultPath={ctx.vaultPath}
+              projectPath={ctx.projectPath}
               active={coursesActive}
               appearance={theme.effectiveAppearance}
               readingScale={textScale}
@@ -658,7 +658,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
                     ? pageJumpState.request
                     : null
                 }
-                vaultPath={ctx.vaultPath}
+                projectPath={ctx.projectPath}
                 active={documentsActive}
                 client={client}
                 onPageChange={setActiveDocPage}

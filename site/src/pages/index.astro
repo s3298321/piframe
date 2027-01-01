@@ -27,9 +27,9 @@ const featuredExtNames = [
   'piframe-pdf',
   'piframe-office',
   'piframe-notebook',
-  'piframe-organizer',
+  'piframe-calendar',
   'piframe-opencourse',
-  'piframe-private',
+  'piframe-email',
   'piframe-text-editor'
 ]
 const featuredExtensions = featuredExtNames
@@ -65,16 +65,16 @@ const useCases = [
   },
   {
     role: 'Office & operations',
-    summary: 'Meeting notes, budgets, Word proposals, and confidential folders without cloud lock-in.',
+    summary: 'Meeting notes, budgets, Word proposals, and team schedules without cloud lock-in.',
     dark: ucOfficeDark,
     light: ucOfficeLight,
-    alt: 'piframe-office editing a formatted Word committee memo with a department variance table, an encrypted private folder in the sidebar, and a Pi side chat reviewing action items.',
+    alt: 'piframe-office editing a formatted Word committee memo with a department variance table beside a Pi side chat reviewing action items.',
     tasks: [
       'Draft Word briefs and track quarterly budgets in Excel inside the same folder tree',
-      'Track deliverables, waiting items, and recurring check-ins on a local Kanban board',
-      'Lock HR, legal, or financial folders with local encryption so Pi sessions cannot read them'
+      'Coordinate schedules and deliverables with local Markdown-backed Calendar and Email workspaces',
+      'Export formatted Word memos and spreadsheets to PDF directly from the editor'
     ],
-    stack: ['piframe-office', 'piframe-markdown', 'piframe-organizer', 'piframe-private']
+    stack: ['piframe-office', 'piframe-markdown', 'piframe-calendar', 'piframe-email']
   },
   {
     role: 'Learning & Exam prep',
@@ -91,16 +91,16 @@ const useCases = [
   },
   {
     role: 'Personal productivity & writing',
-    summary: 'Long-form notes, weekly routines, and private journals kept strictly on your machine.',
+    summary: 'Long-form notes, weekly reviews, and schedules kept strictly on your machine.',
     dark: ucProductivityDark,
     light: ucProductivityLight,
-    alt: 'piframe-markdown showing a weekly review note with YAML frontmatter, interactive task checkboxes, reading quotes, an encrypted private folder, and a Pi side chat planning Monday priorities.',
+    alt: 'piframe-markdown showing a weekly review note with YAML frontmatter, interactive task checkboxes, reading quotes, and a Pi side chat planning Monday priorities.',
     tasks: [
-      'Maintain a plain-Markdown vault with tables, frontmatter, checkboxes, and pasted images',
-      'Tie daily tasks and weekly routines to longer-term goals in Organizer',
-      'Encrypt personal folders with post-quantum local encryption and zero disk cache'
+      'Maintain plain-Markdown notes with tables, frontmatter, checkboxes, and pasted images',
+      'Track weekly schedules and upcoming events in the Calendar workspace',
+      'Keep local email threads and personal notes organized in plain project files'
     ],
-    stack: ['piframe-markdown', 'piframe-organizer', 'piframe-private']
+    stack: ['piframe-markdown', 'piframe-calendar']
   },
   {
     role: 'Engineering & technical writing',
@@ -198,8 +198,8 @@ const jsonLd = {
           <span class="fact-index">01</span>
           <h3>Built for knowledge work</h3>
           <p>
-            Work with Markdown notes, PDFs, Excel and Word files, Python notebooks, flashcards, and
-            goal boards beside a Pi session - quoting any selected passage straight into chat.
+            Work with Markdown notes, PDFs, Excel and Word files, Python notebooks, calendars,
+            email, and flashcards beside a Pi session - quoting any selected passage straight into chat.
           </p>
         </article>
 
@@ -217,7 +217,7 @@ const jsonLd = {
           <span class="fact-index">03</span>
           <h3>Side-by-side with <code>pi</code> CLI</h3>
           <p>
-            Reads and writes <code>~/.pi/agent/</code> and <code>&lt;vault&gt;/.pi/</code> directly.
+            Reads and writes <code>~/.pi/agent/</code> and <code>&lt;project&gt;/.pi/</code> directly.
             Logins, models, built-in <code>mcp</code>/<code>codemode</code>, project trust, and
             JSONL sessions work identically in both.
           </p>
@@ -228,7 +228,7 @@ const jsonLd = {
           <h3>Plain files on disk</h3>
           <p>
             Folders stay ordinary folders. Chats are native Pi JSONL branches, opening a Git repo
-            never dirties it, and sensitive files can be encrypted locally off-limits to agents.
+            never dirties it, and project trust gates project-level extensions and settings.
           </p>
         </article>
       </div>
@@ -370,7 +370,7 @@ const jsonLd = {
         <ul class="split-list">
           <li>
             <strong>Zero setup if you have <code>pi</code>:</strong> Reads{' '}
-            <code>~/.pi/agent/</code> and <code>&lt;vault&gt;/.pi/</code> directly, so existing
+            <code>~/.pi/agent/</code> and <code>&lt;project&gt;/.pi/</code> directly, so existing
             keys, custom endpoints, skills, and trusted folders work on first launch.
           </li>
           <li>
@@ -411,10 +411,10 @@ const jsonLd = {
 
 ~/.piframe/                    <span class="comment"># piframe-only global state</span>
 ├── settings.json              <span class="comment"># Bond/Panda theme, UI prefs</span>
-├── recent-vaults.json         <span class="comment"># recent folders</span>
+├── recent-projects.json       <span class="comment"># recent folders</span>
 └── updates.json               <span class="comment"># opt-in update check (off by default)</span>
 
-&lt;vault&gt;/
+&lt;project&gt;/
 ├── .pi/                       <span class="comment"># project Pi config (trust-gated)</span>
 └── .piframe/
     ├── settings.json          <span class="comment"># optional committable folder overrides</span>
@@ -450,13 +450,13 @@ const jsonLd = {
         <div class="code-card">
           <div class="code-card-head">
             <span>package.json</span>
-            <span>apiVersion: 1</span>
+            <span>apiVersion: 2</span>
           </div>
           <pre><code>&#123;
   <span class="k">"name"</span>: <span class="s">"piframe-markdown"</span>,
   <span class="k">"pi"</span>: &#123; <span class="k">"extensions"</span>: [<span class="s">"./index.ts"</span>] &#125;,
   <span class="k">"piframe"</span>: &#123;
-    <span class="k">"apiVersion"</span>: <span class="n">1</span>,
+    <span class="k">"apiVersion"</span>: <span class="n">2</span>,
     <span class="k">"fileHandlers"</span>: [
       &#123; <span class="k">"id"</span>: <span class="s">"markdown"</span>, <span class="k">"extensions"</span>: [<span class="s">".md"</span>], <span class="k">"entry"</span>: <span class="s">"./dist/piframe/editor.mjs"</span> &#125;
     ],

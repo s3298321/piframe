@@ -90,22 +90,22 @@ function normalizeLinkedList(value: unknown): CalendarLinkedCalendar[] {
   return result
 }
 
-function getVaultOnlyHint(vaultPath: string | null, projectTrusted: boolean): string {
-  if (!vaultPath) {
-    return 'Sync enablement and linked calendars are vault-only. Open a trusted vault to configure them.'
+function getProjectOnlyHint(projectPath: string | null, projectTrusted: boolean): string {
+  if (!projectPath) {
+    return 'Sync enablement and linked calendars are project-only. Open a trusted project to configure them.'
   }
   if (!projectTrusted) {
-    return 'Trust this vault in Settings → Extensions before enabling two-way sync or linking calendars.'
+    return 'Trust this project in Settings → Extensions before enabling two-way sync or linking calendars.'
   }
-  return 'Sync enablement and linked calendars are vault-only. Switch to This Vault to configure them.'
+  return 'Sync enablement and linked calendars are project-only. Switch to This Project to configure them.'
 }
 
 export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.Element {
-  const canUseProjectScope = Boolean(ctx.vaultPath && ctx.projectTrusted)
+  const canUseProjectScope = Boolean(ctx.projectPath && ctx.projectTrusted)
   const [scope, setScope] = useState<'project' | 'user'>(() =>
     canUseProjectScope ? 'project' : 'user'
   )
-  const isVaultScopeActive = canUseProjectScope && scope === 'project'
+  const isProjectScopeActive = canUseProjectScope && scope === 'project'
 
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -117,7 +117,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const [syncStatus, setSyncStatus] = useState<CalendarSyncStatusSnapshot | null>(null)
   const [syncLogs, setSyncLogs] = useState<SyncLogEntry[]>([])
 
-  // Vault-only sync settings (`'project'` scope strictly)
+  // Project-only sync settings (`'project'` scope strictly)
   const [syncEnabled, setSyncEnabled] = useState(false)
   const [linkedCalendars, setLinkedCalendars] = useState<CalendarLinkedCalendar[]>([])
   const linkedCalendarsRef = useRef<CalendarLinkedCalendar[]>([])
@@ -163,7 +163,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
   const loadSettings = useCallback(async (): Promise<void> => {
     try {
-      const readScope = isVaultScopeActive ? 'effective' : 'user'
+      const readScope = isProjectScopeActive ? 'effective' : 'user'
       const [all, projectEnabled, projectLinked] = await Promise.all([
         ctx.settings.getAll(readScope),
         canUseProjectScope ? ctx.settings.get<unknown>('sync.enabled', 'project') : Promise.resolve(false),
@@ -250,7 +250,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     } finally {
       setLoaded(true)
     }
-  }, [canUseProjectScope, ctx.settings, isVaultScopeActive])
+  }, [canUseProjectScope, ctx.settings, isProjectScopeActive])
 
   const loadStaticRuntimeData = useCallback(async (): Promise<void> => {
     try {
@@ -263,7 +263,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
       setSyncStatus(status ?? null)
       setSyncLogs(Array.isArray(logs) ? logs : [])
 
-      if (ctx.vaultPath) {
+      if (ctx.projectPath) {
         const snap = await ctx.rpc.call<CalendarSnapshot | null>('calendar.getSnapshot', {})
         if (snap?.calendars) {
           setLocalCalendars(snap.calendars)
@@ -272,7 +272,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     }
-  }, [ctx.rpc, ctx.vaultPath])
+  }, [ctx.rpc, ctx.projectPath])
 
   useEffect(() => {
     void loadSettings()
@@ -295,7 +295,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   }, [ctx.rpc, ctx.settings, loadSettings, loadStaticRuntimeData])
 
   const writeInheritable = async (key: string, value: unknown): Promise<void> => {
-    const targetScope: 'project' | 'user' = isVaultScopeActive ? 'project' : 'user'
+    const targetScope: 'project' | 'user' = isProjectScopeActive ? 'project' : 'user'
     setSaving(true)
     setErrorMsg(null)
     try {
@@ -307,8 +307,8 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     }
   }
 
-  const writeVaultOnly = async (key: 'sync.enabled' | 'sync.linkedCalendars', value: unknown): Promise<void> => {
-    if (!isVaultScopeActive) return
+  const writeProjectOnly = async (key: 'sync.enabled' | 'sync.linkedCalendars', value: unknown): Promise<void> => {
+    if (!isProjectScopeActive) return
     setSaving(true)
     setErrorMsg(null)
     try {
@@ -391,7 +391,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     remote: Pick<RemoteCalendarInfo, 'id' | 'name' | 'color' | 'timezone' | 'description'>,
     patch: Partial<CalendarLinkedCalendar> & { autoCreateLocal?: boolean }
   ): Promise<void> => {
-    if (!isVaultScopeActive) return
+    if (!isProjectScopeActive) return
     const currentList = linkedCalendarsRef.current
     const existingIdx = currentList.findIndex((item) => item.remoteCalendarId === remote.id)
     const existing = existingIdx >= 0 ? currentList[existingIdx] : undefined
@@ -465,18 +465,18 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     }
     linkedCalendarsRef.current = next
     setLinkedCalendars(next)
-    await writeVaultOnly('sync.linkedCalendars', next)
+    await writeProjectOnly('sync.linkedCalendars', next)
   }
 
   if (!loaded) {
     return <LoadingState label="Loading Calendar settings…" />
   }
 
-  const vaultOnlyHint = getVaultOnlyHint(ctx.vaultPath, ctx.projectTrusted)
+  const projectOnlyHint = getProjectOnlyHint(ctx.projectPath, ctx.projectTrusted)
   const remoteCalendarRows = probeResult?.calendars ?? []
   const hasEnabledLinks = linkedCalendars.some((item) => item.enabled)
   const noLinkedCalendarsActive =
-    isVaultScopeActive && syncEnabled && !hasEnabledLinks
+    isProjectScopeActive && syncEnabled && !hasEnabledLinks
 
   return (
     <div className="cal-settings">
@@ -487,7 +487,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
           actions={
             <SettingsScopeSwitch
               value={scope}
-              vaultDisabled={!canUseProjectScope}
+              projectDisabled={!canUseProjectScope}
               onChange={setScope}
             />
           }
@@ -501,22 +501,22 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
         <SettingsSection>
           <h4>Two-Way Sync</h4>
-          {!isVaultScopeActive && (
-            <Banner tone="info">{vaultOnlyHint}</Banner>
+          {!isProjectScopeActive && (
+            <Banner tone="info">{projectOnlyHint}</Banner>
           )}
           <SettingsToggleRow
             title="Enable two-way sync"
             description={
-              isVaultScopeActive
-                ? 'Sync this vault’s linked calendars with the configured MCP server.'
-                : vaultOnlyHint
+              isProjectScopeActive
+                ? 'Sync this project’s linked calendars with the configured MCP server.'
+                : projectOnlyHint
             }
             ariaLabel="Enable two-way sync"
-            checked={isVaultScopeActive ? syncEnabled : false}
-            disabled={saving || !isVaultScopeActive}
+            checked={isProjectScopeActive ? syncEnabled : false}
+            disabled={saving || !isProjectScopeActive}
             onCheckedChange={(checked) => {
               setSyncEnabled(checked)
-              void writeVaultOnly('sync.enabled', checked)
+              void writeProjectOnly('sync.enabled', checked)
             }}
           />
 
@@ -641,7 +641,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
           <SettingsToggleRow
             title="Auto-push local changes"
-            description="Queue remote pushes immediately when you or Pi edit events in this vault."
+            description="Queue remote pushes immediately when you or Pi edit events in this project."
             ariaLabel="Auto-push local changes"
             checked={autoPushOnChange}
             disabled={saving}
@@ -696,7 +696,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
               variant="primary"
               size="sm"
               icon="refresh"
-              disabled={syncingNow || !isVaultScopeActive || !syncEnabled || !hasEnabledLinks}
+              disabled={syncingNow || !isProjectScopeActive || !syncEnabled || !hasEnabledLinks}
               onClick={() => void handleSyncNow()}
             >
               {syncingNow ? 'Syncing…' : 'Sync Now'}
@@ -768,8 +768,8 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
         <SettingsSection>
           <h4>Linked Calendars</h4>
-          {!isVaultScopeActive && (
-            <p className="cal-inline-hint">{vaultOnlyHint}</p>
+          {!isProjectScopeActive && (
+            <p className="cal-inline-hint">{projectOnlyHint}</p>
           )}
 
           <div className="cal-link-table">
@@ -799,7 +799,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                   </div>
                   <Select
                     aria-label={`Local calendar for ${remoteCal.name}`}
-                    disabled={!isVaultScopeActive}
+                    disabled={!isProjectScopeActive}
                     value={selectValue}
                     onChange={(e) => {
                       const val = e.target.value
@@ -833,7 +833,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                   </Select>
                   <Select
                     aria-label={`Sync direction for ${remoteCal.name}`}
-                    disabled={!isVaultScopeActive}
+                    disabled={!isProjectScopeActive}
                     value={existing?.direction ?? direction}
                     onChange={(e) =>
                       void upsertLinkedCalendar(remoteCal, {
@@ -849,7 +849,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                   <Button
                     variant={existing?.enabled ? 'primary' : 'secondary'}
                     size="sm"
-                    disabled={!isVaultScopeActive || saving}
+                    disabled={!isProjectScopeActive || saving}
                     onClick={() =>
                       void upsertLinkedCalendar(remoteCal, {
                         enabled: !(existing?.enabled === true)
@@ -886,7 +886,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                     </div>
                     <Select
                       aria-label={`Local calendar for ${item.remoteCalendarId}`}
-                      disabled={!isVaultScopeActive}
+                      disabled={!isProjectScopeActive}
                       value={item.localCalendarId}
                       onChange={(e) => {
                         const val = e.target.value
@@ -914,7 +914,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                     </Select>
                     <Select
                       aria-label={`Sync direction for ${item.remoteCalendarId}`}
-                      disabled={!isVaultScopeActive}
+                      disabled={!isProjectScopeActive}
                       value={item.direction ?? direction}
                       onChange={(e) =>
                         void upsertLinkedCalendar(remoteStub, {
@@ -931,7 +931,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                         <Button
                           variant="secondary"
                           size="sm"
-                          disabled={!isVaultScopeActive || saving}
+                          disabled={!isProjectScopeActive || saving}
                           onClick={() =>
                             void upsertLinkedCalendar(remoteStub, { enabled: true })
                           }
@@ -942,14 +942,14 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                       <Button
                         variant={item.enabled ? 'secondary' : 'ghost'}
                         size="sm"
-                        disabled={!isVaultScopeActive}
+                        disabled={!isProjectScopeActive}
                         onClick={() => {
                           const next = linkedCalendarsRef.current.filter(
                             (entry) => entry.remoteCalendarId !== item.remoteCalendarId
                           )
                           linkedCalendarsRef.current = next
                           setLinkedCalendars(next)
-                          void writeVaultOnly('sync.linkedCalendars', next)
+                          void writeProjectOnly('sync.linkedCalendars', next)
                         }}
                       >
                         Unlink

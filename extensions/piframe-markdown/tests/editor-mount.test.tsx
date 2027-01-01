@@ -119,7 +119,7 @@ function createMockFileContext(
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-markdown',
-    vaultPath: '/tmp/test-vault',
+    projectPath: '/tmp/test-project',
     filePath: 'notes/demo.md',
     ...(options.autoFocus !== undefined ? { autoFocus: options.autoFocus } : {}),
     externalChangeVersion: 0,
@@ -155,7 +155,7 @@ function createMockFileContext(
       }),
       writeText,
       writeBytes,
-      getAssetUrl: vi.fn(async (relPath: string) => `piframe-asset://vault/${relPath}`),
+      getAssetUrl: vi.fn(async (relPath: string) => `piframe-asset://project/${relPath}`),
       delete: deleteFile
     },
     settings: settings.api,
@@ -288,7 +288,7 @@ describe('piframe-markdown extension mount & settings tab', () => {
     expect(container.querySelector('.writing-math-block math')).not.toBeNull()
     expect(container.querySelector('.writing-preview table')).not.toBeNull()
     expect(container.querySelector('.writing-image img')?.getAttribute('src')).toBe(
-      'piframe-asset://vault/.assets/pic.png'
+      'piframe-asset://project/.assets/pic.png'
     )
 
     // Task checkbox toggles [ ] -> [x] and renders uniform custom SVG box (not Unicode glyphs)
@@ -396,7 +396,7 @@ describe('piframe-markdown extension mount & settings tab', () => {
       extensionId: 'piframe-markdown',
       tabId: 'markdown',
       tabKey: 'ext:piframe-markdown:markdown',
-      vaultPath: '/tmp/test-vault',
+      projectPath: '/tmp/test-project',
       projectTrusted: true,
       theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
       settings: settings.api,
@@ -411,10 +411,10 @@ describe('piframe-markdown extension mount & settings tab', () => {
     })
     await flushUi()
 
-    const vaultBtn = Array.from(container.querySelectorAll('.pf-settings-scope-switch button')).find((b) =>
-      b.textContent?.includes('This Vault')
+    const projectBtn = Array.from(container.querySelectorAll('.pf-settings-scope-switch button')).find((b) =>
+      b.textContent?.includes('This Project')
     ) as HTMLButtonElement
-    expect(vaultBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(projectBtn.getAttribute('aria-pressed')).toBe('true')
 
     const assetsInput = container.querySelector('input[aria-label="Assets folder path"]') as HTMLInputElement
     expect(assetsInput.value).toBe('.assets')

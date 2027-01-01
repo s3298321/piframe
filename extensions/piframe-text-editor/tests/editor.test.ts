@@ -122,7 +122,7 @@ function createMockContext(options: {
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-text-editor',
-    vaultPath: '/vault',
+    projectPath: '/project',
     filePath,
     ...(options.autoFocus !== undefined ? { autoFocus: options.autoFocus } : {}),
     externalChangeVersion: 0,

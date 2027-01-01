@@ -2,7 +2,7 @@
  * `piframe.main` backend entry for `piframe-email`.
  *
  * Registers all `email.*` RPC handlers backed by `EmailStore`,
- * `SyncStateStore`, and `EmailSyncEngine`, manages vault-scoped polling,
+ * `SyncStateStore`, and `EmailSyncEngine`, manages project-scoped polling,
  * and exposes `globalThis.__PIFRAME_EMAIL__` for the in-process Pi extension tools.
  *
  * Zero external runtime dependencies (`@piframe/navigation` is bundled into `dist/piframe/main.mjs`).
@@ -307,9 +307,9 @@ function buildNavigationPayload(rec: Record<string, unknown>): EmailNavigationPa
  * `email.*` RPC handlers, multi-account sync lifecycle, and `globalThis.__PIFRAME_EMAIL__`.
  */
 export function activate(ctx: PiframeMainContext): () => void {
-  const store = ctx.vaultPath ? new EmailStore(ctx.vaultPath) : null
-  const syncStateStore = ctx.vaultPath ? new SyncStateStore(ctx.vaultPath) : null
-  const inheritableScope = ctx.vaultPath ? 'effective' : 'user'
+  const store = ctx.projectPath ? new EmailStore(ctx.projectPath) : null
+  const syncStateStore = ctx.projectPath ? new SyncStateStore(ctx.projectPath) : null
+  const inheritableScope = ctx.projectPath ? 'effective' : 'user'
 
   let disposed = false
   let suppressSettingsChange = false
@@ -318,9 +318,9 @@ export function activate(ctx: PiframeMainContext): () => void {
   const readInheritable = (key: string): unknown => ctx.settings.get(key, inheritableScope)
 
   const readSyncSettings = (): EmailSyncSettings => {
-    // Strictly vault-scoped only: NEVER inherit sync.enabled or sync.accounts from Global.
-    const enabled = ctx.vaultPath ? ctx.settings.get('sync.enabled', 'project') === true : false
-    const accounts = ctx.vaultPath
+    // Strictly project-scoped only: NEVER inherit sync.enabled or sync.accounts from Global.
+    const enabled = ctx.projectPath ? ctx.settings.get('sync.enabled', 'project') === true : false
+    const accounts = ctx.projectPath
       ? normalizeAccountBindings(ctx.settings.get('sync.accounts', 'project'))
       : []
 
@@ -390,7 +390,7 @@ export function activate(ctx: PiframeMainContext): () => void {
 
   const requireStore = (): EmailStore => {
     if (!store) {
-      throw new Error('No vault is currently open.')
+      throw new Error('No project is currently open.')
     }
     return store
   }
@@ -456,7 +456,7 @@ export function activate(ctx: PiframeMainContext): () => void {
 
   const requireSyncEngine = (): EmailSyncEngine => {
     if (!syncEngine) {
-      throw new Error('No vault is currently open.')
+      throw new Error('No project is currently open.')
     }
     return syncEngine
   }
@@ -527,7 +527,7 @@ export function activate(ctx: PiframeMainContext): () => void {
   }
 
   const bridge: EmailGlobalBridge = {
-    vaultPath: ctx.vaultPath,
+    projectPath: ctx.projectPath,
     getActiveContext: () => (activeContext ? { ...activeContext } : null),
     listAccounts: () => listAccountsWithStatus(),
     notifyChanged: () => emitChanged('local'),
@@ -547,7 +547,7 @@ export function activate(ctx: PiframeMainContext): () => void {
   }
   globalThis.__PIFRAME_EMAIL__ = bridge
 
-  // Start background polling strictly when vault-scoped sync is enabled.
+  // Start background polling strictly when project-scoped sync is enabled.
   const initialConfig = readSyncSettings()
   if (
     syncEngine &&
@@ -725,7 +725,7 @@ export function activate(ctx: PiframeMainContext): () => void {
         activeStore.getThread(activeContext.selectedThreadId, id).length > 0
     )
 
-    if (ctx.vaultPath) {
+    if (ctx.projectPath) {
       const currentBindings = normalizeAccountBindings(
         ctx.settings.get('sync.accounts', 'project')
       )
@@ -1068,7 +1068,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const rec = optionalObject(params)
     const payload = buildNavigationPayload(rec)
     return await navigateWorkspace(
-      ctx.vaultPath ? { cwd: ctx.vaultPath } : undefined,
+      ctx.projectPath ? { cwd: ctx.projectPath } : undefined,
       {
         extensionId: EXTENSION_ID,
         workspaceId: 'email',
@@ -1118,7 +1118,7 @@ export function activate(ctx: PiframeMainContext): () => void {
 
   ctx.registerRpc('email.clearSyncLogs', () => {
     if (!syncStateStore) return { ok: true }
-    // Keep untouched vaults clean: only write sync-state.json if logs already exist.
+    // Keep untouched projects clean: only write sync-state.json if logs already exist.
     const current = syncStateStore.read()
     if (current.log.length > 0) {
       syncStateStore.mutate((state) => {

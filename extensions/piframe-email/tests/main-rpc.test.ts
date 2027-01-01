@@ -29,7 +29,7 @@ import { activate } from '../src/main/index'
 const tmpDirs: string[] = []
 const disposers: Array<() => void> = []
 
-function makeTempVault(): string {
+function makeTempProject(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'piframe-email-mainrpc-'))
   tmpDirs.push(dir)
   return dir
@@ -139,13 +139,13 @@ function createMockMcp(overrides?: {
 }
 
 function createHarness(options?: {
-  vaultPath?: string | null
+  projectPath?: string | null
   userSettings?: Record<string, unknown>
   projectSettings?: Record<string, unknown>
   mcp?: ExtensionBackendMcpApi
   onEmit?: (event: string, payload?: unknown) => void
 }) {
-  const vaultPath = options?.vaultPath === undefined ? makeTempVault() : options.vaultPath
+  const projectPath = options?.projectPath === undefined ? makeTempProject() : options.projectPath
   const rpcs = new Map<string, BackendRpcHandler>()
   const events: Array<{ event: string; payload?: unknown }> = []
   const resumeListeners = new Set<() => void>()
@@ -157,7 +157,7 @@ function createHarness(options?: {
   const ctx: PiframeMainContext = {
     extensionId: EXTENSION_ID,
     extensionDir: path.resolve(import.meta.dirname, '..'),
-    vaultPath,
+    projectPath,
     registerRpc(method, handler) {
       rpcs.set(method, handler)
     },
@@ -202,7 +202,7 @@ function createHarness(options?: {
   }
 
   return {
-    vaultPath,
+    projectPath,
     rpcs,
     events,
     settings: mockSettings,
@@ -266,7 +266,7 @@ describe('piframe-email main RPC backend', () => {
 
     const bridge = (globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__
     expect(bridge).toBeDefined()
-    expect(bridge?.vaultPath).toBe(h.vaultPath)
+    expect(bridge?.projectPath).toBe(h.projectPath)
     expect(typeof bridge?.getActiveContext).toBe('function')
     expect(typeof bridge?.listAccounts).toBe('function')
     expect(typeof bridge?.notifyChanged).toBe('function')
@@ -436,7 +436,7 @@ describe('piframe-email main RPC backend', () => {
     expect(h.events.some((e) => e.event === EVENT_EMAIL_CHANGED)).toBe(true)
   })
 
-  it('removeAccount updates vault-only sync.accounts, purges messages, discards drafts, clears sync state, and emits events', async () => {
+  it('removeAccount updates project-only sync.accounts, purges messages, discards drafts, clears sync state, and emits events', async () => {
     const h = createHarness({
       projectSettings: {
         'sync.enabled': true,
@@ -458,8 +458,8 @@ describe('piframe-email main RPC backend', () => {
       }
     })
 
-    const store = new EmailStore(h.vaultPath!)
-    const syncState = new SyncStateStore(h.vaultPath!)
+    const store = new EmailStore(h.projectPath!)
+    const syncState = new SyncStateStore(h.projectPath!)
     store.createAccount({ id: 'acc_a', name: 'Work Gmail', email: 'work@example.com' })
     store.createAccount({ id: 'acc_b', name: 'Personal Outlook', email: 'me@outlook.com' })
     store.upsertRemoteMessage('acc_a', {
@@ -582,8 +582,8 @@ describe('piframe-email main RPC backend', () => {
       }
     })
 
-    store = new EmailStore(h.vaultPath!)
-    syncState = new SyncStateStore(h.vaultPath!)
+    store = new EmailStore(h.projectPath!)
+    syncState = new SyncStateStore(h.projectPath!)
     store.createAccount({ id: 'acc_a', name: 'Work Gmail', email: 'work@example.com' })
     store.upsertRemoteMessage('acc_a', {
       remoteId: 'rm_purge',
@@ -667,7 +667,7 @@ describe('piframe-email main RPC backend', () => {
       }
     })
 
-    const store = new EmailStore(h.vaultPath!)
+    const store = new EmailStore(h.projectPath!)
     const msgA = store.upsertRemoteMessage('acc_a', {
       remoteId: 'rm_a',
       remoteThreadId: 'rt_a',
@@ -824,10 +824,10 @@ describe('piframe-email main RPC backend', () => {
     expect(authProbe.authLayer).toBe('toolkit')
     expect(authProbe.connectUrl).toBe('https://composio.dev/connect/outlook')
 
-    // Probing must never auto-save settings or create vault files.
+    // Probing must never auto-save settings or create project files.
     expect(h.settings.projectMap.size).toBe(0)
     expect(h.settings.userMap.size).toBe(0)
-    expect(fs.existsSync(path.join(h.vaultPath!, '.piframe', 'extension-data', 'piframe-email'))).toBe(
+    expect(fs.existsSync(path.join(h.projectPath!, '.piframe', 'extension-data', 'piframe-email'))).toBe(
       false
     )
   })
@@ -836,8 +836,8 @@ describe('piframe-email main RPC backend', () => {
     const h = createHarness()
     const navigateWorkspace = vi.fn(async () => ({ ok: true, state: { opened: true } }))
     ;(globalThis as { __PIFRAME__?: unknown }).__PIFRAME__ = {
-      apiVersion: 1,
-      getVaultPath: () => h.vaultPath,
+      apiVersion: 2,
+      getProjectPath: () => h.projectPath,
       navigation: {
         listWorkspaces: () => [],
         getActiveWorkspace: () => null,

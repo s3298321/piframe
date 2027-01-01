@@ -24,7 +24,7 @@ import {
 } from '@piframe/ui/react'
 
 export interface CodemodeSettingsTabProps {
-  vaultPath: string | null
+  projectPath: string | null
   envInfo: PiEnvironmentInfo | null
   builtinExtensions: PiBuiltinExtensionStatus[]
   busy: boolean
@@ -34,7 +34,7 @@ export interface CodemodeSettingsTabProps {
 }
 
 export default function CodemodeSettingsTab({
-  vaultPath,
+  projectPath,
   envInfo,
   builtinExtensions,
   busy: parentBusy,
@@ -42,7 +42,7 @@ export default function CodemodeSettingsTab({
   onJumpToTab,
   onPiStateChanged
 }: CodemodeSettingsTabProps): JSX.Element {
-  const [scope, setScope] = useState<PiPackageScope>(() => (vaultPath ? 'project' : 'user'))
+  const [scope, setScope] = useState<PiPackageScope>(() => (projectPath ? 'project' : 'user'))
   const [state, setState] = useState<PiCodemodeSettingsState | null>(null)
   const [budgetDraft, setBudgetDraft] = useState('')
   const [loading, setLoading] = useState(true)
@@ -50,22 +50,22 @@ export default function CodemodeSettingsTab({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const activeScope: PiPackageScope = vaultPath ? scope : 'user'
+  const activeScope: PiPackageScope = projectPath ? scope : 'user'
   const isBusy = parentBusy || localBusy
   const trustState = envInfo?.trust.state ?? 'not_needed'
-  const vaultBlockedByTrust =
+  const projectBlockedByTrust =
     activeScope === 'project' &&
-    Boolean(vaultPath) &&
+    Boolean(projectPath) &&
     (trustState === 'pending' || trustState === 'denied')
 
   const codemodeBuiltin = builtinExtensions.find((b) => b.id === 'codemode')
   const toolSearchBuiltin = builtinExtensions.find((b) => b.id === 'tool-search')
 
   useEffect(() => {
-    if (!vaultPath && scope === 'project') {
+    if (!projectPath && scope === 'project') {
       setScope('user')
     }
-  }, [vaultPath, scope])
+  }, [projectPath, scope])
 
   const loadSettings = useCallback(async (): Promise<void> => {
     if (typeof window.piframe?.pi?.getCodemodeSettings !== 'function') {
@@ -85,7 +85,7 @@ export default function CodemodeSettingsTab({
 
   useEffect(() => {
     void loadSettings()
-  }, [loadSettings, vaultPath, envInfo?.trust.state])
+  }, [loadSettings, projectPath, envInfo?.trust.state])
 
   useEffect(() => {
     if (!state) return
@@ -116,7 +116,7 @@ export default function CodemodeSettingsTab({
       await applyPatch(
         { inlineBudget: null },
         activeScope === 'project'
-          ? 'Reset vault inline budget to inherit global.'
+          ? 'Reset project inline budget to inherit global.'
           : 'Reset inline budget to default (0).'
       )
       return
@@ -147,7 +147,7 @@ export default function CodemodeSettingsTab({
           </>
         }
         actions={
-          vaultPath ? (
+          projectPath ? (
             <SettingsScopeSwitch
               value={activeScope}
               onChange={setScope}
@@ -157,7 +157,7 @@ export default function CodemodeSettingsTab({
         }
       />
 
-      {vaultBlockedByTrust && (
+      {projectBlockedByTrust && (
         <Banner
           tone="err"
           actions={
@@ -171,7 +171,7 @@ export default function CodemodeSettingsTab({
             </Button>
           }
         >
-          Vault is not trusted — trust it to read or edit .pi/settings.json
+          Project is not trusted — trust it to read or edit .pi/settings.json
         </Banner>
       )}
 
@@ -220,7 +220,7 @@ export default function CodemodeSettingsTab({
               <Select
                 autoWidth
                 aria-label="Codemode mode"
-                disabled={isBusy || vaultBlockedByTrust}
+                disabled={isBusy || projectBlockedByTrust}
                 value={
                   activeScope === 'project'
                     ? (scoped.mode ?? 'inherit')
@@ -229,7 +229,7 @@ export default function CodemodeSettingsTab({
                 onChange={(e) => {
                   const next = e.target.value as 'inherit' | PiCodemodeMode
                   if (next === 'inherit') {
-                    void applyPatch({ mode: null }, 'Reset vault codemode.mode to inherit global.')
+                    void applyPatch({ mode: null }, 'Reset project codemode.mode to inherit global.')
                   } else {
                     void applyPatch(
                       { mode: activeScope === 'user' && next === 'on' ? null : next },
@@ -280,14 +280,14 @@ export default function CodemodeSettingsTab({
                   style={{ width: '96px' }}
                   placeholder={activeScope === 'project' ? `${globalBudget}` : '0'}
                   value={budgetDraft}
-                  disabled={isBusy || vaultBlockedByTrust}
+                  disabled={isBusy || projectBlockedByTrust}
                   onChange={(e) => setBudgetDraft(e.target.value)}
                 />
                 <Button
                   type="submit"
                   icon="save"
                   variant="secondary"
-                  disabled={isBusy || vaultBlockedByTrust}
+                  disabled={isBusy || projectBlockedByTrust}
                 >
                   Save
                 </Button>
@@ -340,8 +340,8 @@ export default function CodemodeSettingsTab({
                 ) : (
                   <Select
                     autoWidth
-                    aria-label="Vault codemode startup"
-                    disabled={isBusy || vaultBlockedByTrust}
+                    aria-label="Project codemode startup"
+                    disabled={isBusy || projectBlockedByTrust}
                     value={
                       scoped.defaultActiveCodemode === null
                         ? 'inherit'
@@ -355,7 +355,7 @@ export default function CodemodeSettingsTab({
                         {
                           defaultActiveCodemode: opt === 'inherit' ? null : opt === 'enabled'
                         },
-                        `Updated vault codemode startup activation (${opt}).`
+                        `Updated project codemode startup activation (${opt}).`
                       )
                     }}
                   >
@@ -405,8 +405,8 @@ export default function CodemodeSettingsTab({
                 ) : (
                   <Select
                     autoWidth
-                    aria-label="Vault tool_search startup"
-                    disabled={isBusy || vaultBlockedByTrust}
+                    aria-label="Project tool_search startup"
+                    disabled={isBusy || projectBlockedByTrust}
                     value={
                       scoped.defaultActiveToolSearch === null
                         ? 'inherit'
@@ -420,7 +420,7 @@ export default function CodemodeSettingsTab({
                         {
                           defaultActiveToolSearch: opt === 'inherit' ? null : opt === 'enabled'
                         },
-                        `Updated vault tool_search startup activation (${opt}).`
+                        `Updated project tool_search startup activation (${opt}).`
                       )
                     }}
                   >

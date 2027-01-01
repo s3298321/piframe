@@ -5,20 +5,22 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createActivityLogTools,
   createActivityLogger,
+  defaultResolveProjectPath,
   makeActivityLogEntry,
   resolveContainedLogPath,
   snippetForSummary
 } from '../src/index'
 
 describe('@piframe/activity-log', () => {
-  let vaultDir: string
+  let projectDir: string
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-activity-log-'))
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-activity-log-'))
   })
 
   afterEach(() => {
-    rmSync(vaultDir, { recursive: true, force: true })
+    delete (globalThis as { __PIFRAME__?: unknown }).__PIFRAME__
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('appends, reads, searches, and summarizes JSONL entries while ignoring malformed lines', () => {
@@ -27,7 +29,7 @@ describe('@piframe/activity-log', () => {
       seedEntityTypes: ['item', 'note']
     })
 
-    logger.append(vaultDir, [
+    logger.append(projectDir, [
       makeActivityLogEntry({
         timestamp: '2026-12-20T10:00:00.000Z',
         actor: 'user',
@@ -51,17 +53,17 @@ describe('@piframe/activity-log', () => {
     ])
 
     // Append a malformed line to confirm resilient parsing
-    writeFileSync(logger.resolvePath(vaultDir), '{"broken\n', { flag: 'a' })
+    writeFileSync(logger.resolvePath(projectDir), '{"broken\n', { flag: 'a' })
 
-    const entries = logger.read(vaultDir)
+    const entries = logger.read(projectDir)
     expect(entries).toHaveLength(2)
 
-    const searched = logger.search(vaultDir, { actor: 'agent', compact: true })
+    const searched = logger.search(projectDir, { actor: 'agent', compact: true })
     expect(searched.totalMatched).toBe(1)
     expect(searched.entries[0]!.entityTitle).toBe('Alpha v2')
     expect('changes' in searched.entries[0]!).toBe(false)
 
-    const summary = logger.summarize(vaultDir)
+    const summary = logger.summarize(projectDir)
     expect(summary.totalEntries).toBe(2)
     expect(summary.byActor).toEqual({ user: 1, agent: 1 })
     expect(summary.byAction).toEqual({ created: 1, updated: 1 })
@@ -73,11 +75,11 @@ describe('@piframe/activity-log', () => {
   it('rejects symlinked storage roots and escaping log files', () => {
     const outsideDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-outside-'))
     try {
-      const parent = path.join(vaultDir, '.pi', 'piframe-extension-data')
+      const parent = path.join(projectDir, '.pi', 'piframe-extension-data')
       mkdirSync(parent, { recursive: true })
       symlinkSync(outsideDir, path.join(parent, 'test-ext'))
       expect(() =>
-        resolveContainedLogPath(vaultDir, '.pi/piframe-extension-data/test-ext')
+        resolveContainedLogPath(projectDir, '.pi/piframe-extension-data/test-ext')
       ).toThrow(/symlink/i)
     } finally {
       rmSync(outsideDir, { recursive: true, force: true })
@@ -87,7 +89,7 @@ describe('@piframe/activity-log', () => {
   it('creates standardized Pi log search and summary tools with validation and filtering', async () => {
     const relRoot = '.pi/piframe-extension-data/demo-ext'
     const logger = createActivityLogger<'imported' | 'completed', 'course' | 'lesson'>({ relRoot })
-    logger.log(vaultDir, {
+    logger.log(projectDir, {
       timestamp: '2026-12-22T09:00:00.000Z',
       actor: 'user',
       action: 'imported',
@@ -96,7 +98,7 @@ describe('@piframe/activity-log', () => {
       entityTitle: 'Systems 101',
       summary: 'Imported course Systems 101'
     })
-    logger.log(vaultDir, {
+    logger.log(projectDir, {
       timestamp: '2026-12-23T11:00:00.000Z',
       actor: 'agent',
       action: 'completed',
@@ -105,6 +107,12 @@ describe('@piframe/activity-log', () => {
       entityTitle: 'Memory Layout',
       summary: 'Completed lesson Memory Layout'
     })
+
+    ;(globalThis as { __PIFRAME__?: { getProjectPath?: () => string | null } }).__PIFRAME__ = {
+      getProjectPath: () => projectDir
+    }
+    expect(defaultResolveProjectPath({ cwd: projectDir })).toBe(projectDir)
+    expect(defaultResolveProjectPath(undefined)).toBe(projectDir)
 
     const [searchTool, summaryTool] = createActivityLogTools({
       toolPrefix: 'demo',
@@ -123,7 +131,7 @@ describe('@piframe/activity-log', () => {
       { query: 'Memory', since: '2026-12-23', until: '2026-12-23' },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(res.isError).toBeFalsy()
     expect((res.details as { totalMatched: number }).totalMatched).toBe(1)
@@ -133,16 +141,32 @@ describe('@piframe/activity-log', () => {
       { action: 'bogus' },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(badAction.isError).toBe(true)
 
-    const sumRes = await summaryTool.execute('call-3', {}, undefined, undefined, { cwd: vaultDir })
+    const sumRes = await summaryTool.execute('call-3', {}, undefined, undefined, { cwd: projectDir })
     expect(sumRes.isError).toBeFalsy()
     expect((sumRes.details as { byActor: { user: number; agent: number } }).byActor).toEqual({
       user: 1,
       agent: 1
     })
+
+    const [missingSearch, missingSummary] = createActivityLogTools({
+      toolPrefix: 'demo',
+      extensionLabel: 'Demo',
+      relRoot,
+      actions: ['imported', 'completed'] as const,
+      entityTypes: ['course', 'lesson'] as const,
+      resolveProject: () => null
+    })
+    const noProjectSearch = await missingSearch.execute('call-4', {}, undefined, undefined, {})
+    expect(noProjectSearch.isError).toBe(true)
+    expect(noProjectSearch.content[0]?.text).toBe('No active project found.')
+
+    const noProjectSummary = await missingSummary.execute('call-5', {}, undefined, undefined, {})
+    expect(noProjectSummary.isError).toBe(true)
+    expect(noProjectSummary.content[0]?.text).toBe('No active project found.')
 
     expect(snippetForSummary('  hello   world  ', 8)).toBe('hello w…')
   })

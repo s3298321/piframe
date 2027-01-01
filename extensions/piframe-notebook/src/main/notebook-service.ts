@@ -2,7 +2,7 @@
  * NotebookService: manages existing Python environment discovery/validation/selection,
  * per-notebook persistent Python kernels, sequential cell execution queues, and cleanup.
  *
- * Strictly validates all notebook `relPath` paths inside `vaultPath` and NEVER downloads
+ * Strictly validates all notebook `relPath` paths inside `projectPath` and NEVER downloads
  * or bundles Python.
  */
 
@@ -24,14 +24,14 @@ import {
   type DiscoverPythonOptions,
   validatePythonInterpreter
 } from './python-env'
-import { normalizeRelPath, resolveVaultPath } from './vault-paths'
+import { normalizeRelPath, resolveProjectPath } from './project-paths'
 
 export interface NotebookServiceOptions {
-  vaultPath: string | null
+  projectPath: string | null
   workerPath: string
   settings?: NotebookSettingsPort
   onEvent?: (event: NotebookRunEvent) => void
-  discoverOptions?: Omit<DiscoverPythonOptions, 'vaultPath' | 'customEnvs'>
+  discoverOptions?: Omit<DiscoverPythonOptions, 'projectPath' | 'customEnvs'>
 }
 
 interface QueuedCell {
@@ -54,40 +54,40 @@ interface NotebookSession {
 }
 
 export class NotebookService {
-  private readonly vaultPath: string | null
+  private readonly projectPath: string | null
   private readonly workerPath: string
   private readonly store: NotebookEnvStore | null
   private readonly onEvent: (event: NotebookRunEvent) => void
-  private readonly discoverOptions?: Omit<DiscoverPythonOptions, 'vaultPath' | 'customEnvs'>
+  private readonly discoverOptions?: Omit<DiscoverPythonOptions, 'projectPath' | 'customEnvs'>
   private readonly sessions = new Map<string, NotebookSession>()
 
   constructor(options: NotebookServiceOptions) {
-    this.vaultPath = options.vaultPath
+    this.projectPath = options.projectPath
     this.workerPath = options.workerPath
-    this.store = options.vaultPath ? new NotebookEnvStore(options.vaultPath, options.settings) : null
+    this.store = options.projectPath ? new NotebookEnvStore(options.projectPath, options.settings) : null
     this.onEvent = options.onEvent ?? (() => {})
     this.discoverOptions = options.discoverOptions
   }
 
-  private requireVaultPath(): string {
-    if (!this.vaultPath) {
-      throw new Error('No active vault is open.')
+  private requireProjectPath(): string {
+    if (!this.projectPath) {
+      throw new Error('No active project is open.')
     }
-    return this.vaultPath
+    return this.projectPath
   }
 
   private requireStore(): NotebookEnvStore {
     if (!this.store) {
-      throw new Error('No active vault is open.')
+      throw new Error('No active project is open.')
     }
     return this.store
   }
 
-  /** Validates `relPath` strictly inside `vaultPath` and returns normalized POSIX relPath + absPath. */
+  /** Validates `relPath` strictly inside `projectPath` and returns normalized POSIX relPath + absPath. */
   private resolveNotebook(relPath: string): { relPath: string; absPath: string } {
-    const vaultPath = this.requireVaultPath()
+    const projectPath = this.requireProjectPath()
     const normalized = normalizeRelPath(relPath)
-    const absPath = resolveVaultPath(vaultPath, normalized)
+    const absPath = resolveProjectPath(projectPath, normalized)
     return { relPath: normalized, absPath }
   }
 
@@ -115,13 +115,13 @@ export class NotebookService {
   /** Discovers existing Python 3 interpreters on the machine plus saved custom interpreters. */
   async discoverEnvironments(): Promise<NotebookEnvDiscoveryResult> {
     const customEnvs = this.store?.listCustomEnvs() ?? []
-    const vaultDefaultPath = this.store?.getVaultDefault() ?? null
+    const projectDefaultPath = this.store?.getProjectDefault() ?? null
     const environments = await discoverPythonEnvironments({
       ...this.discoverOptions,
-      vaultPath: this.vaultPath,
+      projectPath: this.projectPath,
       customEnvs
     })
-    return { environments, vaultDefaultPath }
+    return { environments, projectDefaultPath }
   }
 
   /** Validates a user-provided path to an existing Python executable or venv directory. */
@@ -129,17 +129,17 @@ export class NotebookService {
     return validatePythonInterpreter(pythonPath, {
       labelHint: label,
       isCustom: true,
-      vaultPath: this.vaultPath
+      projectPath: this.projectPath
     })
   }
 
-  /** Validates and persists a custom existing Python interpreter in `<vault>/.piframe/extension-settings/piframe-notebook.json`. */
+  /** Validates and persists a custom existing Python interpreter in `<project>/.piframe/extension-settings/piframe-notebook.json`. */
   async addCustomEnvironment(pythonPath: string, label?: string): Promise<PythonEnvironment> {
     const store = this.requireStore()
     const env = await validatePythonInterpreter(pythonPath, {
       labelHint: label,
       isCustom: true,
-      vaultPath: this.vaultPath
+      projectPath: this.projectPath
     })
     if (env.status !== 'ready') {
       throw new Error(env.statusMessage ?? `Invalid Python interpreter: ${pythonPath}`)
@@ -162,14 +162,14 @@ export class NotebookService {
     const { relPath: normalized } = this.resolveNotebook(relPath)
     const store = this.requireStore()
     const selected = store.getNotebookPython(normalized)
-    const vaultDefaultPath = store.getVaultDefault()
+    const projectDefaultPath = store.getProjectDefault()
 
     if (!selected.pythonPath) {
       return {
         pythonPath: null,
         source: 'none',
         environment: null,
-        vaultDefaultPath
+        projectDefaultPath
       }
     }
 
@@ -177,7 +177,7 @@ export class NotebookService {
     const environment = await validatePythonInterpreter(selected.pythonPath, {
       labelHint: custom?.label,
       isCustom: Boolean(custom),
-      vaultPath: this.vaultPath
+      projectPath: this.projectPath
     })
 
     const session = this.sessions.get(normalized)
@@ -189,15 +189,15 @@ export class NotebookService {
       pythonPath: selected.pythonPath,
       source: selected.source,
       environment,
-      vaultDefaultPath
+      projectDefaultPath
     }
   }
 
-  /** Selects and persists an existing Python interpreter for a notebook (and optionally vault default). */
+  /** Selects and persists an existing Python interpreter for a notebook (and optionally project default). */
   async selectNotebookEnvironment(
     relPath: string,
     pythonPath: string | null,
-    setAsVaultDefault = false
+    setAsProjectDefault = false
   ): Promise<{ environment: PythonEnvironment | null; status: NotebookKernelStatus }> {
     const { relPath: normalized } = this.resolveNotebook(relPath)
     const store = this.requireStore()
@@ -209,7 +209,7 @@ export class NotebookService {
       session.envInfo = null
       session.executionCount = 0
       session.error = undefined
-      store.setNotebookPython(normalized, null, setAsVaultDefault)
+      store.setNotebookPython(normalized, null, setAsProjectDefault)
       const status = this.snapshotStatus(session)
       this.emit({ kind: 'status', notebookPath: normalized, status })
       return { environment: null, status }
@@ -219,7 +219,7 @@ export class NotebookService {
     const env = await validatePythonInterpreter(pythonPath, {
       labelHint: custom?.label,
       isCustom: Boolean(custom),
-      vaultPath: this.vaultPath
+      projectPath: this.projectPath
     })
     if (env.status !== 'ready') {
       throw new Error(env.statusMessage ?? `Python interpreter is not ready: ${pythonPath}`)
@@ -234,7 +234,7 @@ export class NotebookService {
     session.pythonPath = env.pythonPath
     session.envInfo = env
     session.error = undefined
-    store.setNotebookPython(normalized, env.pythonPath, setAsVaultDefault)
+    store.setNotebookPython(normalized, env.pythonPath, setAsProjectDefault)
 
     const status = this.snapshotStatus(session)
     this.emit({ kind: 'status', notebookPath: normalized, status })
@@ -346,7 +346,7 @@ export class NotebookService {
     const env = await validatePythonInterpreter(session.pythonPath, {
       labelHint: custom?.label,
       isCustom: Boolean(custom),
-      vaultPath: this.vaultPath
+      projectPath: this.projectPath
     })
     session.envInfo = env
     if (env.status !== 'ready') {
@@ -372,7 +372,7 @@ export class NotebookService {
 
     const { absPath } = this.resolveNotebook(session.notebookPath)
     const notebookDir = path.dirname(absPath)
-    const cwd = existsSync(notebookDir) ? notebookDir : this.requireVaultPath()
+    const cwd = existsSync(notebookDir) ? notebookDir : this.requireProjectPath()
 
     session.state = 'starting'
     session.error = undefined

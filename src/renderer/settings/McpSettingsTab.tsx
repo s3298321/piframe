@@ -263,7 +263,7 @@ interface ActiveMcpOAuthUi {
 }
 
 export interface McpSettingsTabProps {
-  vaultPath: string | null
+  projectPath: string | null
   envInfo: PiEnvironmentInfo | null
   providers: PiProviderInfo[]
   busy: boolean
@@ -273,7 +273,7 @@ export interface McpSettingsTabProps {
 }
 
 export default function McpSettingsTab({
-  vaultPath,
+  projectPath,
   envInfo,
   providers,
   busy: parentBusy,
@@ -281,7 +281,7 @@ export default function McpSettingsTab({
   onJumpToTab,
   onPiStateChanged
 }: McpSettingsTabProps): JSX.Element {
-  const [scope, setScope] = useState<PiPackageScope>(() => (vaultPath ? 'project' : 'user'))
+  const [scope, setScope] = useState<PiPackageScope>(() => (projectPath ? 'project' : 'user'))
   const [state, setState] = useState<PiMcpState | null>(null)
   const [loading, setLoading] = useState(true)
   const [localBusy, setLocalBusy] = useState(false)
@@ -293,19 +293,19 @@ export default function McpSettingsTab({
   const [activeOAuth, setActiveOAuth] = useState<ActiveMcpOAuthUi | null>(null)
   const [redirectUrlInput, setRedirectUrlInput] = useState('')
 
-  const activeScope: PiPackageScope = vaultPath ? scope : 'user'
+  const activeScope: PiPackageScope = projectPath ? scope : 'user'
   const isBusy = parentBusy || localBusy
   const trustState = envInfo?.trust.state ?? 'not_needed'
-  const vaultBlockedByTrust =
+  const projectBlockedByTrust =
     activeScope === 'project' &&
-    Boolean(vaultPath) &&
+    Boolean(projectPath) &&
     (trustState === 'pending' || trustState === 'denied')
 
   useEffect(() => {
-    if (!vaultPath && scope === 'project') {
+    if (!projectPath && scope === 'project') {
       setScope('user')
     }
-  }, [vaultPath, scope])
+  }, [projectPath, scope])
 
   const loadStaticState = useCallback(async (): Promise<void> => {
     if (typeof window.piframe?.pi?.getMcpState !== 'function') {
@@ -323,10 +323,10 @@ export default function McpSettingsTab({
     }
   }, [])
 
-  // Strictly static load on mount / vault or trust change (never auto-probes servers).
+  // Strictly static load on mount / project or trust change (never auto-probes servers).
   useEffect(() => {
     void loadStaticState()
-  }, [loadStaticState, vaultPath, envInfo?.trust.state])
+  }, [loadStaticState, projectPath, envInfo?.trust.state])
 
   // Close any in-flight probes when leaving the MCP tab.
   useEffect(() => {
@@ -386,7 +386,7 @@ export default function McpSettingsTab({
     if (activeScope === 'user') {
       return all.filter((s) => s.scope === 'global')
     }
-    // In This Vault view: show vault-defined servers first, then global servers (which can be overridden per-vault).
+    // In This Project view: show project-defined servers first, then global servers (which can be overridden per-project).
     return [...all].sort((a, b) => {
       if (a.scope !== b.scope) return a.scope === 'project' ? -1 : 1
       return a.name.localeCompare(b.name)
@@ -443,7 +443,7 @@ export default function McpSettingsTab({
       setState(next)
       setNotice(
         targetScope === 'project' && server.scope === 'global'
-          ? `Removed vault override for "${server.name}".`
+          ? `Removed project override for "${server.name}".`
           : `Removed MCP server "${server.name}".`
       )
       onPiStateChanged?.()
@@ -588,7 +588,7 @@ export default function McpSettingsTab({
           </>
         }
         actions={
-          vaultPath ? (
+          projectPath ? (
             <SettingsScopeSwitch
               value={activeScope}
               ariaLabel="MCP scope"
@@ -601,7 +601,7 @@ export default function McpSettingsTab({
         }
       />
 
-      {vaultBlockedByTrust && (
+      {projectBlockedByTrust && (
         <Banner
           tone="err"
           actions={
@@ -615,7 +615,7 @@ export default function McpSettingsTab({
             </Button>
           }
         >
-          Vault is not trusted — trust it to read or edit .pi/mcp.json
+          Project is not trusted — trust it to read or edit .pi/mcp.json
         </Banner>
       )}
 
@@ -671,8 +671,8 @@ export default function McpSettingsTab({
           ) : (
             <select
               className="settings-override-select"
-              aria-label="Vault autoEnableCodemode"
-              disabled={isBusy || vaultBlockedByTrust}
+              aria-label="Project autoEnableCodemode"
+              disabled={isBusy || projectBlockedByTrust}
               value={
                 autoEnableProject === undefined
                   ? 'inherit'
@@ -708,7 +708,7 @@ export default function McpSettingsTab({
           </ActionButton>
           <ActionButton
             icon="plus"
-            disabled={isBusy || vaultBlockedByTrust}
+            disabled={isBusy || projectBlockedByTrust}
             onClick={() => setDraft(createEmptyDraft(activeScope))}
           >
             Add server
@@ -770,7 +770,7 @@ export default function McpSettingsTab({
                   <span>Working directory (optional)</span>
                   <input
                     type="text"
-                    placeholder="Relative to vault or absolute path"
+                    placeholder="Relative to project or absolute path"
                     value={draft.cwd}
                     onChange={(e) => setDraft({ ...draft, cwd: e.target.value })}
                   />
@@ -1195,7 +1195,7 @@ export default function McpSettingsTab({
         <div className="settings-card-list">
           {visibleServers.map((server) => {
             const status = statusLabelFor(server)
-            const isVaultOverrideContext = activeScope === 'project' && server.scope === 'global'
+            const isProjectOverrideContext = activeScope === 'project' && server.scope === 'global'
             const toolsOpen = expandedToolsServer === server.name
             const oauthRunning = activeOAuth?.serverName === server.name
 
@@ -1223,9 +1223,9 @@ export default function McpSettingsTab({
                       </Badge>
                       <Badge mono>
                         {server.overridePath
-                          ? 'Global · Vault override'
+                          ? 'Global · Project override'
                           : server.scope === 'project'
-                            ? 'This Vault'
+                            ? 'This Project'
                             : 'Global'}
                       </Badge>
                     </div>
@@ -1240,12 +1240,12 @@ export default function McpSettingsTab({
                   <Switch
                     checked={server.enabled}
                     aria-label={`${server.enabled ? 'Disable' : 'Enable'} MCP server ${server.name}`}
-                    disabled={isBusy || (activeScope === 'project' && vaultBlockedByTrust)}
+                    disabled={isBusy || (activeScope === 'project' && projectBlockedByTrust)}
                     onCheckedChange={(checked) =>
                       void handlePatchServer(
                         server,
                         { enabled: checked },
-                        isVaultOverrideContext
+                        isProjectOverrideContext
                       )
                     }
                   />
@@ -1257,12 +1257,12 @@ export default function McpSettingsTab({
                     <select
                       aria-label={`Exposure for ${server.name}`}
                       value={server.exposure}
-                      disabled={isBusy || (activeScope === 'project' && vaultBlockedByTrust)}
+                      disabled={isBusy || (activeScope === 'project' && projectBlockedByTrust)}
                       onChange={(e) =>
                         void handlePatchServer(
                           server,
                           { exposure: e.target.value as PiMcpExposure },
-                          isVaultOverrideContext
+                          isProjectOverrideContext
                         )
                       }
                     >
@@ -1318,31 +1318,31 @@ export default function McpSettingsTab({
                       </ActionButton>
                     )}
 
-                    {!isVaultOverrideContext && (
+                    {!isProjectOverrideContext && (
                       <ActionButton
                         icon="edit"
                         className="ghost"
-                        disabled={isBusy || (activeScope === 'project' && vaultBlockedByTrust)}
+                        disabled={isBusy || (activeScope === 'project' && projectBlockedByTrust)}
                         onClick={() => setDraft(draftFromServer(server))}
                       >
                         Edit
                       </ActionButton>
                     )}
 
-                    {isVaultOverrideContext && server.overridePath ? (
+                    {isProjectOverrideContext && server.overridePath ? (
                       <ActionButton
                         icon="reset"
                         className="ghost"
-                        disabled={isBusy || vaultBlockedByTrust}
+                        disabled={isBusy || projectBlockedByTrust}
                         onClick={() => void handleRemoveServer(server, 'project')}
                       >
                         Reset override
                       </ActionButton>
-                    ) : !isVaultOverrideContext ? (
+                    ) : !isProjectOverrideContext ? (
                       <ActionButton
                         icon="trash"
                         className="ghost"
-                        disabled={isBusy || (activeScope === 'project' && vaultBlockedByTrust)}
+                        disabled={isBusy || (activeScope === 'project' && projectBlockedByTrust)}
                         onClick={() =>
                           void handleRemoveServer(
                             server,
@@ -1419,7 +1419,7 @@ export default function McpSettingsTab({
                         <select
                           aria-label={`Tool exposure for ${tool.name}`}
                           value={tool.effectiveExposure}
-                          disabled={isBusy || (activeScope === 'project' && vaultBlockedByTrust)}
+                          disabled={isBusy || (activeScope === 'project' && projectBlockedByTrust)}
                           onChange={(e) => {
                             const nextExposure = e.target.value as PiMcpExposure
                             const nextMap: Record<string, PiMcpExposure> = {
@@ -1433,7 +1433,7 @@ export default function McpSettingsTab({
                             void handlePatchServer(
                               server,
                               { toolExposure: nextMap },
-                              isVaultOverrideContext
+                              isProjectOverrideContext
                             )
                           }}
                         >

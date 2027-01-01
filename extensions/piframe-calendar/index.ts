@@ -115,10 +115,10 @@ function getCalendarBridge(): CalendarGlobalBridge | undefined {
   return (globalThis as { __PIFRAME_CALENDAR__?: CalendarGlobalBridge }).__PIFRAME_CALENDAR__
 }
 
-function resolveVaultPath(ctx?: PiToolContext): string {
+function resolveProjectPath(ctx?: PiToolContext): string {
   const bridge = getCalendarBridge()
-  if (typeof bridge?.vaultPath === 'string' && bridge.vaultPath.trim().length > 0) {
-    return bridge.vaultPath
+  if (typeof bridge?.projectPath === 'string' && bridge.projectPath.trim().length > 0) {
+    return bridge.projectPath
   }
   if (typeof ctx?.cwd === 'string' && ctx.cwd.trim().length > 0) {
     return ctx.cwd
@@ -127,7 +127,7 @@ function resolveVaultPath(ctx?: PiToolContext): string {
 }
 
 function createStore(ctx?: PiToolContext): CalendarStore {
-  return new CalendarStore(resolveVaultPath(ctx))
+  return new CalendarStore(resolveProjectPath(ctx))
 }
 
 function notifyChanged(): void {
@@ -416,7 +416,7 @@ export function createCalendarTools(): PiToolDefinition[] {
     wrapTool({
       name: 'calendar_create_calendar',
       label: 'Create Calendar',
-      description: 'Create a new local calendar in the vault.',
+      description: 'Create a new local calendar in the project.',
       promptSnippet: 'Create a new local calendar',
       parameters: {
         type: 'object',
@@ -523,7 +523,7 @@ export function createCalendarTools(): PiToolDefinition[] {
           id: { type: 'string', description: 'Optional stable event ID.' },
           calendarId: {
             type: 'string',
-            description: 'Target calendar ID (defaults to the vault default calendar).'
+            description: 'Target calendar ID (defaults to the project default calendar).'
           },
           title: { type: 'string', description: 'Event title.' },
           start: {
@@ -707,7 +707,7 @@ export function createCalendarTools(): PiToolDefinition[] {
           synced: false,
           mode: 'cli' as const,
           message:
-            'Local calendar changes are saved in your vault. Automatic two-way MCP sync runs inside piframe desktop when sync is enabled for this vault.'
+            'Local calendar changes are saved in your project. Automatic two-way MCP sync runs inside piframe desktop when sync is enabled for this project.'
         }
       }
     }),

@@ -6,8 +6,8 @@
 
 import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
-import { getFileExtension } from '../main/vault/files'
-import { normalizeRelPath, resolveVaultPath, VaultPathError } from '../main/vault/paths'
+import { getFileExtension } from '../main/project/files'
+import { normalizeRelPath, resolveProjectPath, ProjectPathError } from '../main/project/paths'
 
 export interface PiToolTextContent {
   type: 'text'
@@ -67,7 +67,7 @@ export interface PiExtensionAPI {
 }
 
 export interface ResolvedToolFile {
-  vaultPath: string
+  projectPath: string
   relPath: string
   absPath: string
   ext: string
@@ -103,7 +103,7 @@ export async function withFileLock<T>(absPath: string, fn: () => Promise<T>): Pr
 }
 
 /**
- * Resolve a tool's `path` argument safely inside `ctx.cwd` (the vault / workspace root).
+ * Resolve a tool's `path` argument safely inside `ctx.cwd` (the project / workspace root).
  * Accepts relative paths and absolute paths that reside inside `cwd`; rejects escapes
  * and unsupported file extensions.
  */
@@ -114,27 +114,27 @@ export function resolveToolFilePath(
   options: { mustExist?: boolean } = {}
 ): ResolvedToolFile {
   if (typeof rawPath !== 'string' || rawPath.trim().length === 0) {
-    throw new VaultPathError('EINVAL', '"path" must be a non-empty file path string.')
+    throw new ProjectPathError('EINVAL', '"path" must be a non-empty file path string.')
   }
 
   const rawCwd =
     typeof ctx?.cwd === 'string' && ctx.cwd.trim().length > 0 ? ctx.cwd.trim() : process.cwd()
-  const vaultPath = existsSync(rawCwd) ? realpathSync(rawCwd) : path.resolve(rawCwd)
+  const projectPath = existsSync(rawCwd) ? realpathSync(rawCwd) : path.resolve(rawCwd)
 
   let candidateRel = rawPath.trim()
   if (path.isAbsolute(candidateRel)) {
     const resolvedInput = existsSync(candidateRel)
       ? realpathSync(candidateRel)
       : path.resolve(candidateRel)
-    const relative = path.relative(vaultPath, resolvedInput)
+    const relative = path.relative(projectPath, resolvedInput)
     if (
       relative === '' ||
       relative.startsWith('..') ||
       path.isAbsolute(relative)
     ) {
-      throw new VaultPathError(
+      throw new ProjectPathError(
         'EACCES',
-        `Path "${rawPath}" is outside the workspace root "${vaultPath}".`
+        `Path "${rawPath}" is outside the workspace root "${projectPath}".`
       )
     }
     candidateRel = relative.split(path.sep).join('/')
@@ -143,17 +143,17 @@ export function resolveToolFilePath(
   }
 
   const relPath = normalizeRelPath(candidateRel)
-  const absPath = resolveVaultPath(vaultPath, relPath, { mustExist: options.mustExist })
+  const absPath = resolveProjectPath(projectPath, relPath, { mustExist: options.mustExist })
   const ext = getFileExtension(path.posix.basename(relPath))
 
   if (!allowedExtensions.includes(ext)) {
-    throw new VaultPathError(
+    throw new ProjectPathError(
       'EINVAL',
       `Unsupported file extension ".${ext || '(none)'}" for "${relPath}". Expected one of: ${allowedExtensions.map((e) => `.${e}`).join(', ')}.`
     )
   }
 
-  return { vaultPath, relPath, absPath, ext }
+  return { projectPath, relPath, absPath, ext }
 }
 
 /** Truncate large tool output cleanly with a continuation notice. */

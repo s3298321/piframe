@@ -13,14 +13,14 @@ const SPEC_DIR = path.resolve(import.meta.dirname, '..', 'resources', 'spec')
 const SKILLS_DIR = path.resolve(import.meta.dirname, '..', 'skills')
 
 describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
-  let vaultDir: string
+  let projectDir: string
   let service: CreatorService
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-creator-tools-'))
-    service = new CreatorService(vaultDir, SPEC_DIR)
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-creator-tools-'))
+    service = new CreatorService(projectDir, SPEC_DIR)
     ;(globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE_CREATOR__ = {
-      vaultPath: vaultDir,
+      projectPath: projectDir,
       runAuthoringTool: (name: string, args: unknown, sig?: AbortSignal) =>
         service.runAuthoringTool(name, args, sig)
     }
@@ -29,7 +29,7 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
   afterEach(() => {
     delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE_CREATOR__
     service.dispose()
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('registers all 18 course_creator_* tools and creates, builds, validates, and saves a course end-to-end', async () => {
@@ -47,7 +47,7 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
     expect(registered).toContain('course_creator_log_summary')
 
     const tools = new Map(createCourseCreatorTools().map((t) => [t.name, t]))
-    const ctx = { cwd: vaultDir }
+    const ctx = { cwd: projectDir }
 
     // 1. Read format sections
     const fmt = await tools.get('course_creator_get_format')!.execute('1', {}, undefined, undefined, ctx)
@@ -164,9 +164,9 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
       .get('course_creator_save_course')!
       .execute('9', { course_id: courseId }, undefined, undefined, ctx)
     expect(saved.isError).toBeFalsy()
-    expect(existsSync(courseDocumentPath(vaultDir, courseId))).toBe(true)
+    expect(existsSync(courseDocumentPath(projectDir, courseId))).toBe(true)
 
-    const persisted = JSON.parse(readFileSync(courseDocumentPath(vaultDir, courseId), 'utf8'))
+    const persisted = JSON.parse(readFileSync(courseDocumentPath(projectDir, courseId), 'utf8'))
     expect(persisted.source).toBe('created')
     expect(persisted.manifest.title).toBe('Python Foundations')
     expect(persisted.manifest.modules[0].lessons[0].flashcards).toHaveLength(1)
@@ -209,13 +209,13 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
     const dispose = activate({
       extensionId: 'piframe-opencourse-creator',
       extensionDir: path.resolve(import.meta.dirname, '..'),
-      vaultPath: vaultDir,
+      projectPath: projectDir,
       registerRpc: (method, handler) => rpcs.set(method, handler),
       emit: () => {}
     })
 
     const tools = new Map(createCourseCreatorTools().map((t) => [t.name, t]))
-    const ctx = { cwd: vaultDir }
+    const ctx = { cwd: projectDir }
 
     try {
       // User creates a course via UI RPC
@@ -300,7 +300,7 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
       }
       expect(sumDetails.totalEntries).toBe(3)
       expect(sumDetails.byActor).toEqual({ user: 2, agent: 1 })
-      expect(existsSync(creatorActivityLogger.resolvePath(vaultDir))).toBe(true)
+      expect(existsSync(creatorActivityLogger.resolvePath(projectDir))).toBe(true)
     } finally {
       await dispose()
     }
@@ -324,7 +324,7 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
     const fmtTool = bundledMod
       .createCourseCreatorTools()
       .find((t) => t.name === 'course_creator_get_format')!
-    const fmtRes = await fmtTool.execute('fmt', {}, undefined, undefined, { cwd: vaultDir })
+    const fmtRes = await fmtTool.execute('fmt', {}, undefined, undefined, { cwd: projectDir })
     expect(fmtRes.isError).toBeFalsy()
     expect((fmtRes.details as { sections: string[] }).sections.length).toBeGreaterThan(5)
   })
@@ -333,10 +333,10 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
     delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE_CREATOR__
     // A live service view change must not be persisted to disk any more.
     service.setActiveView({ kind: 'library' })
-    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
+    expect(existsSync(path.join(projectDir, '.piframe'))).toBe(false)
 
     // Simulate a stale file from an older piframe build: it must be ignored.
-    const staleDir = path.join(vaultDir, '.piframe', 'extension-data', 'piframe-opencourse-creator')
+    const staleDir = path.join(projectDir, '.piframe', 'extension-data', 'piframe-opencourse-creator')
     mkdirSync(staleDir, { recursive: true })
     writeFileSync(
       path.join(staleDir, 'state.json'),
@@ -346,7 +346,7 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
     const tools = new Map(createCourseCreatorTools().map((t) => [t.name, t]))
     const res = await tools
       .get('course_creator_get_active_context')!
-      .execute('1', {}, undefined, undefined, { cwd: vaultDir })
+      .execute('1', {}, undefined, undefined, { cwd: projectDir })
     expect(res.isError).toBeFalsy()
     expect((res.details as { activeView: unknown }).activeView).toBeNull()
     expect(res.content[0]!.text).not.toContain('stale-course')

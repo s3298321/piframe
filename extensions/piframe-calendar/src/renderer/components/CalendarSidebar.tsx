@@ -336,7 +336,7 @@ export function CalendarSidebar({
         <ConfirmDialog
           request={{
             title: `Delete "${confirmDelete.name}"?`,
-            detail: 'This removes the calendar and its local events from this vault.',
+            detail: 'This removes the calendar and its local events from this project.',
             confirmLabel: 'Delete',
             cancelLabel: 'Cancel',
             danger: true

@@ -80,7 +80,7 @@ describe('TerminalPanel & terminal theming', () => {
         id,
         title: 'zsh',
         shell: '/bin/zsh',
-        cwd: '/vault',
+        cwd: '/project',
         pid: 1000 + nextSessionNum
       }
     })
@@ -170,11 +170,11 @@ describe('TerminalPanel & terminal theming', () => {
         id: 'term-early',
         title: 'zsh',
         shell: '/bin/zsh',
-        cwd: '/vault',
+        cwd: '/project',
         pid: 1234
       }
       for (const fn of dataListeners) {
-        fn({ id: 'term-early', data: 'vault % ' })
+        fn({ id: 'term-early', data: 'project % ' })
       }
       return info
     })
@@ -182,7 +182,7 @@ describe('TerminalPanel & terminal theming', () => {
     await act(async () => {
       root.render(
         <TerminalPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={false}
           height={260}
           themeState={BOND_THEME}
@@ -199,7 +199,7 @@ describe('TerminalPanel & terminal theming', () => {
     await act(async () => {
       root.render(
         <TerminalPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           height={260}
           themeState={BOND_THEME}
@@ -214,7 +214,7 @@ describe('TerminalPanel & terminal theming', () => {
 
     expect(createMock).toHaveBeenCalledTimes(1)
     expect(adapterRecords).toHaveLength(1)
-    expect(adapterRecords[0]!.writes).toEqual(['vault % '])
+    expect(adapterRecords[0]!.writes).toEqual(['project % '])
 
     // Typing routes to terminal.write
     adapterRecords[0]!.callbacks.onInput('pwd\r')
@@ -224,7 +224,7 @@ describe('TerminalPanel & terminal theming', () => {
     await act(async () => {
       root.render(
         <TerminalPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={false}
           height={260}
           themeState={BOND_THEME}
@@ -241,7 +241,7 @@ describe('TerminalPanel & terminal theming', () => {
     await act(async () => {
       root.render(
         <TerminalPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           height={260}
           themeState={PANDA_THEME}
@@ -264,7 +264,7 @@ describe('TerminalPanel & terminal theming', () => {
     await act(async () => {
       root.render(
         <TerminalPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           height={260}
           themeState={BOND_THEME}

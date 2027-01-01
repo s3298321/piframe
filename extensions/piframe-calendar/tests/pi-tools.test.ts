@@ -41,7 +41,7 @@ const EXPECTED_TOOL_NAMES = [
 const tmpDirs: string[] = []
 const disposers: Array<() => void> = []
 
-function makeTempVault(): string {
+function makeTempProject(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'piframe-cal-pitools-'))
   tmpDirs.push(dir)
   return dir
@@ -303,7 +303,7 @@ function createDirectMcpMock(overrides?: {
 }
 
 function createMockMainContext(options: {
-  vaultPath: string | null
+  projectPath: string | null
   settings: ExtensionBackendSettingsApi
   mcp: ExtensionBackendMcpApi
 }) {
@@ -314,7 +314,7 @@ function createMockMainContext(options: {
   const ctx: PiframeMainContext = {
     extensionId: 'piframe-calendar',
     extensionDir: '/tmp/piframe-calendar',
-    vaultPath: options.vaultPath,
+    projectPath: options.projectPath,
     registerRpc(method, handler) {
       rpcs.set(method, handler)
     },
@@ -390,14 +390,14 @@ afterEach(() => {
 
 describe('piframe-calendar Pi tools (standalone CLI mode)', () => {
   it('registers all 10 tools and performs full CRUD + tombstone + standalone sync message', async () => {
-    const vault = makeTempVault()
+    const project = makeTempProject()
     const tools = collectTools()
 
     expect(createCalendarTools()).toHaveLength(10)
     expect([...tools.keys()].sort()).toEqual([...EXPECTED_TOOL_NAMES].sort())
 
     // Active context returns unavailable in standalone CLI mode
-    const ctxRes = await runTool(tools, 'calendar_get_active_context', {}, vault)
+    const ctxRes = await runTool(tools, 'calendar_get_active_context', {}, project)
     expect(ctxRes.isError).toBeFalsy()
     expect(ctxRes.details).toMatchObject({ available: false, mode: 'cli' })
 
@@ -406,13 +406,13 @@ describe('piframe-calendar Pi tools (standalone CLI mode)', () => {
       tools,
       'calendar_create_calendar',
       { id: 'work', name: 'Work', color: '#10b981' },
-      vault
+      project
     )
     expect(createCalRes.isError).toBeFalsy()
     expect((createCalRes.details as { id: string }).id).toBe('work')
 
     // List calendars
-    const listCalRes = await runTool(tools, 'calendar_list_calendars', {}, vault)
+    const listCalRes = await runTool(tools, 'calendar_list_calendars', {}, project)
     expect((listCalRes.details as { calendars: Array<{ id: string }> }).calendars.map((c) => c.id)).toEqual(
       expect.arrayContaining(['personal', 'work'])
     )
@@ -429,7 +429,7 @@ describe('piframe-calendar Pi tools (standalone CLI mode)', () => {
         location: 'Room A',
         description: 'Plan Q1 work'
       },
-      vault
+      project
     )
     expect(createEvtRes.isError).toBeFalsy()
     const createdId = (createEvtRes.details as { id: string }).id
@@ -439,11 +439,11 @@ describe('piframe-calendar Pi tools (standalone CLI mode)', () => {
       tools,
       'calendar_list_events',
       { start: '2026-12-01', end: '2027-01-01', calendarId: 'work' },
-      vault
+      project
     )
     expect((listEvtRes.details as { count: number }).count).toBe(1)
 
-    const getEvtRes = await runTool(tools, 'calendar_get_event', { id: createdId }, vault)
+    const getEvtRes = await runTool(tools, 'calendar_get_event', { id: createdId }, project)
     expect((getEvtRes.details as { title: string }).title).toBe('Sprint Planning')
 
     // Update event
@@ -451,20 +451,20 @@ describe('piframe-calendar Pi tools (standalone CLI mode)', () => {
       tools,
       'calendar_update_event',
       { id: createdId, title: 'Sprint Planning v2', location: null },
-      vault
+      project
     )
     expect(updateEvtRes.isError).toBeFalsy()
     expect((updateEvtRes.details as { title: string }).title).toBe('Sprint Planning v2')
 
     // Mark event as previously synced on disk so delete must create a tombstone
-    const store = new CalendarStore(vault)
+    const store = new CalendarStore(project)
     store.saveSyncedRemoteMeta(createdId, {
       serverName: 'composio',
       calendarId: 'primary',
       eventId: 'gcal_remote_99'
     })
 
-    const deleteEvtRes = await runTool(tools, 'calendar_delete_event', { id: createdId }, vault)
+    const deleteEvtRes = await runTool(tools, 'calendar_delete_event', { id: createdId }, project)
     expect(deleteEvtRes.isError).toBeFalsy()
     expect((deleteEvtRes.details as { deleted: boolean }).deleted).toBe(true)
 
@@ -477,7 +477,7 @@ describe('piframe-calendar Pi tools (standalone CLI mode)', () => {
     })
 
     // Sync tool returns informational non-error message in standalone CLI mode
-    const syncRes = await runTool(tools, 'calendar_sync_now', {}, vault)
+    const syncRes = await runTool(tools, 'calendar_sync_now', {}, project)
     expect(syncRes.isError).toBeFalsy()
     expect(syncRes.content[0].text.toLowerCase()).toContain('piframe')
     expect(syncRes.details).toMatchObject({ synced: false, mode: 'cli' })
@@ -485,9 +485,9 @@ describe('piframe-calendar Pi tools (standalone CLI mode)', () => {
 })
 
 describe('piframe-calendar Electron main backend integration', () => {
-  it('wires notifyMutation, calendar.changed, outbox enqueue, and calendar_sync_now when vault sync is enabled', async () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+  it('wires notifyMutation, calendar.changed, outbox enqueue, and calendar_sync_now when project sync is enabled', async () => {
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
     store.createCalendar({ id: 'work', name: 'Work' })
 
     const { settings } = createMockSettings({
@@ -512,7 +512,7 @@ describe('piframe-calendar Electron main backend integration', () => {
       }
     })
     const mcp = createDirectMcpMock()
-    const host = createMockMainContext({ vaultPath: vault, settings, mcp })
+    const host = createMockMainContext({ projectPath: project, settings, mcp })
     disposers.push(activate(host.ctx))
 
     const bridge = (globalThis as { __PIFRAME_CALENDAR__?: CalendarGlobalBridge })
@@ -533,12 +533,12 @@ describe('piframe-calendar Electron main backend integration', () => {
         start: '2026-12-30T14:00:00Z',
         end: '2026-12-30T15:00:00Z'
       },
-      vault
+      project
     )
     const eventId = (createdRes.details as { id: string }).id
     expect(host.emitted.some((e) => e.event === 'calendar.changed')).toBe(true)
 
-    const syncStateStore = new SyncStateStore(vault)
+    const syncStateStore = new SyncStateStore(project)
     expect(syncStateStore.read().outbox).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -556,14 +556,14 @@ describe('piframe-calendar Electron main backend integration', () => {
       tools,
       'calendar_update_event',
       { id: eventId, title: 'Design Review Updated' },
-      vault
+      project
     )
     expect(host.emitted.length).toBeGreaterThan(emittedCountBeforeUpdate)
     expect(syncStateStore.read().outbox).toHaveLength(1)
     expect(syncStateStore.read().outbox[0].kind).toBe('create')
 
     // calendar_sync_now delegates to syncEngine.syncNow() and pushes the event
-    const syncRes = await runTool(tools, 'calendar_sync_now', {}, vault)
+    const syncRes = await runTool(tools, 'calendar_sync_now', {}, project)
     expect(syncRes.isError).toBeFalsy()
     const syncStatus = syncRes.details as CalendarSyncStatusSnapshot
     expect(syncStatus.state).toBe('idle')
@@ -576,7 +576,7 @@ describe('piframe-calendar Electron main backend integration', () => {
     )
 
     // Delete synced event via Pi tool -> emits calendar.changed AND enqueues delete
-    await runTool(tools, 'calendar_delete_event', { id: eventId }, vault)
+    await runTool(tools, 'calendar_delete_event', { id: eventId }, project)
     expect(syncStateStore.read().outbox).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -594,7 +594,7 @@ describe('piframe-calendar Electron main backend integration', () => {
       selectedEventId: null,
       selectedCalendarIds: ['work']
     })
-    const activeCtxTool = await runTool(tools, 'calendar_get_active_context', {}, vault)
+    const activeCtxTool = await runTool(tools, 'calendar_get_active_context', {}, project)
     expect(activeCtxTool.details).toMatchObject({
       available: true,
       mode: 'piframe',
@@ -625,9 +625,9 @@ describe('piframe-calendar Electron main backend integration', () => {
     expect(syncStateStore.read().log).toEqual([])
   })
 
-  it('keeps sync disabled with zero MCP calls and zero vault writes when sync.enabled is set ONLY in Global scope', async () => {
+  it('keeps sync disabled with zero MCP calls and zero project writes when sync.enabled is set ONLY in Global scope', async () => {
     vi.useFakeTimers()
-    const vault = makeTempVault()
+    const project = makeTempProject()
     const { settings } = createMockSettings({
       user: {
         'sync.enabled': true,
@@ -646,7 +646,7 @@ describe('piframe-calendar Electron main backend integration', () => {
       project: {}
     })
     const mcp = createDirectMcpMock()
-    const host = createMockMainContext({ vaultPath: vault, settings, mcp })
+    const host = createMockMainContext({ projectPath: project, settings, mcp })
     disposers.push(activate(host.ctx))
 
     // Trigger system resume and advance timers well past pollIntervalSeconds
@@ -655,21 +655,21 @@ describe('piframe-calendar Electron main backend integration', () => {
 
     expect(mcp.listTools).not.toHaveBeenCalled()
     expect(mcp.callTool).not.toHaveBeenCalled()
-    expect(fs.existsSync(path.join(vault, '.pi'))).toBe(false)
-    expect(fs.existsSync(path.join(vault, '.piframe'))).toBe(false)
+    expect(fs.existsSync(path.join(project, '.pi'))).toBe(false)
+    expect(fs.existsSync(path.join(project, '.piframe'))).toBe(false)
 
     const status = await host.callRpc<CalendarSyncStatusSnapshot>('calendar.getSyncStatus')
     expect(status.enabled).toBe(false)
     expect(status.state).toBe('disabled')
 
-    // Clearing logs on an untouched vault must also not create .piframe/
+    // Clearing logs on an untouched project must also not create .piframe/
     await host.callRpc('calendar.clearSyncLogs')
-    expect(fs.existsSync(path.join(vault, '.piframe'))).toBe(false)
+    expect(fs.existsSync(path.join(project, '.piframe'))).toBe(false)
   })
 
-  it('triggers sync on system resume ONLY when vault-scoped sync.enabled === true and restarts polling after auth_required recovery', async () => {
+  it('triggers sync on system resume ONLY when project-scoped sync.enabled === true and restarts polling after auth_required recovery', async () => {
     vi.useFakeTimers()
-    const vault = makeTempVault()
+    const project = makeTempProject()
     let failAuth = true
 
     const { settings, set } = createMockSettings({
@@ -707,7 +707,7 @@ describe('piframe-calendar Electron main backend integration', () => {
       }
     })
 
-    const host = createMockMainContext({ vaultPath: vault, settings, mcp })
+    const host = createMockMainContext({ projectPath: project, settings, mcp })
     disposers.push(activate(host.ctx))
 
     // Resume while disabled does nothing
@@ -740,7 +740,7 @@ describe('piframe-calendar Electron main backend integration', () => {
   })
 
   it('provisions remote calendars via calendar.ensureRemoteCalendar and prunes links + outbox on calendar.deleteCalendar', async () => {
-    const vault = makeTempVault()
+    const project = makeTempProject()
     const { settings, projectMap } = createMockSettings({
       user: {
         'sync.adapter': 'mcp',
@@ -754,7 +754,7 @@ describe('piframe-calendar Electron main backend integration', () => {
       }
     })
     const mcp = createDirectMcpMock()
-    const host = createMockMainContext({ vaultPath: vault, settings, mcp })
+    const host = createMockMainContext({ projectPath: project, settings, mcp })
     disposers.push(activate(host.ctx))
 
     const ensured1 = await host.callRpc<{ id: string; remote?: { remoteCalendarId: string } }>(
@@ -792,7 +792,7 @@ describe('piframe-calendar Electron main backend integration', () => {
       'project'
     )
 
-    const syncStateStore = new SyncStateStore(vault)
+    const syncStateStore = new SyncStateStore(project)
     syncStateStore.enqueueOutbox({
       kind: 'create',
       eventId: 'evt_on_deleted_cal',
@@ -825,7 +825,7 @@ describe('piframe-calendar Electron main backend integration', () => {
   })
 
   it('transitions manual-only sync.enabled from disabled to idle and clears stale auth_required when serverName changes', async () => {
-    const vault = makeTempVault()
+    const project = makeTempProject()
     const { settings, set } = createMockSettings({
       user: {
         'sync.adapter': 'mcp',
@@ -851,7 +851,7 @@ describe('piframe-calendar Electron main backend integration', () => {
         throw err
       }
     })
-    const host = createMockMainContext({ vaultPath: vault, settings, mcp })
+    const host = createMockMainContext({ projectPath: project, settings, mcp })
     disposers.push(activate(host.ctx))
 
     expect((await host.callRpc<CalendarSyncStatusSnapshot>('calendar.getSyncStatus')).state).toBe(

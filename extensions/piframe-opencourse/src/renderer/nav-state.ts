@@ -22,12 +22,12 @@ const DEFAULT_NAV_STATE: PersistedNavState = {
   documentsScreen: { name: 'documents' }
 }
 
-function navKey(vaultPath: string): string {
-  return `piframe-opencourse:nav:${vaultPath}`
+function navKey(projectPath: string): string {
+  return `piframe-opencourse:nav:${projectPath}`
 }
 
-function viewKey(vaultPath: string, routeKey: string): string {
-  return `piframe-opencourse:view:${vaultPath}:${routeKey}`
+function viewKey(projectPath: string, routeKey: string): string {
+  return `piframe-opencourse:view:${projectPath}:${routeKey}`
 }
 
 export function isCoursesScreen(screen: Screen): screen is CoursesScreen {
@@ -101,10 +101,10 @@ function parseDocumentsScreen(raw: unknown): DocumentsScreen {
   }
 }
 
-export function loadNavState(vaultPath: string): PersistedNavState {
-  if (!vaultPath || typeof window === 'undefined') return DEFAULT_NAV_STATE
+export function loadNavState(projectPath: string): PersistedNavState {
+  if (!projectPath || typeof window === 'undefined') return DEFAULT_NAV_STATE
   try {
-    const raw = window.localStorage.getItem(navKey(vaultPath))
+    const raw = window.localStorage.getItem(navKey(projectPath))
     if (!raw) return DEFAULT_NAV_STATE
     const parsed = JSON.parse(raw) as Record<string, unknown>
     return {
@@ -117,15 +117,15 @@ export function loadNavState(vaultPath: string): PersistedNavState {
   }
 }
 
-export function saveNavState(vaultPath: string, state: PersistedNavState): void {
-  if (!vaultPath || typeof window === 'undefined') return
+export function saveNavState(projectPath: string, state: PersistedNavState): void {
+  if (!projectPath || typeof window === 'undefined') return
   try {
     const sanitizedDocs: DocumentsScreen =
       state.documentsScreen.name === 'document'
         ? { name: 'document', documentId: state.documentsScreen.documentId }
         : state.documentsScreen
     window.localStorage.setItem(
-      navKey(vaultPath),
+      navKey(projectPath),
       JSON.stringify({
         activeSection: state.activeSection,
         coursesScreen: state.coursesScreen,
@@ -138,12 +138,12 @@ export function saveNavState(vaultPath: string, state: PersistedNavState): void 
 }
 
 export function loadViewState<T extends Record<string, unknown>>(
-  vaultPath: string | undefined,
+  projectPath: string | undefined,
   routeKey: string
 ): Partial<T> {
-  if (!vaultPath || typeof window === 'undefined') return {}
+  if (!projectPath || typeof window === 'undefined') return {}
   try {
-    const raw = window.localStorage.getItem(viewKey(vaultPath, routeKey))
+    const raw = window.localStorage.getItem(viewKey(projectPath, routeKey))
     if (!raw) return {}
     const parsed = JSON.parse(raw) as unknown
     return parsed && typeof parsed === 'object' ? (parsed as Partial<T>) : {}
@@ -153,14 +153,14 @@ export function loadViewState<T extends Record<string, unknown>>(
 }
 
 export function saveViewState<T extends Record<string, unknown>>(
-  vaultPath: string | undefined,
+  projectPath: string | undefined,
   routeKey: string,
   patch: Partial<T>
 ): void {
-  if (!vaultPath || typeof window === 'undefined') return
+  if (!projectPath || typeof window === 'undefined') return
   try {
-    const key = viewKey(vaultPath, routeKey)
-    const existing = loadViewState<T>(vaultPath, routeKey)
+    const key = viewKey(projectPath, routeKey)
+    const existing = loadViewState<T>(projectPath, routeKey)
     window.localStorage.setItem(key, JSON.stringify({ ...existing, ...patch }))
   } catch {
     // Non-fatal.

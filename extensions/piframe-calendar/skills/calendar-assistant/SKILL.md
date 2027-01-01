@@ -5,7 +5,7 @@ description: Workflows and best practices for managing local Markdown calendars 
 
 # Calendar Assistant Guide (`piframe-calendar`)
 
-Use this skill whenever helping the user inspect, schedule, edit, delete, or sync calendar events. All calendar data is stored locally as plain, git-committable files under `<vault>/.pi/piframe-extension-data/piframe-calendar/`.
+Use this skill whenever helping the user inspect, schedule, edit, delete, or sync calendar events. All calendar data is stored locally as plain, git-committable files under `<project>/.pi/piframe-extension-data/piframe-calendar/`.
 
 ---
 

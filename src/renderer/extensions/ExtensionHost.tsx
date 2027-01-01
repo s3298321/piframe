@@ -22,9 +22,9 @@ import type {
   PiframeExtensionSettingsChangedEvent,
   SettingsTabId,
   ThemeState,
-  VaultFileLayerStatus,
-  VaultTreeNode,
-  VaultWatchEvent
+  ProjectFileLayerStatus,
+  ProjectTreeNode,
+  ProjectWatchEvent
 } from '@shared/types'
 import type { IconName } from '@piframe/ui/react'
 import type {
@@ -65,11 +65,11 @@ export interface ExtensionFilesApi {
     parentRelPath: string,
     name: string,
     initialContent?: string
-  ) => Promise<VaultTreeNode>
-  createFolder: (parentRelPath: string, name: string) => Promise<VaultTreeNode>
-  rename: (relPath: string, newName: string) => Promise<VaultTreeNode>
+  ) => Promise<ProjectTreeNode>
+  createFolder: (parentRelPath: string, name: string) => Promise<ProjectTreeNode>
+  rename: (relPath: string, newName: string) => Promise<ProjectTreeNode>
   delete: (relPath: string) => Promise<void>
-  move: (sourceRelPath: string, targetFolderRelPath: string) => Promise<VaultTreeNode>
+  move: (sourceRelPath: string, targetFolderRelPath: string) => Promise<ProjectTreeNode>
 }
 
 export interface ExtensionRpcApi {
@@ -146,7 +146,7 @@ export interface FileHandlerHeaderApi {
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly filePath: string
   /** True when the host just created this file and wants the handler to focus at the start for immediate typing. */
   readonly autoFocus?: boolean
@@ -161,7 +161,7 @@ export interface FileHandlerContext {
     askAbout: (quote: ChatQuote) => void
   }
   readonly onExternalChange: (handler: () => void) => () => void
-  readonly onVaultChange?: (handler: (event: VaultWatchEvent) => void) => () => void
+  readonly onProjectChange?: (handler: (event: ProjectWatchEvent) => void) => () => void
   readonly onThemeChange: (handler: (theme: ThemeState) => void) => () => void
   readonly onTextScaleChange: (handler: (scale: number) => void) => () => void
   readonly onUpdateTextScale: (scale: number) => void
@@ -177,8 +177,8 @@ export interface ExtensionServicesApi {
 }
 
 export interface ExtensionFileLayerApi {
-  getStatus: () => Promise<VaultFileLayerStatus>
-  onStatusChanged: (cb: (status: VaultFileLayerStatus) => void) => () => void
+  getStatus: () => Promise<ProjectFileLayerStatus>
+  onStatusChanged: (cb: (status: ProjectFileLayerStatus) => void) => () => void
   requestAuth: (opts?: { mode?: 'unlock' | 'setup'; reason?: string }) => Promise<boolean>
   lock: () => Promise<void>
 }
@@ -187,12 +187,12 @@ export interface WorkspaceExtensionContext {
   readonly kind: 'workspace'
   readonly extensionId: string
   readonly workspaceId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly theme: ThemeState
   readonly textScale: number
-  readonly vault: {
-    getTree: () => Promise<VaultTreeNode[]>
-    watch: (handler: (event: VaultWatchEvent) => void) => () => void
+  readonly project: {
+    getTree: () => Promise<ProjectTreeNode[]>
+    watch: (handler: (event: ProjectWatchEvent) => void) => () => void
   }
   readonly files: ExtensionFilesApi
   readonly rpc: ExtensionRpcApi
@@ -240,7 +240,7 @@ export interface SettingsTabExtensionContext {
   readonly extensionId: string
   readonly tabId: string
   readonly tabKey: `ext:${string}:${string}`
-  readonly vaultPath: string | null
+  readonly projectPath: string | null
   readonly projectTrusted: boolean
   readonly theme: ThemeState
   readonly rpc: ExtensionRpcApi
@@ -256,7 +256,7 @@ export interface TitleBarItemExtensionContext {
   readonly itemId: string
   readonly windowId: number
   readonly isMainWindow: boolean
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly theme: ThemeState
   readonly rpc: ExtensionRpcApi
   readonly settings: ExtensionSettingsApi
@@ -271,7 +271,7 @@ export interface FileLayerPromptContext {
   readonly kind: 'fileLayerPrompt'
   readonly extensionId: string
   readonly mode: 'unlock' | 'setup'
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly targetPath?: string | null
   readonly reason?: string
   readonly theme: ThemeState

@@ -5,20 +5,20 @@ import type {
 } from './types'
 
 export interface FileHandlerOverrideTarget {
-  /** Stable key stored in `VaultSettings.fileHandlerOverrides` (e.g. `".md"`, `"name:makefile"`, `"extensionless"`). */
+  /** Stable key stored in `ProjectSettings.fileHandlerOverrides` (e.g. `".md"`, `"name:makefile"`, `"extensionless"`). */
   key: string
   /** Human-readable description for UI labels (e.g. `".csv files"`, `"Makefile"`, `"files without extension"`). */
   label: string
 }
 
 export interface FileHandlerResolution {
-  /** Effective handler to render (respects temporary per-file override, then vault default). */
+  /** Effective handler to render (respects temporary per-file override, then project default). */
   active: PiframeFileHandlerContribution | null
-  /** Default handler for this file according to vault overrides and precedence rules (ignoring temporary per-file override). */
+  /** Default handler for this file according to project overrides and precedence rules (ignoring temporary per-file override). */
   defaultHandler: PiframeFileHandlerContribution | null
   /** All matching handlers ordered from highest to lowest default precedence. */
   handlers: PiframeFileHandlerContribution[]
-  /** Override target key & label for persisting a per-vault default, or null if no handler matches. */
+  /** Override target key & label for persisting a per-project default, or null if no handler matches. */
   overrideTarget: FileHandlerOverrideTarget | null
 }
 
@@ -75,15 +75,15 @@ function addToBucket(map: Map<string, IndexedHandler[]>, key: string, entry: Ind
  *
  * Precedence order:
  *   1. Temporary per-file session override (`fileOverride`), if valid for this file
- *   2. Persisted per-vault default override (`vaultOverrides[overrideTarget.key]`), if valid
+ *   2. Persisted per-project default override (`projectOverrides[overrideTarget.key]`), if valid
  *   3. Match specificity: exact `filenames` > `extensions` > `extensionless`
  *   4. Handler priority tier: `'default'` (implicit) > `'fallback'`
- *   5. Extension scope: `'project'` (vault-local `.pi/`) > `'user'` (global `~/.pi/agent/`)
+ *   5. Extension scope: `'project'` (project-local `.pi/`) > `'user'` (global `~/.pi/agent/`)
  *   6. Deterministic alphabetical tie-breaker by `<extensionId>:<handlerId>`
  */
 export function createFileHandlerLookup(
   extensions: PiframeExtensionDescriptor[],
-  vaultOverrides?: Record<string, string>
+  projectOverrides?: Record<string, string>
 ): FileHandlerLookup {
   const byExt = new Map<string, IndexedHandler[]>()
   const byName = new Map<string, IndexedHandler[]>()
@@ -109,8 +109,8 @@ export function createFileHandlerLookup(
   }
 
   const normalizedOverrides = new Map<string, string>()
-  if (vaultOverrides) {
-    for (const [rawKey, rawVal] of Object.entries(vaultOverrides)) {
+  if (projectOverrides) {
+    for (const [rawKey, rawVal] of Object.entries(projectOverrides)) {
       const key = rawKey.trim().toLowerCase()
       const val = rawVal.trim()
       if (key && val) normalizedOverrides.set(key, val)
@@ -154,13 +154,13 @@ export function createFileHandlerLookup(
           ? { key: ext, label: `${ext} files` }
           : { key: 'extensionless', label: 'files without extension' }
 
-    const rawVaultOverride = normalizedOverrides.get(overrideTarget.key)
-    const validVaultOverride = rawVaultOverride && byKey.has(rawVaultOverride) ? rawVaultOverride : null
+    const rawProjectOverride = normalizedOverrides.get(overrideTarget.key)
+    const validProjectOverride = rawProjectOverride && byKey.has(rawProjectOverride) ? rawProjectOverride : null
 
     const ranked = Array.from(byKey.values()).sort((a, b) => {
-      if (validVaultOverride) {
-        const aOver = a.key === validVaultOverride ? 0 : 1
-        const bOver = b.key === validVaultOverride ? 0 : 1
+      if (validProjectOverride) {
+        const aOver = a.key === validProjectOverride ? 0 : 1
+        const bOver = b.key === validProjectOverride ? 0 : 1
         if (aOver !== bOver) return aOver - bOver
       }
       if (a.specificity !== b.specificity) {
@@ -202,9 +202,9 @@ export function createFileHandlerLookup(
  */
 export function createFileHandlerResolver(
   extensions: PiframeExtensionDescriptor[],
-  vaultOverrides?: Record<string, string>
+  projectOverrides?: Record<string, string>
 ): (relPath: string | null, fileOverride?: string | null) => PiframeFileHandlerContribution | null {
-  return createFileHandlerLookup(extensions, vaultOverrides).findFileHandler
+  return createFileHandlerLookup(extensions, projectOverrides).findFileHandler
 }
 
 /**
@@ -214,11 +214,11 @@ export function resolveFileHandlers(
   extensions: PiframeExtensionDescriptor[],
   relPath: string | null,
   options?: {
-    vaultOverrides?: Record<string, string>
+    projectOverrides?: Record<string, string>
     fileOverride?: string | null
   }
 ): FileHandlerResolution {
-  return createFileHandlerLookup(extensions, options?.vaultOverrides).resolve(
+  return createFileHandlerLookup(extensions, options?.projectOverrides).resolve(
     relPath,
     options?.fileOverride
   )

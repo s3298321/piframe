@@ -11,15 +11,15 @@ import {
   PI_SESSION_DIR_ENV,
   PiAuthManager,
   PiSdkService,
-  resolveVaultSessionsDir,
+  resolveProjectSessionsDir,
   scanSessionsDir
 } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 
 describe('Pi session directory resolution & custom folder filtering (B1–B6)', () => {
   let tmpDir: string
-  let vaultA: string
-  let vaultB: string
+  let projectA: string
+  let projectB: string
   let agentDir: string
   let customEnvDir: string
   let customSettingsDir: string
@@ -27,13 +27,13 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
 
   beforeEach(() => {
     tmpDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-sessdir-')))
-    vaultA = path.join(tmpDir, 'vault-a')
-    vaultB = path.join(tmpDir, 'vault-b')
+    projectA = path.join(tmpDir, 'project-a')
+    projectB = path.join(tmpDir, 'project-b')
     agentDir = path.join(tmpDir, 'pi-agent')
     customEnvDir = path.join(tmpDir, 'custom-env-sessions')
     customSettingsDir = path.join(tmpDir, 'custom-settings-sessions')
-    mkdirSync(vaultA, { recursive: true })
-    mkdirSync(vaultB, { recursive: true })
+    mkdirSync(projectA, { recursive: true })
+    mkdirSync(projectB, { recursive: true })
     mkdirSync(agentDir, { recursive: true })
     prevSessionDirEnv = process.env[PI_SESSION_DIR_ENV]
     delete process.env[PI_SESSION_DIR_ENV]
@@ -50,15 +50,15 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
 
   it('follows Pi precedence: PI_CODING_AGENT_SESSION_DIR (with ~ expansion) > settings.sessionDir > Pi default', () => {
     // 1. Default (no env var, no setting)
-    const defaultSm = SettingsManager.create(vaultA, agentDir)
-    const def = resolveVaultSessionsDir(vaultA, {
+    const defaultSm = SettingsManager.create(projectA, agentDir)
+    const def = resolveProjectSessionsDir(projectA, {
       agentDir,
       settingsManager: defaultSm,
       env: {}
     })
     expect(def.source).toBe('default')
     expect(def.isCustom).toBe(false)
-    expect(def.dir).toBe(getPiDefaultSessionDir(vaultA, agentDir))
+    expect(def.dir).toBe(getPiDefaultSessionDir(projectA, agentDir))
 
     // 2. Setting (`~/.pi/agent/settings.json` sessionDir)
     writeFileSync(
@@ -66,8 +66,8 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
       JSON.stringify({ sessionDir: customSettingsDir }),
       'utf8'
     )
-    const withSettingsSm = SettingsManager.create(vaultA, agentDir)
-    const fromSettings = resolveVaultSessionsDir(vaultA, {
+    const withSettingsSm = SettingsManager.create(projectA, agentDir)
+    const fromSettings = resolveProjectSessionsDir(projectA, {
       agentDir,
       settingsManager: withSettingsSm,
       env: {}
@@ -77,7 +77,7 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
     expect(fromSettings.dir).toBe(customSettingsDir)
 
     // 3. Env var beats setting and expands ~
-    const fromEnv = resolveVaultSessionsDir(vaultA, {
+    const fromEnv = resolveProjectSessionsDir(projectA, {
       agentDir,
       settingsManager: withSettingsSm,
       env: { [PI_SESSION_DIR_ENV]: customEnvDir }
@@ -86,7 +86,7 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
     expect(fromEnv.isCustom).toBe(true)
     expect(fromEnv.dir).toBe(customEnvDir)
 
-    const tildeExpanded = resolveVaultSessionsDir(vaultA, {
+    const tildeExpanded = resolveProjectSessionsDir(projectA, {
       agentDir,
       settingsManager: withSettingsSm,
       env: { [PI_SESSION_DIR_ENV]: '~/custom-pi-sessions' }
@@ -103,9 +103,9 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
       'utf8'
     )
 
-    // Seed one session for vaultA and one for vaultB in the same custom directory.
-    const smA = SessionManager.create(vaultA, customSettingsDir)
-    smA.appendMessage({ role: 'user', content: 'Hello from vault A', timestamp: 1000 })
+    // Seed one session for projectA and one for projectB in the same custom directory.
+    const smA = SessionManager.create(projectA, customSettingsDir)
+    smA.appendMessage({ role: 'user', content: 'Hello from project A', timestamp: 1000 })
     smA.appendMessage({
       role: 'assistant',
       content: [{ type: 'text', text: 'Reply A' }],
@@ -124,8 +124,8 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
       timestamp: 1001
     })
 
-    const smB = SessionManager.create(vaultB, customSettingsDir)
-    smB.appendMessage({ role: 'user', content: 'Hello from vault B', timestamp: 2000 })
+    const smB = SessionManager.create(projectB, customSettingsDir)
+    smB.appendMessage({ role: 'user', content: 'Hello from project B', timestamp: 2000 })
     smB.appendMessage({
       role: 'assistant',
       content: [{ type: 'text', text: 'Reply B' }],
@@ -144,17 +144,17 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
       timestamp: 2001
     })
 
-    // Direct scan with filterCwd only sees matching vault
-    expect(scanSessionsDir(customSettingsDir, { filterCwd: vaultA }).map((s) => s.id)).toEqual([
+    // Direct scan with filterCwd only sees matching project
+    expect(scanSessionsDir(customSettingsDir, { filterCwd: projectA }).map((s) => s.id)).toEqual([
       smA.getSessionId()
     ])
-    expect(scanSessionsDir(customSettingsDir, { filterCwd: vaultB }).map((s) => s.id)).toEqual([
+    expect(scanSessionsDir(customSettingsDir, { filterCwd: projectB }).map((s) => s.id)).toEqual([
       smB.getSessionId()
     ])
 
-    // Full PiSdkService integration in vaultA
-    const vm = new VaultManager({ piframeHomeDir: path.join(tmpDir, 'piframe-home') })
-    vm.open(vaultA)
+    // Full PiSdkService integration in projectA
+    const vm = new ProjectManager({ piframeHomeDir: path.join(tmpDir, 'piframe-home') })
+    vm.open(projectA)
     const authManager = new PiAuthManager({ agentDir })
     const extensionManager = new PiframeExtensionManager()
     const service = new PiSdkService(vm, { authManager, extensionManager, agentDir })
@@ -166,10 +166,10 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
       // A filtered session must never be addressable by ID, even after warming the cache.
       const foreign = smB.getSessionId()
       expect(await service.getSessionMessages(foreign)).toEqual([])
-      await expect(service.renameSession(foreign, 'Wrong vault')).rejects.toThrow()
+      await expect(service.renameSession(foreign, 'Wrong project')).rejects.toThrow()
       await expect(service.deleteSession(foreign)).rejects.toThrow()
       await expect(service.getVoiceContext(foreign)).rejects.toThrow()
-      expect(await service.searchSessions('Hello from vault B')).toEqual([])
+      expect(await service.searchSessions('Hello from project B')).toEqual([])
       expect(existsSync(smB.getSessionFile()!)).toBe(true)
 
       // Rename works inside the resolved custom directory
@@ -183,7 +183,7 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
       deleteSessionFileOnDisk(customSettingsDir, outsideFile)
       expect(existsSync(outsideFile)).toBe(true)
 
-      // Delete works inside the resolved custom directory and does not touch vaultB's session
+      // Delete works inside the resolved custom directory and does not touch projectB's session
       await service.deleteSession(smA.getSessionId())
       expect(existsSync(smA.getSessionFile()!)).toBe(false)
       expect(existsSync(smB.getSessionFile()!)).toBe(true)
@@ -196,18 +196,18 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
   })
 
   it('isolates default directory collisions and rejects replaced files', async () => {
-    const other = path.join(tmpDir, 'vault', 'a')
+    const other = path.join(tmpDir, 'project', 'a')
     mkdirSync(other, { recursive: true })
-    const dir = getPiDefaultSessionDir(vaultA, agentDir)
+    const dir = getPiDefaultSessionDir(projectA, agentDir)
     expect(getPiDefaultSessionDir(other, agentDir)).toBe(dir)
-    const local = SessionManager.create(vaultA, dir)
+    const local = SessionManager.create(projectA, dir)
     const foreign = SessionManager.create(other, dir)
     for (const sm of [local, foreign]) {
       sm.appendMessage({ role: 'user', content: sm.getCwd(), timestamp: 100 })
     }
     writeFileSync(path.join(dir, 'broken.jsonl'), '{"type":"message","id":"broken"}')
-    const vm = new VaultManager({ piframeHomeDir: tmpDir })
-    vm.open(vaultA)
+    const vm = new ProjectManager({ piframeHomeDir: tmpDir })
+    vm.open(projectA)
     const authManager = new PiAuthManager({ agentDir })
     const extensionManager = new PiframeExtensionManager()
     const service = new PiSdkService(vm, { authManager, extensionManager, agentDir })
@@ -235,15 +235,15 @@ describe('Pi session directory resolution & custom folder filtering (B1–B6)', 
   })
 
   it('re-resolves session directory and restarts watcher when Pi settings reload', async () => {
-    const vm = new VaultManager({ piframeHomeDir: path.join(tmpDir, 'piframe-home') })
-    vm.open(vaultA)
+    const vm = new ProjectManager({ piframeHomeDir: path.join(tmpDir, 'piframe-home') })
+    vm.open(projectA)
     const authManager = new PiAuthManager({ agentDir })
     const extensionManager = new PiframeExtensionManager()
     const service = new PiSdkService(vm, { authManager, extensionManager, agentDir })
 
     try {
       const sDefault = await service.createSession('Default dir session')
-      expect(path.dirname(sDefault.sessionFile)).toBe(getPiDefaultSessionDir(vaultA, agentDir))
+      expect(path.dirname(sDefault.sessionFile)).toBe(getPiDefaultSessionDir(projectA, agentDir))
 
       // Update Pi settings to point to customSettingsDir and reload resources
       writeFileSync(

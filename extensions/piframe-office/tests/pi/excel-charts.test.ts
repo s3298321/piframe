@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ZipArchive } from '../../src/main/vault/office/ooxml'
+import { ZipArchive } from '../../src/main/project/office/ooxml'
 import { createExcelEditTool, createExcelReadTool } from '../../src/pi/excel-tools'
 import { clearLiveSpreadsheetViewForTests } from '../../src/shared/spreadsheet-view-state'
 

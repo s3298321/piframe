@@ -33,7 +33,7 @@ import {
 } from '../shared/types'
 
 export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.Element {
-  const canUseProjectScope = Boolean(ctx.vaultPath && ctx.projectTrusted)
+  const canUseProjectScope = Boolean(ctx.projectPath && ctx.projectTrusted)
   const [scope, setScope] = useState<ExtensionSettingsScope>(() =>
     canUseProjectScope ? 'project' : 'user'
   )
@@ -120,7 +120,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
         showLineNumbers,
         sketch: { width, height, shortcut }
       })
-      setStatusMsg(targetScope === 'project' ? 'Saved vault override.' : 'Saved global defaults.')
+      setStatusMsg(targetScope === 'project' ? 'Saved project override.' : 'Saved global defaults.')
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -138,7 +138,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
       const readScope = targetScope === 'project' ? 'effective' : 'user'
       const raw = await ctx.settings.getAll(readScope)
       syncFromSettings(normalizeMarkdownSettings(raw))
-      setStatusMsg(targetScope === 'project' ? 'Cleared vault overrides.' : 'Reset to defaults.')
+      setStatusMsg(targetScope === 'project' ? 'Cleared project overrides.' : 'Reset to defaults.')
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -163,9 +163,9 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
       />
 
       <SettingsSection>
-        <h4>Vault Assets Folder</h4>
+        <h4>Project Assets Folder</h4>
         <p className="pf-settings-row-desc pmd-help">
-          Vault-relative folder where pasted images and inline sketches (<code>.sketch.svg</code>) are saved.
+          Project-relative folder where pasted images and inline sketches (<code>.sketch.svg</code>) are saved.
         </p>
         <Input
           type="text"

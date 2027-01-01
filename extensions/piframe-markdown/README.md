@@ -9,12 +9,12 @@ A standard [Pi](https://github.com/earendil-works/pi) extension package with a `
   - GFM tables (including inline math with pipe protection) rendered live when inactive
   - Collapsible YAML frontmatter properties bar
   - Interactive task checkboxes (`[ ]` / `[x]`) clickable directly in the editor
-  - Inline image previews plus clipboard paste and drag-and-drop image saving into the vault assets folder
+  - Inline image previews plus clipboard paste and drag-and-drop image saving into the project assets folder
   - Inline SVG vector sketch editor (`Cmd/Ctrl+E` or Note options → **Insert sketch**) with brush, rectangle, circle, arrow, eraser, thickness, undo/redo, and resize controls saved as immutable `.sketch.svg` assets
   - Debounced autosave (`500ms`), `Cmd/Ctrl+S` manual save, flush-on-unmount, SHA-256 conflict resolution, and live external-change updates
   - Thin (centered `680px` reading column) / Wide text layout toggle, line numbers toggle, Bond (dark) & Panda (light) theme sync, inherited floating reading-size (`50%–200%`) controls, and floating **Ask about this** selection quoting into Pi side chat
 - **Custom Settings tab (`./dist/piframe/settings.mjs`):**
-  - Configures the vault assets folder (default `.assets`), default text layout, line numbers, and default inline sketch dimensions & keyboard shortcut via piframe's extension settings store.
+  - Configures the project assets folder (default `.assets`), default text layout, line numbers, and default inline sketch dimensions & keyboard shortcut via piframe's extension settings store.
 
 ## Installation
 
@@ -26,7 +26,7 @@ npm install
 npm run build
 ```
 
-Then install into Pi / piframe globally or per-vault:
+Then install into Pi / piframe globally or per-project:
 
 - **In piframe:** Open **Settings → Extensions** and install the local path to this directory.
 - **Via Pi CLI:**

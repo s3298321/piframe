@@ -97,7 +97,7 @@ export interface PiChatState {
   setModel: (provider: string, modelId: string) => Promise<void>
   setThinkingLevel: (level: PiThinkingLevel) => Promise<void>
   reloadResources: () => Promise<void>
-  setVaultTrust: (decision: 'approved' | 'denied' | null) => Promise<void>
+  setProjectTrust: (decision: 'approved' | 'denied' | null) => Promise<void>
   refreshSessions: () => Promise<PiSessionSummary[]>
   searchSessions: (query: string) => Promise<PiSessionSearchMatch[]>
   setViewedSession: (sessionId: string | null) => Promise<void>
@@ -131,7 +131,7 @@ function isOwnedByOtherWindow(
 }
 
 export function usePiChat(
-  vaultPath: string,
+  projectPath: string,
   visible: boolean,
   options?: UsePiChatOptions
 ): PiChatState {
@@ -141,7 +141,7 @@ export function usePiChat(
   currentWindowIdRef.current = currentWindowId
   const isSecondaryWindowRef = useRef(isSecondaryWindow)
   isSecondaryWindowRef.current = isSecondaryWindow
-  const storageKey = `piframe:active-session:${vaultPath}`
+  const storageKey = `piframe:active-session:${projectPath}`
   const [piEnvironment, setPiEnvironment] = useState<PiEnvironmentInfo>(DEFAULT_PI_ENVIRONMENT)
   const [liveState, setLiveState] = useState<PiLiveState | null>(null)
   const [sessions, setSessions] = useState<PiSessionSummary[]>([])
@@ -236,7 +236,7 @@ export function usePiChat(
         setPendingChatBlockRequest(pendingBlock)
       }
     } catch {
-      // Non-fatal during vault switches.
+      // Non-fatal during project switches.
     }
   }, [])
 
@@ -366,11 +366,11 @@ export function usePiChat(
     }
   }, [refreshLiveCatalog])
 
-  const setVaultTrust = useCallback(
+  const setProjectTrust = useCallback(
     async (decision: 'approved' | 'denied' | null): Promise<void> => {
       setError(null)
       try {
-        const env = await window.piframe.pi.setVaultTrust(decision)
+        const env = await window.piframe.pi.setProjectTrust(decision)
         await refreshLiveCatalog(env, activeRef.current ?? undefined)
       } catch (err) {
         setError((err as Error).message)
@@ -401,7 +401,7 @@ export function usePiChat(
     setExtensionWidgets(widgetsBySession.current.get(id) ?? {})
   }, [])
 
-  // Initial load on vault mount.
+  // Initial load on project mount.
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -467,7 +467,7 @@ export function usePiChat(
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vaultPath])
+  }, [projectPath])
 
   // Lazily fetch live models/commands when chat becomes visible.
   useEffect(() => {
@@ -1223,7 +1223,7 @@ export function usePiChat(
     setModel,
     setThinkingLevel,
     reloadResources,
-    setVaultTrust,
+    setProjectTrust,
     refreshSessions,
     searchSessions,
     setViewedSession,

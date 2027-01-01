@@ -26,7 +26,7 @@ interface CachedDiskContent {
   sessionFile: string
   mtimeMs: number
   ctimeMs: number
-  vault?: string
+  project?: string
   size: number
   messages: IndexedMessage[]
   combinedLower: string
@@ -132,7 +132,7 @@ export class SessionSearchIndex {
   async search(
     rawQuery: string,
     sessions: readonly PiSessionSummary[],
-    vault?: string
+    project?: string
   ): Promise<PiSessionSearchMatch[]> {
     const normalized = rawQuery.replace(/\s+/g, ' ').trim().toLowerCase()
     if (!normalized) return []
@@ -145,7 +145,7 @@ export class SessionSearchIndex {
       const lowerTitle = session.title.toLowerCase()
       const titleMatchesAll = terms.every((term) => lowerTitle.includes(term))
 
-      const content = await this.getSessionContent(session, vault)
+      const content = await this.getSessionContent(session, project)
       const contentMatchesAll =
         content.combinedLower.length > 0 && terms.every((term) => content.combinedLower.includes(term))
 
@@ -175,7 +175,7 @@ export class SessionSearchIndex {
 
   private async getSessionContent(
     session: PiSessionSummary,
-    vault?: string
+    project?: string
   ): Promise<{ messages: IndexedMessage[]; combinedLower: string }> {
     if (!session.sessionFile) {
       return { messages: [], combinedLower: '' }
@@ -188,7 +188,7 @@ export class SessionSearchIndex {
       if (
         cached &&
         cached.sessionFile === session.sessionFile &&
-        cached.vault === vault &&
+        cached.project === project &&
         cached.ctimeMs === fileStat.ctimeMs &&
         cached.mtimeMs === fileStat.mtimeMs &&
         cached.size === fileStat.size
@@ -197,14 +197,14 @@ export class SessionSearchIndex {
       }
       const raw = await readFile(session.sessionFile, 'utf-8')
       const parsed = parseSessionJsonl(raw)
-      if (vault && (parsed.header?.id !== session.id || !cwdMatches(parsed.header.cwd, vault))) {
+      if (project && (parsed.header?.id !== session.id || !cwdMatches(parsed.header.cwd, project))) {
         this.invalidate(session.id)
         return { messages: [], combinedLower: '' }
       }
       const indexed = indexBranchMessages(parsed.branch)
       const entry: CachedDiskContent = {
         sessionFile: session.sessionFile,
-        vault,
+        project,
         ctimeMs: fileStat.ctimeMs,
         mtimeMs: fileStat.mtimeMs,
         size: fileStat.size,
