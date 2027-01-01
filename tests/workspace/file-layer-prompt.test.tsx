@@ -104,11 +104,11 @@ describe('File-layer prompt coordination in App', () => {
     }
     const status: VaultFileLayerStatus = {
       registered: true,
-      extensionId: 'piframe-private',
-      label: 'Private Files',
+      extensionId: 'sample-layer',
+      label: 'Protected Files',
       initialized: true,
       locked: true,
-      promptEntryUrl: 'piframe-ext://piframe-private/prompt.mjs',
+      promptEntryUrl: 'piframe-ext://sample-layer/prompt.mjs',
       protectedFileCount: 1
     }
     const vaultState: VaultState = {
@@ -178,7 +178,7 @@ describe('File-layer prompt coordination in App', () => {
       extensions: {
         list: vi.fn(async () => [
           {
-            id: 'piframe-organizer',
+            id: 'sample-workspace',
             name: 'Organizer',
             version: '1.0.0',
             enabled: true,
@@ -188,10 +188,10 @@ describe('File-layer prompt coordination in App', () => {
             chatBlocks: [],
             workspaces: [
               {
-                extensionId: 'piframe-organizer',
+                extensionId: 'sample-workspace',
                 id: 'organizer',
                 label: 'Organizer',
-                entryUrl: 'piframe-ext://piframe-organizer/ws.mjs'
+                entryUrl: 'piframe-ext://sample-workspace/ws.mjs'
               }
             ]
           }

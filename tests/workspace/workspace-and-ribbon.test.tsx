@@ -591,9 +591,9 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
           activeFilePath="secret.md"
           activeNodeLocked={true}
           fileLayerPrompt={{
-            extensionId: 'piframe-private',
-            label: 'Private Files',
-            entryUrl: 'piframe-ext://piframe-private/prompt.mjs?v=1'
+            extensionId: 'sample-layer',
+            label: 'Protected Files',
+            entryUrl: 'piframe-ext://sample-layer/prompt.mjs?v=1'
           }}
           themeState={DEFAULT_THEME}
           fileHandler={mdHandler}

@@ -129,11 +129,11 @@ function setupAppMocks(
       }),
       getFileLayerStatus: vi.fn(async () => ({
         registered: fileLayerLocked,
-        extensionId: fileLayerLocked ? 'piframe-private' : null,
-        label: fileLayerLocked ? 'Private Files' : null,
+        extensionId: fileLayerLocked ? 'sample-layer' : null,
+        label: fileLayerLocked ? 'Protected Files' : null,
         initialized: fileLayerLocked,
         locked: fileLayerLocked,
-        promptEntryUrl: fileLayerLocked ? 'piframe-ext://piframe-private/prompt.mjs' : null,
+        promptEntryUrl: fileLayerLocked ? 'piframe-ext://sample-layer/prompt.mjs' : null,
         protectedFileCount: protectedSet.size
       })),
       onFileLayerStatusChanged: vi.fn(() => () => {})
@@ -179,10 +179,10 @@ function setupAppMocks(
           ],
           workspaces: [
             {
-              extensionId: 'piframe-organizer',
+              extensionId: 'sample-workspace',
               id: 'organizer',
               label: 'Organizer',
-              entryUrl: 'piframe-ext://piframe-organizer/workspace.mjs'
+              entryUrl: 'piframe-ext://sample-workspace/workspace.mjs'
             }
           ],
           chatBlocks: [],

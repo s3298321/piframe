@@ -45,7 +45,7 @@ function createHarness(options: HarnessOptions = {}) {
   )
   let installedWorkspaces: InstalledWorkspaceDescriptor[] = options.installedWorkspaces ?? [
     {
-      extensionId: 'piframe-organizer',
+      extensionId: 'sample-workspace',
       workspaceId: 'organizer',
       label: 'Organizer',
       extensionName: 'Organizer',
@@ -141,7 +141,7 @@ describe('NavigationCoordinator', () => {
     })
     expect(h.coordinator.getActiveWorkspace({ sessionId: 's1' })).toEqual({
       kind: 'extension',
-      extensionId: 'piframe-organizer',
+      extensionId: 'sample-workspace',
       workspaceId: 'organizer',
       label: 'Organizer',
       activeFilePath: 'notes/from-101.md'
@@ -165,7 +165,7 @@ describe('NavigationCoordinator', () => {
 
     const navPromise = h.coordinator.navigateWorkspace(
       {
-        extensionId: 'piframe-organizer',
+        extensionId: 'sample-workspace',
         workspaceId: 'organizer',
         action: 'openTask',
         payload: { taskId: 't-1' }
@@ -176,7 +176,7 @@ describe('NavigationCoordinator', () => {
     expect(h.sent[1]?.windowId).toBe(101)
     expect(h.sent[1]?.command).toMatchObject({
       kind: 'workspaceAction',
-      extensionId: 'piframe-organizer',
+      extensionId: 'sample-workspace',
       workspaceId: 'organizer',
       action: 'openTask',
       payload: { taskId: 't-1' }
@@ -213,7 +213,7 @@ describe('NavigationCoordinator', () => {
     expect(
       await h.coordinator.navigateWorkspace(
         {
-          extensionId: 'piframe-organizer',
+          extensionId: 'sample-workspace',
           workspaceId: 'organizer',
           action: 'openBoard'
         },
@@ -287,7 +287,7 @@ describe('NavigationCoordinator', () => {
     const h = createHarness({
       openWindows: [101],
       focusedWindowId: 101,
-      hiddenRibbonWorkspaces: ['piframe-organizer:organizer']
+      hiddenRibbonWorkspaces: ['sample-workspace:organizer']
     })
 
     const visible = h.coordinator.listWorkspaces()
@@ -303,13 +303,13 @@ describe('NavigationCoordinator', () => {
       ok: false,
       error: "Workspace 'Organizer' is hidden from the ribbon."
     })
-    expect(await h.coordinator.openWorkspace('piframe-organizer:organizer')).toEqual({
+    expect(await h.coordinator.openWorkspace('sample-workspace:organizer')).toEqual({
       ok: false,
       error: "Workspace 'Organizer' is hidden from the ribbon."
     })
     expect(
       await h.coordinator.navigateWorkspace({
-        extensionId: 'piframe-organizer',
+        extensionId: 'sample-workspace',
         workspaceId: 'organizer',
         action: 'openBoard'
       })
