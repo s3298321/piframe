@@ -411,7 +411,7 @@ describe('piframe-email workspace UI', () => {
           onArchive={vi.fn()}
           onTrash={vi.fn()}
           onMoveToInbox={vi.fn()}
-          onAskPi={vi.fn()}
+          onAskSelection={vi.fn()}
           onOpenExternal={onOpenExternal}
         />
       )
@@ -503,14 +503,22 @@ describe('piframe-email workspace UI', () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }))
     })
-    const dialog = document.body.querySelector('[role="dialog"]')
-    expect(dialog).not.toBeNull()
-    expect(dialog?.textContent).toContain('New Message')
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    const composePane = container.querySelector('.mail-compose-pane')
+    expect(composePane).not.toBeNull()
+    expect(composePane?.querySelector('input[aria-label="To"]')).not.toBeNull()
+    expect(composePane?.querySelector('input[aria-label="Subject"]')).not.toBeNull()
+    // Middle column stays on Inbox instead of switching to Drafts
+    const listTitle = container.querySelector('.mail-list-title')
+    expect(listTitle?.textContent).toBe('Inbox')
   })
 
-  it('handles @piframe/navigation open_draft command and Ask Pi rich quote metadata', async () => {
+  it('handles @piframe/navigation open_draft command and exposes Ask about this only on email body selection (no Ask Pi button)', async () => {
     const draft = makeDraft({ id: 'draft_42', subject: 'Budget Follow-up' })
-    const message = makeMessage()
+    const message = makeMessage({
+      textBody: 'Sharing the updated draft before tomorrow.',
+      htmlBody: '<p>Sharing the updated draft before tomorrow.</p>'
+    })
     const mock = createMockWorkspaceContext({
       rpcImpl: (method, params) => {
         if (method === 'email.getSnapshot') {
@@ -531,7 +539,7 @@ describe('piframe-email workspace UI', () => {
     })
     await flushMicrotasks()
 
-    // Select thread and click Ask Pi
+    // Select thread
     const threadRow = container.querySelector('.mail-thread-row') as HTMLButtonElement | null
     expect(threadRow).not.toBeNull()
     await act(async () => {
@@ -539,16 +547,52 @@ describe('piframe-email workspace UI', () => {
     })
     await flushMicrotasks()
 
+    // No static "Ask Pi" button anywhere in reading pane
     const askPiBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Ask Pi')
     )
-    expect(askPiBtn).toBeTruthy()
+    expect(askPiBtn).toBeUndefined()
+
+    // Selecting text outside the email body (in the subject heading) must NOT show the Ask pill
+    const subjectEl = container.querySelector('.mail-reading-subject') as HTMLElement | null
+    expect(subjectEl?.firstChild).not.toBeNull()
+    const subjectRange = document.createRange()
+    subjectRange.setStart(subjectEl!.firstChild!, 0)
+    subjectRange.setEnd(subjectEl!.firstChild!, 5)
+    subjectRange.getBoundingClientRect = () =>
+      ({ left: 100, top: 80, width: 60, height: 18, right: 160, bottom: 98, x: 100, y: 80, toJSON: () => ({}) }) as DOMRect
+    const sel = window.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(subjectRange)
     await act(async () => {
-      askPiBtn!.click()
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+    expect(container.querySelector('.pf-ask-about')).toBeNull()
+
+    // Selecting text inside the email body MUST show the floating "Ask about this" pill
+    const bodyParagraph = container.querySelector('.mail-html-body p') as HTMLElement | null
+    expect(bodyParagraph?.firstChild).not.toBeNull()
+    const bodyRange = document.createRange()
+    bodyRange.setStart(bodyParagraph!.firstChild!, 0)
+    bodyRange.setEnd(bodyParagraph!.firstChild!, 25)
+    bodyRange.getBoundingClientRect = () =>
+      ({ left: 200, top: 220, width: 140, height: 18, right: 340, bottom: 238, x: 200, y: 220, toJSON: () => ({}) }) as DOMRect
+    sel.removeAllRanges()
+    sel.addRange(bodyRange)
+    await act(async () => {
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+
+    const askPill = container.querySelector('.pf-ask-about') as HTMLButtonElement | null
+    expect(askPill).not.toBeNull()
+    expect(askPill?.textContent).toBe('Ask about this')
+    await act(async () => {
+      askPill!.click()
     })
 
     expect(mock.askAbout).toHaveBeenCalledTimes(1)
     const quote = mock.askAbout.mock.calls[0][0]
+    expect(quote.text).toBe('Sharing the updated draft')
     expect(quote.source).toBe('extension')
     expect(quote.meta?.label).toBe('Email: Q1 Roadmap Review')
     expect(String(quote.meta?.context)).toContain('thr_1')
@@ -556,7 +600,7 @@ describe('piframe-email workspace UI', () => {
     expect(String(quote.meta?.context)).toContain('msg_1')
     expect(mock.openChat).toHaveBeenCalledTimes(1)
 
-    // Dispatch direct open_draft navigation command
+    // Dispatch direct open_draft navigation command (also no Ask Pi button in DraftView)
     await act(async () => {
       const result = await mock.navigate('open_draft', { draftId: 'draft_42' })
       expect(result).toEqual({ ok: true })
@@ -567,6 +611,10 @@ describe('piframe-email workspace UI', () => {
       el.textContent?.includes('Drafts')
     )
     expect(draftRadio?.getAttribute('aria-checked')).toBe('true')
+    const draftAskPiBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Ask Pi')
+    )
+    expect(draftAskPiBtn).toBeUndefined()
     const subjectInput = container.querySelector(
       '.mail-draft-pane input[aria-label="Draft subject"]'
     ) as HTMLInputElement | null
@@ -871,44 +919,45 @@ describe('piframe-email workspace UI', () => {
     expect(container.textContent).toContain('Fetched directly by open_thread')
   })
 
-  it('uses email_send (not email_send_draft) in Ask Pi draft context', async () => {
-    const draft = makeDraft({ id: 'draft_ctx', subject: 'Launch Note', body: 'Ready to send.' })
-    const mock = createMockWorkspaceContext({
-      rpcImpl: (method, params) => {
-        if (method === 'email.getSnapshot') {
-          const rec = (params ?? {}) as { folder?: string }
-          return makeSnapshot({
-            threads: rec.folder === 'drafts' ? [] : [makeThread()],
-            drafts: [draft]
-          })
-        }
-        return undefined
-      }
+  it('aligns inline SVG icons in reading-pane action buttons and falls back to snippet when body is empty', async () => {
+    const thread = makeThread({ snippet: 'Fallback preview text when body is empty.' })
+    const message = makeMessage({
+      textBody: '',
+      htmlBody: undefined,
+      snippet: 'Fallback preview text when body is empty.'
     })
 
     root = createRoot(container)
     await act(async () => {
-      root!.render(<EmailApp ctx={mock.ctx} />)
+      root!.render(
+        <ReadingPane
+          thread={thread}
+          messages={[message]}
+          account={makeAccount()}
+          loading={false}
+          blockRemoteImages={true}
+          onReply={vi.fn()}
+          onToggleStar={vi.fn()}
+          onToggleRead={vi.fn()}
+          onArchive={vi.fn()}
+          onTrash={vi.fn()}
+          onMoveToInbox={vi.fn()}
+          onAskSelection={vi.fn()}
+          onOpenExternal={vi.fn(async () => {})}
+        />
+      )
     })
-    await flushMicrotasks()
 
-    await act(async () => {
-      await mock.navigate('open_draft', { draftId: 'draft_ctx' })
-    })
-    await flushMicrotasks()
+    const bodyPre = container.querySelector('.mail-text-body')
+    expect(bodyPre?.textContent).toBe('Fallback preview text when body is empty.')
 
-    const askPiBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Ask Pi')
-    )
-    expect(askPiBtn).toBeTruthy()
-    await act(async () => {
-      askPiBtn!.click()
-    })
-
-    expect(mock.askAbout).toHaveBeenCalledTimes(1)
-    const context = String(mock.askAbout.mock.calls[0][0].meta?.context ?? '')
-    expect(context).toContain('email_send')
-    expect(context).not.toContain('email_send_draft')
+    const cssPath = path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles.css')
+    const css = fs.readFileSync(cssPath, 'utf8')
+    const readingBtnLabelBlock =
+      /\.mail-reading-actions\s+\.pf-btn-label\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(readingBtnLabelBlock).toContain('display: inline-flex')
+    expect(readingBtnLabelBlock).toContain('align-items: center')
+    expect(readingBtnLabelBlock).toMatch(/gap:\s*[\d.]+(?:rem|px)/)
   })
 
   it('scrubs obfuscated CSS remote images, strips position fixed/sticky, and enforces reading pane containment', () => {
@@ -1043,5 +1092,86 @@ describe('piframe-email workspace UI', () => {
     expect(labelBlock).toContain('align-items: center')
     expect(labelBlock).toMatch(/gap:\s*\d+px/)
     expect(labelBlock).toContain('overflow: visible')
+  })
+
+  it('opens compose inline in the right pane without changing the middle column and supports Cc/Bcc toggles and Outlook-style borderless inputs', async () => {
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method, params) => {
+        if (method === 'email.getSnapshot') return makeSnapshot()
+        if (method === 'email.getThread') return [makeMessage()]
+        if (method === 'email.createDraft') {
+          const p = (params ?? {}) as Record<string, unknown>
+          return makeDraft({
+            id: 'draft_new_1',
+            subject: String(p.subject ?? ''),
+            body: String(p.body ?? '')
+          })
+        }
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    // Click Compose in header
+    const composeBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Compose')
+    ) as HTMLButtonElement | undefined
+    expect(composeBtn).toBeTruthy()
+    await act(async () => {
+      composeBtn!.click()
+    })
+
+    // No modal dialog; inline compose renders in right pane while middle column remains Inbox
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    const composePane = container.querySelector('.mail-compose-pane')
+    expect(composePane).not.toBeNull()
+    expect(container.querySelector('.mail-list-title')?.textContent).toBe('Inbox')
+
+    // Cc and Bcc rows hidden until toggled via right-aligned inline buttons
+    expect(composePane?.querySelector('input[aria-label="Cc"]')).toBeNull()
+    expect(composePane?.querySelector('input[aria-label="Bcc"]')).toBeNull()
+
+    const ccToggle = Array.from(composePane!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Cc'
+    ) as HTMLButtonElement | undefined
+    const bccToggle = Array.from(composePane!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Bcc'
+    ) as HTMLButtonElement | undefined
+    expect(ccToggle).toBeTruthy()
+    expect(bccToggle).toBeTruthy()
+
+    await act(async () => {
+      ccToggle!.click()
+    })
+    expect(composePane?.querySelector('input[aria-label="Cc"]')).not.toBeNull()
+
+    await act(async () => {
+      bccToggle!.click()
+    })
+    expect(composePane?.querySelector('input[aria-label="Bcc"]')).not.toBeNull()
+
+    // Clicking a thread in the middle column exits compose back to ReadingPane
+    const threadRow = container.querySelector('.mail-thread-row') as HTMLButtonElement | null
+    expect(threadRow).not.toBeNull()
+    await act(async () => {
+      threadRow!.click()
+    })
+    await flushMicrotasks()
+    expect(container.querySelector('.mail-compose-pane')).toBeNull()
+    expect(container.querySelector('.mail-reading-pane')).not.toBeNull()
+
+    // Verify Outlook-style borderless compose field styles in stylesheet
+    const cssPath = path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles.css')
+    const css = fs.readFileSync(cssPath, 'utf8')
+    const composeRowBlock = /\.mail-compose-row\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(composeRowBlock).toContain('border-bottom:')
+    const composeInputBlock = /\.mail-compose-input\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(composeInputBlock).toContain('background: transparent')
+    expect(composeInputBlock).toContain('border: 0')
   })
 })

@@ -309,7 +309,8 @@
 }
 
 .mail-reading-pane,
-.mail-draft-pane {
+.mail-draft-pane,
+.mail-compose-pane {
   flex: 1;
 }
 
@@ -733,6 +734,17 @@
   flex-wrap: wrap;
 }
 
+.mail-reading-actions .pf-btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.mail-reading-actions .pf-btn-label > svg {
+  flex: none;
+  display: block;
+}
+
 .mail-reading-scroll {
   flex: 1;
   min-height: 0;
@@ -921,40 +933,182 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Draft View ---------- */
+/* ---------- Inline Compose & Draft Editor (Outlook-Style Borderless Rows) ---------- */
 
-.mail-draft-form {
+.mail-compose-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.mail-compose-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px;
+  padding: 8px 20px 18px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
 }
 
-.mail-draft-body {
-  min-height: 220px;
-  flex: 1;
-  resize: vertical;
-  font-family: inherit;
-  font-size: 0.86rem;
-  line-height: 1.55;
+.mail-compose-banners {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  padding-bottom: 4px;
 }
 
-.mail-draft-footer {
+.mail-compose-fields {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+}
+
+.mail-compose-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 20px;
-  border-top: 1px solid color-mix(in srgb, var(--pane-divider) 75%, transparent);
+  gap: 10px;
+  min-height: 42px;
+  padding: 4px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--pane-divider) 85%, transparent);
+  transition: border-color 140ms ease;
 }
 
-.mail-draft-footer-group {
+.mail-compose-row:focus-within {
+  border-bottom-color: var(--accent);
+}
+
+.mail-compose-row--subject {
+  min-height: 44px;
+}
+
+.mail-compose-pill {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  min-width: 44px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control, 6px);
+  background: color-mix(in srgb, var(--sheet-surface) 72%, transparent);
+  background-clip: padding-box;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--muted);
+  user-select: none;
+}
+
+.mail-compose-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 2px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.mail-compose-input::placeholder {
+  color: var(--muted);
+  opacity: 0.78;
+}
+
+.mail-compose-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mail-compose-subject-input {
+  height: 34px;
+  font-size: 0.94rem;
+  font-weight: 500;
+}
+
+.mail-compose-select {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px 0 2px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.mail-compose-select option {
+  background: var(--sheet-bg);
+  color: var(--fg);
+}
+
+.mail-compose-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mail-compose-cc-toggles {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mail-compose-cc-toggle {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  padding: 3px 7px;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mail-compose-cc-toggle:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--fg);
+}
+
+.mail-compose-cc-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.mail-compose-textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 220px;
+  padding: 14px 2px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  resize: none;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.mail-compose-textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.72;
+}
+
+.mail-compose-textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* ---------- Compose Dialog (Dark Inset Sheet Parity) ---------- */

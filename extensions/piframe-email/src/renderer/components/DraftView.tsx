@@ -1,15 +1,5 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
-import {
-  Badge,
-  Banner,
-  Button,
-  ConfirmDialog,
-  Field,
-  Input,
-  Select,
-  StateCard,
-  Textarea
-} from '@piframe/ui/react'
+import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import { Badge, Banner, Button, ConfirmDialog, IconButton, StateCard } from '@piframe/ui/react'
 import { formatAddressList, parseAddressList } from '../../shared/email-utils'
 import type { EmailAccountView, EmailDraft, UpdateDraftInput } from '../../shared/types'
 
@@ -19,7 +9,25 @@ export interface DraftViewProps {
   onSaveDraft: (patch: UpdateDraftInput) => Promise<EmailDraft>
   onSendDraft: (draftId: string) => Promise<unknown>
   onDeleteDraft: (draftId: string) => Promise<void>
-  onAskPi: (draft: EmailDraft) => void
+}
+
+function SendGlyph(): JSX.Element {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M22 2 11 13" />
+      <path d="M22 2 15 22l-4-9-9-4 20-7Z" />
+    </svg>
+  )
 }
 
 function draftKey(draft: EmailDraft): string {
@@ -42,13 +50,19 @@ export function DraftView({
   accounts,
   onSaveDraft,
   onSendDraft,
-  onDeleteDraft,
-  onAskPi
+  onDeleteDraft
 }: DraftViewProps): JSX.Element {
+  const fromId = useId()
+  const toId = useId()
+  const ccId = useId()
+  const bccId = useId()
+
   const [accountId, setAccountId] = useState('')
   const [toText, setToText] = useState('')
   const [ccText, setCcText] = useState('')
   const [bccText, setBccText] = useState('')
+  const [showCc, setShowCc] = useState(false)
+  const [showBcc, setShowBcc] = useState(false)
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [dirty, setDirty] = useState(false)
@@ -61,6 +75,8 @@ export function DraftView({
   const sendingRef = useRef(false)
   const loadedDraftIdRef = useRef<string | null>(null)
   const loadedKeyRef = useRef<string>('')
+  const ccInputRef = useRef<HTMLInputElement>(null)
+  const bccInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!draft) {
@@ -78,10 +94,14 @@ export function DraftView({
       return
     }
     if (!isSameDraft || nextKey !== loadedKeyRef.current) {
+      const ccStr = formatAddressList(draft.cc)
+      const bccStr = formatAddressList(draft.bcc)
       setAccountId(draft.accountId)
       setToText(formatAddressList(draft.to))
-      setCcText(formatAddressList(draft.cc))
-      setBccText(formatAddressList(draft.bcc))
+      setCcText(ccStr)
+      setBccText(bccStr)
+      setShowCc(Boolean(ccStr))
+      setShowBcc(Boolean(bccStr))
       setSubject(draft.subject)
       setBody(draft.body)
       setDirty(false)
@@ -173,10 +193,34 @@ export function DraftView({
     setDirty(true)
   }
 
+  const handleBodyKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault()
+      void handleSend()
+    }
+  }
+
   return (
     <section className="mail-pane mail-draft-pane" aria-label="Draft editor">
       <div className="mail-reading-header">
         <div className="mail-reading-actions">
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={isSending || isTerminal}
+            onClick={() => void handleSend()}
+          >
+            <SendGlyph />
+            <span>{isSending ? 'Sending…' : 'Send'}</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={saving || isSending || isTerminal}
+            onClick={() => void handleSave()}
+          >
+            {saving ? 'Saving…' : 'Save Draft'}
+          </Button>
           <Badge tone={statusTone}>
             {draft.status === 'sending'
               ? 'Sending…'
@@ -191,141 +235,187 @@ export function DraftView({
                       : 'Draft'}
           </Badge>
         </div>
-        <Button variant="secondary" size="sm" icon="sparkles" onClick={() => onAskPi(draft)}>
-          Ask Pi
-        </Button>
+
+        <div className="mail-reading-actions">
+          <IconButton
+            icon="trash"
+            variant="danger"
+            size="sm"
+            aria-label="Discard"
+            tooltip="Discard draft"
+            disabled={isSending || isTerminal}
+            onClick={() => setConfirmDiscard(true)}
+          />
+        </div>
       </div>
 
-      <div className="mail-draft-form">
-        {draft.lastError && <Banner tone="err">{draft.lastError}</Banner>}
-        {formError && <Banner tone="err">{formError}</Banner>}
-        {externalUpdated && (
-          <Banner
-            tone="info"
-            actions={
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setAccountId(draft.accountId)
-                  setToText(formatAddressList(draft.to))
-                  setCcText(formatAddressList(draft.cc))
-                  setBccText(formatAddressList(draft.bcc))
-                  setSubject(draft.subject)
-                  setBody(draft.body)
-                  loadedKeyRef.current = draftKey(draft)
-                  setDirty(false)
-                  setExternalUpdated(false)
-                }}
+      <div className="mail-compose-scroll">
+        {(draft.lastError || formError || externalUpdated) && (
+          <div className="mail-compose-banners">
+            {draft.lastError && <Banner tone="err">{draft.lastError}</Banner>}
+            {formError && <Banner tone="err">{formError}</Banner>}
+            {externalUpdated && (
+              <Banner
+                tone="info"
+                actions={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const ccStr = formatAddressList(draft.cc)
+                      const bccStr = formatAddressList(draft.bcc)
+                      setAccountId(draft.accountId)
+                      setToText(formatAddressList(draft.to))
+                      setCcText(ccStr)
+                      setBccText(bccStr)
+                      setShowCc(Boolean(ccStr))
+                      setShowBcc(Boolean(bccStr))
+                      setSubject(draft.subject)
+                      setBody(draft.body)
+                      loadedKeyRef.current = draftKey(draft)
+                      setDirty(false)
+                      setExternalUpdated(false)
+                    }}
+                  >
+                    Reload
+                  </Button>
+                }
               >
-                Reload
-              </Button>
-            }
-          >
-            This draft was updated externally.
-          </Banner>
+                This draft was updated externally.
+              </Banner>
+            )}
+          </div>
         )}
 
-        {accounts.length > 0 && (
-          <Field label="From">
-            <Select
-              aria-label="Draft account"
-              value={accountId}
-              disabled={isSending || isTerminal}
-              onChange={(e) => markDirty(setAccountId)(e.target.value)}
-            >
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name} {acc.email ? `<${acc.email}>` : ''}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
+        <div className="mail-compose-fields">
+          {accounts.length > 0 && (
+            <div className="mail-compose-row">
+              <label className="mail-compose-pill" htmlFor={fromId}>
+                From
+              </label>
+              <select
+                id={fromId}
+                aria-label="Draft account"
+                className="mail-compose-select"
+                value={accountId}
+                disabled={isSending || isTerminal}
+                onChange={(e) => markDirty(setAccountId)(e.target.value)}
+              >
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} {acc.email ? `<${acc.email}>` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
-        <Field label="To">
-          <Input
-            aria-label="Draft to"
-            value={toText}
-            disabled={isSending || isTerminal}
-            placeholder="name@example.com"
-            onChange={(e) => markDirty(setToText)(e.target.value)}
-          />
-        </Field>
+          <div className="mail-compose-row">
+            <label className="mail-compose-pill" htmlFor={toId}>
+              To
+            </label>
+            <input
+              id={toId}
+              type="text"
+              aria-label="Draft to"
+              className="mail-compose-input"
+              value={toText}
+              disabled={isSending || isTerminal}
+              placeholder="Add recipients"
+              onChange={(e) => markDirty(setToText)(e.target.value)}
+            />
+            {(!showCc || !showBcc) && (
+              <div className="mail-compose-cc-toggles">
+                {!showCc && (
+                  <button
+                    type="button"
+                    className="mail-compose-cc-toggle"
+                    disabled={isSending || isTerminal}
+                    onClick={() => {
+                      setShowCc(true)
+                      requestAnimationFrame(() => ccInputRef.current?.focus())
+                    }}
+                  >
+                    Cc
+                  </button>
+                )}
+                {!showBcc && (
+                  <button
+                    type="button"
+                    className="mail-compose-cc-toggle"
+                    disabled={isSending || isTerminal}
+                    onClick={() => {
+                      setShowBcc(true)
+                      requestAnimationFrame(() => bccInputRef.current?.focus())
+                    }}
+                  >
+                    Bcc
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
-        <div className="mail-dialog-cc-row">
-          <Field label="Cc">
-            <Input
-              aria-label="Draft cc"
-              value={ccText}
+          {showCc && (
+            <div className="mail-compose-row">
+              <label className="mail-compose-pill" htmlFor={ccId}>
+                Cc
+              </label>
+              <input
+                ref={ccInputRef}
+                id={ccId}
+                type="text"
+                aria-label="Draft cc"
+                className="mail-compose-input"
+                value={ccText}
+                disabled={isSending || isTerminal}
+                placeholder="Add Cc recipients"
+                onChange={(e) => markDirty(setCcText)(e.target.value)}
+              />
+            </div>
+          )}
+
+          {showBcc && (
+            <div className="mail-compose-row">
+              <label className="mail-compose-pill" htmlFor={bccId}>
+                Bcc
+              </label>
+              <input
+                ref={bccInputRef}
+                id={bccId}
+                type="text"
+                aria-label="Draft bcc"
+                className="mail-compose-input"
+                value={bccText}
+                disabled={isSending || isTerminal}
+                placeholder="Add Bcc recipients"
+                onChange={(e) => markDirty(setBccText)(e.target.value)}
+              />
+            </div>
+          )}
+
+          <div className="mail-compose-row mail-compose-row--subject">
+            <input
+              type="text"
+              aria-label="Draft subject"
+              className="mail-compose-input mail-compose-subject-input"
+              value={subject}
               disabled={isSending || isTerminal}
-              placeholder="Optional"
-              onChange={(e) => markDirty(setCcText)(e.target.value)}
+              placeholder="Add a subject"
+              onChange={(e) => markDirty(setSubject)(e.target.value)}
             />
-          </Field>
-          <Field label="Bcc">
-            <Input
-              aria-label="Draft bcc"
-              value={bccText}
-              disabled={isSending || isTerminal}
-              placeholder="Optional"
-              onChange={(e) => markDirty(setBccText)(e.target.value)}
-            />
-          </Field>
+          </div>
         </div>
 
-        <Field label="Subject">
-          <Input
-            aria-label="Draft subject"
-            value={subject}
-            disabled={isSending || isTerminal}
-            placeholder="Subject"
-            onChange={(e) => markDirty(setSubject)(e.target.value)}
-          />
-        </Field>
-
-        <Field label="Message">
-          <Textarea
-            aria-label="Draft body"
-            className="mail-draft-body"
-            value={body}
-            disabled={isSending || isTerminal}
-            placeholder="Write your email…"
-            onChange={(e) => markDirty(setBody)(e.target.value)}
-          />
-        </Field>
-      </div>
-
-      <div className="mail-draft-footer">
-        <Button
-          variant="ghost"
-          size="sm"
-          icon="trash"
-          className="mail-btn-danger-ghost"
+        <textarea
+          aria-label="Draft body"
+          className="mail-compose-textarea"
+          value={body}
           disabled={isSending || isTerminal}
-          onClick={() => setConfirmDiscard(true)}
-        >
-          Discard
-        </Button>
-
-        <div className="mail-draft-footer-group">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={saving || isSending || isTerminal}
-            onClick={() => void handleSave()}
-          >
-            {saving ? 'Saving…' : 'Save Draft'}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={isSending || isTerminal}
-            onClick={() => void handleSend()}
-          >
-            {isSending ? 'Sending…' : 'Send'}
-          </Button>
-        </div>
+          placeholder="Write your email…"
+          onChange={(e) => markDirty(setBody)(e.target.value)}
+          onKeyDown={handleBodyKeyDown}
+        />
       </div>
 
       {confirmDiscard && (
