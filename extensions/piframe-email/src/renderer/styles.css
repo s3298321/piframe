@@ -577,7 +577,7 @@
   gap: 6px;
   padding: 0 8px 0 0;
   border-bottom: 1px solid color-mix(in srgb, var(--pane-divider) 50%, transparent);
-  transition: background-color 120ms ease;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
 }
 
 .mail-thread-item:hover {
@@ -586,7 +586,10 @@
 
 .mail-thread-item.is-selected {
   background: var(--glass-card-bg-active);
-  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.mail-thread-item.is-unread {
+  box-shadow: inset 3px 0 0 var(--status-unread);
 }
 
 .mail-thread-row {
@@ -634,24 +637,29 @@
 
 .mail-thread-sender {
   font-size: 0.82rem;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.mail-thread-item.is-unread .mail-thread-sender,
-.mail-thread-item.is-unread .mail-thread-subject {
+.mail-thread-item.is-unread .mail-thread-sender {
   font-weight: 600;
 }
 
 .mail-thread-date {
   flex: none;
   font-size: 0.7rem;
+  font-weight: 400;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.mail-thread-item.is-unread .mail-thread-date {
+  font-weight: 600;
+  color: var(--status-unread);
 }
 
 .mail-thread-subject-row {
@@ -665,11 +673,16 @@
   flex: 1;
   min-width: 0;
   font-size: 0.8rem;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mail-thread-item.is-unread .mail-thread-subject {
+  font-weight: 600;
+  color: var(--status-unread);
 }
 
 .mail-thread-snippet {
