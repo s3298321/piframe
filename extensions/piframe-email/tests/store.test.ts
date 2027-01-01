@@ -8,6 +8,7 @@ import {
   EmailStore,
   EmailValidationError
 } from '../src/main/store'
+import { markRemoteExplicitFields, type RemoteMessageRecord } from '../src/main/sync/types'
 import type { EmailAccountSyncBinding } from '../src/shared/types'
 
 let tmpDir: string
@@ -698,5 +699,99 @@ describe('EmailStore', () => {
     const healed = store.getMessage(corrupted.id)
     expect(healed?.textBody).toBe('Clean plain text')
     expect(healed?.htmlBody).toBe('<div><p>Rendered HTML</p></div>')
+  })
+
+  it('preserves existing sender, subject, date, and flags when upserting an incomplete remote stub', () => {
+    const store = new EmailStore(tmpDir)
+    store.createAccount({ id: 'gmail', name: 'Gmail', email: 'me@gmail.com' })
+
+    const created = store.upsertRemoteMessage('gmail', {
+      remoteId: 'gm_meta_1',
+      remoteThreadId: 'thr_meta_1',
+      folder: 'inbox',
+      labels: ['INBOX', 'UNREAD', 'STARRED'],
+      from: 'Netflix <info@members.netflix.com>',
+      to: 'me@gmail.com',
+      subject: 'NFL Netflix Gameday',
+      snippet: 'Watch live soon',
+      textBody: 'Watch live soon',
+      date: '2026-12-31T16:04:24.000Z',
+      isRead: false,
+      isStarred: true
+    }).message
+
+    // Simulate an ids_only stub with empty/fabricated fields and empty explicit field set
+    const incompleteStub: RemoteMessageRecord = markRemoteExplicitFields(
+      {
+        remoteId: 'gm_meta_1',
+        remoteThreadId: 'thr_meta_1',
+        folder: 'inbox',
+        labels: [],
+        from: { email: '' },
+        to: [],
+        subject: '',
+        snippet: '',
+        date: '2027-01-01T21:16:55.483Z',
+        isRead: true,
+        isStarred: false,
+        hasAttachments: false
+      },
+      new Set()
+    )
+
+    store.upsertRemoteMessage('gmail', incompleteStub, { skipBodyWriteIfExists: true })
+
+    const after = store.findMessageByRemoteId('gmail', 'gm_meta_1')
+    expect(after?.id).toBe(created.id)
+    expect(after?.from).toEqual({ name: 'Netflix', email: 'info@members.netflix.com' })
+    expect(after?.subject).toBe('NFL Netflix Gameday')
+    expect(after?.date).toBe('2026-12-31T16:04:24.000Z')
+    expect(after?.labels).toEqual(['INBOX', 'UNREAD', 'STARRED'])
+    expect(after?.isRead).toBe(false)
+    expect(after?.isStarred).toBe(true)
+    expect(after?.to).toEqual([{ email: 'me@gmail.com' }])
+  })
+
+  it('self-heals corrupted summary index entries with empty sender and subject from intact cached body files', () => {
+    const store = new EmailStore(tmpDir)
+    store.createAccount({ id: 'gmail', name: 'Gmail', email: 'me@gmail.com' })
+
+    const created = store.upsertRemoteMessage('gmail', {
+      remoteId: 'gm_heal_1',
+      remoteThreadId: 'thr_heal_1',
+      folder: 'inbox',
+      labels: ['INBOX', 'UNREAD'],
+      from: 'Twitch <no-reply@twitch.tv>',
+      to: 'me@gmail.com',
+      subject: 'Gift sub received',
+      textBody: 'Enjoy your sub',
+      date: '2026-12-31T21:30:50.000Z',
+      isRead: false,
+      isStarred: false
+    }).message
+
+    // Simulate the 0.2.3 bug having clobbered messages-index.json while leaving the body file intact
+    const indexPath = path.join(store.rootDir, 'messages-index.json')
+    const rawIndex = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
+    rawIndex.messages[0].from = { email: '' }
+    rawIndex.messages[0].subject = ''
+    rawIndex.messages[0].date = '2027-01-01T21:16:55.483Z'
+    rawIndex.messages[0].labels = []
+    rawIndex.messages[0].isRead = true
+    fs.writeFileSync(indexPath, `${JSON.stringify(rawIndex, null, 2)}\n`, 'utf8')
+
+    const listed = store.listMessages({ accountId: 'gmail' })
+    expect(listed).toHaveLength(1)
+    expect(listed[0].id).toBe(created.id)
+    expect(listed[0].from).toEqual({ name: 'Twitch', email: 'no-reply@twitch.tv' })
+    expect(listed[0].subject).toBe('Gift sub received')
+    expect(listed[0].date).toBe('2026-12-31T21:30:50.000Z')
+    expect(listed[0].labels).toEqual(['INBOX', 'UNREAD'])
+    expect(listed[0].isRead).toBe(false)
+
+    // Verify the repaired summary was persisted back to messages-index.json
+    const persistedIndex = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
+    expect(persistedIndex.messages[0].subject).toBe('Gift sub received')
+    expect(persistedIndex.messages[0].from).toEqual({ name: 'Twitch', email: 'no-reply@twitch.tv' })
   })
 })

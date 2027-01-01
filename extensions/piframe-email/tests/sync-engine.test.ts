@@ -7,6 +7,7 @@ import { SyncStateStore } from '../src/main/sync-state-store'
 import { EmailSyncEngine } from '../src/main/sync/engine'
 import {
   EmailSyncAuthRequiredError,
+  markRemoteExplicitFields,
   type EmailPullMessagesParams,
   type EmailPullMessagesResult,
   type EmailSyncAdapter,
@@ -866,5 +867,69 @@ describe('EmailSyncEngine', () => {
 
     const logs = syncStateStore.read().log
     expect(logs.some((entry) => entry.action === 'sync_complete' && /1 message/i.test(entry.message))).toBe(true)
+  })
+
+  it('does not clobber existing cached message metadata if a subsequent sync yields an incomplete stub', async () => {
+    const store = new EmailStore(tmpDir)
+    const syncStateStore = new SyncStateStore(tmpDir)
+    store.createAccount({ id: 'gmail', name: 'Gmail', email: 'alice@gmail.com', isDefault: true })
+
+    // Initial sync caches full message + body
+    store.upsertRemoteMessage('gmail', {
+      remoteId: 'gm_keep_1',
+      remoteThreadId: 'rthr_1',
+      folder: 'inbox',
+      labels: ['INBOX', 'UNREAD'],
+      from: 'Patreon <no-reply@updates.patreon.com>',
+      to: 'alice@gmail.com',
+      subject: 'Last chance for 50% off',
+      snippet: 'Last day to enjoy your offer',
+      textBody: 'Full body text',
+      date: '2027-01-01T13:22:56.000Z',
+      isRead: false,
+      isStarred: false
+    })
+
+    const mock = createMockAdapter('gmail', {
+      pullMessages: async () => ({
+        messages: [
+          markRemoteExplicitFields(
+            {
+              remoteId: 'gm_keep_1',
+              remoteThreadId: 'rthr_1',
+              folder: 'inbox',
+              labels: [],
+              from: { email: '' },
+              to: [],
+              subject: '',
+              snippet: '',
+              date: '2027-01-01T21:16:55.483Z',
+              isRead: true,
+              isStarred: false,
+              hasAttachments: false
+            },
+            new Set()
+          )
+        ]
+      })
+    })
+
+    const engine = new EmailSyncEngine({
+      store,
+      syncStateStore,
+      getConfig: () => makeConfig([makeBinding('gmail', { preset: 'composio-gmail' })], { maxMessagesPerAccount: 100 }),
+      createAdapter: () => mock.adapter
+    })
+
+    try {
+      await engine.syncNow()
+      const msg = store.findMessageByRemoteId('gmail', 'gm_keep_1')
+      expect(msg?.from).toEqual({ name: 'Patreon', email: 'no-reply@updates.patreon.com' })
+      expect(msg?.subject).toBe('Last chance for 50% off')
+      expect(msg?.date).toBe('2027-01-01T13:22:56.000Z')
+      expect(msg?.isRead).toBe(false)
+    } finally {
+      engine.dispose()
+    }
   })
 })

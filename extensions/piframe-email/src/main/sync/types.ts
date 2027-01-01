@@ -120,6 +120,13 @@ export function markRemoteExplicitFields(
   return record
 }
 
+export function getRemoteExplicitFields(record: unknown): ReadonlySet<string> | undefined {
+  if (!record || typeof record !== 'object') return undefined
+  return (record as { [REMOTE_MESSAGE_EXPLICIT_FIELDS]?: ReadonlySet<string> })[
+    REMOTE_MESSAGE_EXPLICIT_FIELDS
+  ]
+}
+
 /**
  * Merges a hydrated `getMessage` detail record onto a list `stub`, preserving
  * populated stub metadata (`folder`, `labels`, `isRead`, `isStarred`, `date`,
@@ -209,7 +216,7 @@ export function mergeRemoteMessage(
     detail.hasAttachments || stub.hasAttachments || (attachments?.length ?? 0) > 0
   )
 
-  return {
+  const merged: RemoteMessageRecord = {
     remoteId: detail.remoteId || stub.remoteId,
     ...(detail.remoteThreadId ?? stub.remoteThreadId
       ? { remoteThreadId: detail.remoteThreadId ?? stub.remoteThreadId }
@@ -248,6 +255,20 @@ export function mergeRemoteMessage(
       ? { references: detail.references ?? stub.references }
       : {})
   }
+
+  const stubExplicit = getRemoteExplicitFields(stub)
+  if (stubExplicit || explicit) {
+    const union = new Set<string>()
+    if (stubExplicit) {
+      for (const f of stubExplicit) union.add(f)
+    }
+    if (explicit) {
+      for (const f of explicit) union.add(f)
+    }
+    markRemoteExplicitFields(merged, union)
+  }
+
+  return merged
 }
 
 export interface EmailPullMessagesResult {
