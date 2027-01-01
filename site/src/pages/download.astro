@@ -10,7 +10,7 @@ const notes = release?.notes?.trim() ? renderNotes(release.notes) : ''
 const buildLines = [
   { cmd: 'git clone https://github.com/s3298321/piframe.git' },
   { cmd: 'cd piframe' },
-  { cmd: 'nvm use', note: '# Node 22.22' },
+  { cmd: 'nvm use', note: '# Node 24.24' },
   { cmd: 'npm install' },
   { cmd: 'npm run dmg', note: '# builds release/piframe-mac-arm64.dmg' }
 ]
@@ -93,7 +93,7 @@ const buildLines = [
     <section class="dl-section">
       <h2>Build from source</h2>
       <p class="section-lede">
-        With Node 22.19+ and Xcode Command Line Tools, you can build the exact same app locally:
+        With Node 24+ and Xcode Command Line Tools, you can build the exact same app locally:
       </p>
       <div class="code-card">
         <div class="code-card-head">
