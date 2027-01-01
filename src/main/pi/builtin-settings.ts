@@ -171,7 +171,7 @@ export async function setBuiltinExtensionState(
     throw new Error(`Unknown built-in extension "${id}".`)
   }
   if (scope === 'project' && !settingsManager.isProjectTrusted()) {
-    throw new Error('Trust this vault’s .pi/ folder before editing vault extension settings.')
+    throw new Error('Trust this project’s .pi/ folder before editing project extension settings.')
   }
 
   const target = `${BUILTIN_PATH_PREFIX}${id}`
@@ -214,7 +214,7 @@ export async function setExtensionEnabled(options: {
   const { settingsManager, descriptor, resolvedPaths, cwd, agentDir, enabled } = options
   const scope = descriptor.scope
   if (scope === 'project' && !settingsManager.isProjectTrusted()) {
-    throw new Error('Trust this vault’s .pi/ folder before editing vault extension settings.')
+    throw new Error('Trust this project’s .pi/ folder before editing project extension settings.')
   }
 
   const targetRoot = safeRealpath(descriptor.rootDir)
@@ -304,7 +304,7 @@ export async function setExtensionEnabled(options: {
     return
   }
 
-  // Top-level loose extension in `<agentDir>/extensions/` or `<vault>/.pi/extensions/`
+  // Top-level loose extension in `<agentDir>/extensions/` or `<project>/.pi/extensions/`
   const baseDir = scope === 'project' ? path.join(cwd, '.pi') : agentDir
   const patterns: string[] = []
   if (topLevelResources.length > 0) {
@@ -495,7 +495,7 @@ export async function setSkillEnabled(options: {
 }): Promise<void> {
   const { settingsManager, filePath, scope, resolvedPaths, cwd, agentDir, enabled } = options
   if (scope === 'project' && !settingsManager.isProjectTrusted()) {
-    throw new Error('Trust this vault’s .pi/ folder before editing vault skill settings.')
+    throw new Error('Trust this project’s .pi/ folder before editing project skill settings.')
   }
 
   const targetReal = safeRealpath(filePath)
@@ -670,9 +670,9 @@ function readScopeCodemodeSettings(settings: {
 /** Reads global, project, and effective Codemode & Tool Search settings from `SettingsManager`. */
 export function getCodemodeSettings(
   settingsManager: SettingsManager,
-  hasVault: boolean
+  hasProject: boolean
 ): PiCodemodeSettingsState {
-  const projectTrusted = hasVault && settingsManager.isProjectTrusted()
+  const projectTrusted = hasProject && settingsManager.isProjectTrusted()
   const globalRaw = settingsManager.getGlobalSettings()
   const projectRaw = projectTrusted ? settingsManager.getProjectSettings() : {}
   const effectiveRaw = settingsManager.getSettings()
@@ -686,7 +686,7 @@ export function getCodemodeSettings(
       : 0
 
   return {
-    hasVault,
+    hasProject,
     projectTrusted,
     global: readScopeCodemodeSettings(globalRaw),
     project: readScopeCodemodeSettings(projectRaw),
@@ -751,28 +751,28 @@ function editJsonFilePreservingFormat(
 
 /**
  * Updates `codemode.mode`, `codemode.inlineBudget`, and/or `defaultTools` (`+codemode`,
- * `+tool_search`) in `~/.pi/agent/settings.json` or trusted `<vault>/.pi/settings.json`
+ * `+tool_search`) in `~/.pi/agent/settings.json` or trusted `<project>/.pi/settings.json`
  * while preserving formatting and all unrelated keys.
  */
 export async function updateCodemodeSettings(options: {
   settingsManager: SettingsManager
   agentDir: string
-  vaultPath: string | null
+  projectPath: string | null
   scope: PiPackageScope
   patch: PiCodemodeSettingsPatch
 }): Promise<PiCodemodeSettingsState> {
-  const { settingsManager, agentDir, vaultPath, scope, patch } = options
+  const { settingsManager, agentDir, projectPath, scope, patch } = options
   if (scope === 'project') {
-    if (!vaultPath) {
-      throw new Error('No vault is currently open.')
+    if (!projectPath) {
+      throw new Error('No project is currently open.')
     }
     if (!settingsManager.isProjectTrusted()) {
-      throw new Error('Trust this vault’s .pi/ folder before editing vault settings.')
+      throw new Error('Trust this project’s .pi/ folder before editing project settings.')
     }
   }
 
   const targetPath =
-    scope === 'project' ? path.join(vaultPath!, '.pi', 'settings.json') : path.join(agentDir, 'settings.json')
+    scope === 'project' ? path.join(projectPath!, '.pi', 'settings.json') : path.join(agentDir, 'settings.json')
 
   editJsonFilePreservingFormat(targetPath, (parsed) => {
     if (patch.mode !== undefined || patch.inlineBudget !== undefined) {
@@ -844,5 +844,5 @@ export async function updateCodemodeSettings(options: {
   })
 
   await settingsManager.reload()
-  return getCodemodeSettings(settingsManager, Boolean(vaultPath))
+  return getCodemodeSettings(settingsManager, Boolean(projectPath))
 }

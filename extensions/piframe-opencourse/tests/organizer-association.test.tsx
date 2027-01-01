@@ -28,7 +28,7 @@ async function flush(): Promise<void> {
   })
 }
 
-function createFakeMainHost(vaultPath: string) {
+function createFakeMainHost(projectPath: string) {
   const rpcHandlers = new Map<string, (params: unknown) => Promise<unknown> | unknown>()
   const services = new Map<string, Record<string, (params: unknown) => Promise<unknown> | unknown>>()
   const emitted: Array<{ event: string; payload?: unknown }> = []
@@ -55,7 +55,7 @@ function createFakeMainHost(vaultPath: string) {
   const ctx: PiframeMainContext = {
     extensionId: 'piframe-opencourse',
     extensionDir: path.resolve(import.meta.dirname, '..'),
-    vaultPath,
+    projectPath,
     registerRpc: (method, handler) => {
       rpcHandlers.set(method, handler)
     },
@@ -236,19 +236,19 @@ function makeDocumentView(id = 'doc-456') {
 
 describe('piframe-opencourse optional Organizer integration', () => {
   let container: HTMLDivElement
-  let vaultDir: string
+  let projectDir: string
 
   beforeEach(() => {
     window.localStorage.clear()
     container = document.createElement('div')
     document.body.appendChild(container)
-    vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-org-'))
+    projectDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-org-'))
   })
 
   afterEach(() => {
     container.remove()
     document.body.innerHTML = ''
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('renders zero association UI when organizer.associations service is not available', async () => {
@@ -742,7 +742,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
   })
 
   it('queues navigation target in opener service and navigates on OpenCourseApp cold-start mount and live event', async () => {
-    const host = createFakeMainHost(vaultDir)
+    const host = createFakeMainHost(projectDir)
     const dispose = activate(host.ctx)
 
     try {
@@ -827,7 +827,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
         kind: 'workspace',
         extensionId: 'piframe-opencourse',
         workspaceId: 'opencourse',
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
         textScale: 1,
         rpc: {

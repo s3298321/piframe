@@ -24,7 +24,7 @@ import {
   createNavigationExtension
 } from '../../src/main/pi/workspace-extensions'
 import { DEFAULT_VOICE_SYSTEM_PROMPT } from '../../src/main/voice/prompts'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 
 interface CapturedExtension {
   tools: Map<string, ToolDefinition<any, any>>
@@ -70,14 +70,14 @@ function makeToolCtx(options: {
     ui: {
       notify: options.notify ?? vi.fn(),
       ...(options.sessionId !== undefined
-        ? { piframe: { apiVersion: 1, sessionId: options.sessionId } }
+        ? { piframe: { apiVersion: 2, sessionId: options.sessionId } }
         : {})
     }
   } as unknown as ExtensionToolContext
 }
 
 function makeHostBridge(
-  vaultPath: string,
+  projectPath: string,
   overrides?: Partial<Omit<PiframeGlobalHostBridge, 'navigation'>> & {
     navigation?: Partial<PiframeGlobalHostBridge['navigation']>
   }
@@ -123,8 +123,8 @@ function makeHostBridge(
   }
 
   return {
-    apiVersion: 1,
-    getVaultPath: () => vaultPath,
+    apiVersion: 2,
+    getProjectPath: () => projectPath,
     getActiveFile: () => ({ path: 'notes/intro.md' }),
     getNavigationHistory: () => [
       { path: 'notes/intro.md', openedAt: Date.UTC(2026, 0, 2, 12, 0, 0) }
@@ -142,7 +142,7 @@ function makeHostBridge(
 
 describe('builtin:awareness and builtin:navigation Pi extensions', () => {
   let tempDir: string
-  let vaultDir: string
+  let projectDir: string
   let otherDir: string
   let previousBridge: PiframeGlobalHostBridge | undefined
 
@@ -150,11 +150,11 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
     previousBridge = globalThis.__PIFRAME__
     delete globalThis.__PIFRAME__
     tempDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-ws-ext-')))
-    vaultDir = path.join(tempDir, 'vault')
+    projectDir = path.join(tempDir, 'project')
     otherDir = path.join(tempDir, 'other')
-    mkdirSync(path.join(vaultDir, 'notes'), { recursive: true })
+    mkdirSync(path.join(projectDir, 'notes'), { recursive: true })
     mkdirSync(otherDir, { recursive: true })
-    writeFileSync(path.join(vaultDir, 'notes', 'intro.md'), '# Intro\n', 'utf8')
+    writeFileSync(path.join(projectDir, 'notes', 'intro.md'), '# Intro\n', 'utf8')
   })
 
   afterEach(() => {
@@ -173,7 +173,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         if (opts?.sessionId === 'sess-missing') return { path: 'notes/deleted.md' }
         return null
       })
-      globalThis.__PIFRAME__ = makeHostBridge(vaultDir, { getActiveFile })
+      globalThis.__PIFRAME__ = makeHostBridge(projectDir, { getActiveFile })
 
       const ext = captureExtension(createAwarenessExtension())
       const tool = ext.tools.get('get_active_file')!
@@ -185,7 +185,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-a' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-a' })
       )
       expect(getActiveFile).toHaveBeenCalledWith({ sessionId: 'sess-a' })
       expect(existing.content[0]).toEqual({
@@ -203,7 +203,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-missing' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-missing' })
       )
       expect(missing.content[0]).toEqual({
         type: 'text',
@@ -220,7 +220,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-empty' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-empty' })
       )
       expect(none.content[0]).toEqual({
         type: 'text',
@@ -232,14 +232,14 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
       })
     })
 
-    it('get_active_file falls back to <cwd>/.piframe/state.json when host bridge is absent or for another vault', async () => {
-      mkdirSync(path.join(vaultDir, '.piframe'), { recursive: true })
+    it('get_active_file falls back to <cwd>/.piframe/state.json when host bridge is absent or for another project', async () => {
+      mkdirSync(path.join(projectDir, '.piframe'), { recursive: true })
       writeFileSync(
-        path.join(vaultDir, '.piframe', 'state.json'),
+        path.join(projectDir, '.piframe', 'state.json'),
         JSON.stringify({ activeFilePath: 'notes/intro.md' }),
         'utf8'
       )
-      // Host bridge points at a different directory -> must fall back to vaultDir's state.json
+      // Host bridge points at a different directory -> must fall back to projectDir's state.json
       globalThis.__PIFRAME__ = makeHostBridge(otherDir, {
         getActiveFile: () => ({ path: 'wrong.md' })
       })
@@ -252,7 +252,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir })
+        makeToolCtx({ cwd: projectDir })
       )
       expect(res.content[0]).toEqual({
         type: 'text',
@@ -286,7 +286,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         openedAt: Date.UTC(2026, 2, 10, 10, i, 0)
       }))
       const getNavigationHistory = vi.fn((limit?: number) => entries.slice(0, limit))
-      globalThis.__PIFRAME__ = makeHostBridge(vaultDir, { getNavigationHistory })
+      globalThis.__PIFRAME__ = makeHostBridge(projectDir, { getNavigationHistory })
 
       const ext = captureExtension(createAwarenessExtension())
       const tool = ext.tools.get('get_navigation_history')!
@@ -297,7 +297,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         { limit: 99 },
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir })
+        makeToolCtx({ cwd: projectDir })
       )
       expect(getNavigationHistory).toHaveBeenCalledWith(15)
       expect(clampedMax.details.limit).toBe(15)
@@ -318,7 +318,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         { limit: 0 },
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir })
+        makeToolCtx({ cwd: projectDir })
       )
       expect(clampedMin.details.limit).toBe(1)
       expect(clampedMin.details.count).toBe(1)
@@ -326,9 +326,9 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
 
       // Fallback to state.json when host bridge is unavailable
       delete globalThis.__PIFRAME__
-      mkdirSync(path.join(vaultDir, '.piframe'), { recursive: true })
+      mkdirSync(path.join(projectDir, '.piframe'), { recursive: true })
       writeFileSync(
-        path.join(vaultDir, '.piframe', 'state.json'),
+        path.join(projectDir, '.piframe', 'state.json'),
         JSON.stringify({
           navigationHistory: [
             { path: 'notes/from-disk.md', openedAt: Date.UTC(2026, 4, 1, 8, 30, 0) }
@@ -342,7 +342,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir })
+        makeToolCtx({ cwd: projectDir })
       )
       expect(fallback.details).toEqual({
         entries: [
@@ -366,7 +366,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         label: 'Board',
         activeFilePath: 'notes/intro.md'
       }))
-      globalThis.__PIFRAME__ = makeHostBridge(vaultDir, {
+      globalThis.__PIFRAME__ = makeHostBridge(projectDir, {
         navigation: { getActiveWorkspace }
       })
 
@@ -380,7 +380,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-ws' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-ws' })
       )
       expect(getActiveWorkspace).toHaveBeenCalledWith({ sessionId: 'sess-ws' })
       expect(res.isError).toBeUndefined()
@@ -395,7 +395,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
       expect((res.content[0] as { text: string }).text).toContain('notes/intro.md')
 
       // Throwing getActiveWorkspace -> degrades cleanly to unavailable without crashing
-      globalThis.__PIFRAME__ = makeHostBridge(vaultDir, {
+      globalThis.__PIFRAME__ = makeHostBridge(projectDir, {
         navigation: {
           getActiveWorkspace: () => {
             throw new Error('bridge unavailable')
@@ -407,7 +407,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir })
+        makeToolCtx({ cwd: projectDir })
       )
       expect(threw.isError).toBeUndefined()
       expect(threw.details).toMatchObject({
@@ -425,7 +425,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir })
+        makeToolCtx({ cwd: projectDir })
       )
       expect(unavailable.isError).toBeUndefined()
       expect(unavailable.details).toMatchObject({
@@ -439,7 +439,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
     })
 
     it('/awareness command notifies active workspace, active file, and turn count', async () => {
-      globalThis.__PIFRAME__ = makeHostBridge(vaultDir, {
+      globalThis.__PIFRAME__ = makeHostBridge(projectDir, {
         getActiveFile: () => ({ path: 'notes/intro.md' }),
         getNavigationHistory: () => [
           { path: 'notes/intro.md', openedAt: 1000 },
@@ -463,7 +463,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
       const notify = vi.fn()
       await cmd!.handler(
         '',
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-1', notify }) as unknown as ExtensionCommandContext
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-1', notify }) as unknown as ExtensionCommandContext
       )
 
       expect(notify).toHaveBeenCalledTimes(1)
@@ -477,7 +477,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
 
   describe('builtin:navigation', () => {
     it('list_workspaces lists files + visible extension workspaces and errors outside piframe host', async () => {
-      globalThis.__PIFRAME__ = makeHostBridge(vaultDir)
+      globalThis.__PIFRAME__ = makeHostBridge(projectDir)
 
       const ext = captureExtension(createNavigationExtension())
       const tool = ext.tools.get('list_workspaces')!
@@ -489,7 +489,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir })
+        makeToolCtx({ cwd: projectDir })
       )
       expect(res.isError).toBeUndefined()
       expect(res.details.count).toBe(2)
@@ -509,7 +509,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         {},
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir })
+        makeToolCtx({ cwd: projectDir })
       )
       expect(unavailable.isError).toBe(true)
       expect((unavailable.content[0] as { text: string }).text).toMatch(/piframe desktop app/i)
@@ -522,7 +522,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         }
         return { ok: true, state: { path: relPath, kind: 'file' as const } }
       })
-      globalThis.__PIFRAME__ = makeHostBridge(vaultDir, {
+      globalThis.__PIFRAME__ = makeHostBridge(projectDir, {
         navigation: { openFile }
       })
 
@@ -536,7 +536,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         { path: '   ' },
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-1' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-1' })
       )
       expect(empty.isError).toBe(true)
       expect(openFile).not.toHaveBeenCalled()
@@ -547,7 +547,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         { path: 'notes/intro.md' },
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-1' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-1' })
       )
       expect(openFile).toHaveBeenCalledWith('notes/intro.md', { sessionId: 'sess-1' })
       expect(ok.isError).toBeUndefined()
@@ -560,7 +560,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         { path: 'missing.md' },
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-1' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-1' })
       )
       expect(failed.isError).toBe(true)
       expect((failed.content[0] as { text: string }).text).toContain('File not found: missing.md')
@@ -576,7 +576,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         }
         return { ok: false, error: `Workspace '${String(target)}' is not installed.` }
       })
-      globalThis.__PIFRAME__ = makeHostBridge(vaultDir, {
+      globalThis.__PIFRAME__ = makeHostBridge(projectDir, {
         navigation: { openWorkspace }
       })
 
@@ -590,7 +590,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         { workspaceId: '' },
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-2' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-2' })
       )
       expect(empty.isError).toBe(true)
       expect(openWorkspace).not.toHaveBeenCalled()
@@ -601,7 +601,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         { workspaceId: 'board' },
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-2' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-2' })
       )
       expect(openWorkspace).toHaveBeenCalledWith('board', { sessionId: 'sess-2' })
       expect(ok.isError).toBeUndefined()
@@ -618,7 +618,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         { workspaceId: 'nonexistent' },
         undefined,
         undefined,
-        makeToolCtx({ cwd: vaultDir, sessionId: 'sess-2' })
+        makeToolCtx({ cwd: projectDir, sessionId: 'sess-2' })
       )
       expect(failed.isError).toBe(true)
       const failText = (failed.content[0] as { text: string }).text
@@ -631,7 +631,7 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
   describe('replacement isolation, built-in settings toggle, and voice prompt', () => {
     let agentDir: string
     let userDataDir: string
-    let vm: VaultManager
+    let vm: ProjectManager
     let authManager: PiAuthManager
     let extManager: PiframeExtensionManager
     let service: PiSdkService
@@ -642,8 +642,8 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
       mkdirSync(agentDir, { recursive: true })
       mkdirSync(userDataDir, { recursive: true })
 
-      vm = new VaultManager({ piframeHomeDir: userDataDir })
-      vm.open(vaultDir)
+      vm = new ProjectManager({ piframeHomeDir: userDataDir })
+      vm.open(projectDir)
       authManager = new PiAuthManager({ agentDir })
       extManager = new PiframeExtensionManager()
       service = new PiSdkService(vm, {
@@ -679,9 +679,9 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
         'utf8'
       )
 
-      const settingsManager = SettingsManager.create(vaultDir, agentDir)
+      const settingsManager = SettingsManager.create(projectDir, agentDir)
       const loader = new DefaultResourceLoader({
-        cwd: vaultDir,
+        cwd: projectDir,
         agentDir,
         settingsManager,
         extensionFactories: createPiBuiltInExtensions({ agentDir })
@@ -737,19 +737,19 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
       expect(afterAwarenessOff.find((b) => b.id === 'navigation')?.effectiveEnabled).toBe(true)
       expect((await service.listCommands()).some((c) => c.name === 'awareness')).toBe(false)
 
-      // Disable navigation globally, then re-enable it only for This Vault
+      // Disable navigation globally, then re-enable it only for This Project
       const afterNavOff = await service.setBuiltinExtensionState('navigation', 'user', 'disabled')
       expect(afterNavOff.find((b) => b.id === 'navigation')?.globalEnabled).toBe(false)
       expect(afterNavOff.find((b) => b.id === 'navigation')?.effectiveEnabled).toBe(false)
 
-      const afterNavVaultOn = await service.setBuiltinExtensionState(
+      const afterNavProjectOn = await service.setBuiltinExtensionState(
         'navigation',
         'project',
         'enabled'
       )
-      expect(afterNavVaultOn.find((b) => b.id === 'navigation')?.projectOverride).toBe('enabled')
-      expect(afterNavVaultOn.find((b) => b.id === 'navigation')?.effectiveEnabled).toBe(true)
-      expect(afterNavVaultOn.find((b) => b.id === 'awareness')?.effectiveEnabled).toBe(false)
+      expect(afterNavProjectOn.find((b) => b.id === 'navigation')?.projectOverride).toBe('enabled')
+      expect(afterNavProjectOn.find((b) => b.id === 'navigation')?.effectiveEnabled).toBe(true)
+      expect(afterNavProjectOn.find((b) => b.id === 'awareness')?.effectiveEnabled).toBe(false)
     })
 
     it('DEFAULT_VOICE_SYSTEM_PROMPT explicitly instructs delegating UI navigation', () => {

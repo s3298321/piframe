@@ -16,9 +16,9 @@ export interface ChatQuote {
   meta?: Record<string, unknown>
 }
 
-export interface VaultWatchEvent {
+export interface ProjectWatchEvent {
   type: 'tree-changed' | 'file-changed' | 'file-removed'
-  /** Vault-relative POSIX path when applicable. */
+  /** Project-relative POSIX path when applicable. */
   path?: string
   mtimeMs?: number
 }
@@ -88,7 +88,7 @@ export interface FileHandlerHeaderApi {
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly filePath: string
   readonly autoFocus?: boolean
   readonly externalChangeVersion: number
@@ -100,7 +100,7 @@ export interface FileHandlerContext {
     askAbout: (quote: ChatQuote) => void
   }
   readonly onExternalChange?: (handler: () => void) => () => void
-  readonly onVaultChange?: (handler: (event: VaultWatchEvent) => void) => () => void
+  readonly onProjectChange?: (handler: (event: ProjectWatchEvent) => void) => () => void
   readonly onThemeChange?: (handler: (theme: ThemeState) => void) => () => void
   readonly onTextScaleChange?: (handler: (scale: number) => void) => () => void
   readonly onUpdateTextScale?: (scale: number) => void

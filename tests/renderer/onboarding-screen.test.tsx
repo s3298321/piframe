@@ -76,7 +76,7 @@ describe('OnboardingScreen', () => {
     listPackages?: () => Promise<PiPackageInfo[]>
     installPackage?: (source: string, scope: 'user' | 'project') => Promise<PiPackageInfo[]>
     pickFolder?: () => Promise<string | null>
-    createExampleVault?: () => Promise<string>
+    createExampleProject?: () => Promise<string>
     fitOnboardingWindow?: (contentHeight: number) => Promise<void>
   }) {
     const getOfficialCatalog = vi.fn(
@@ -84,9 +84,9 @@ describe('OnboardingScreen', () => {
     )
     const listPackages = vi.fn(overrides?.listPackages ?? (async () => []))
     const installPackage = vi.fn(overrides?.installPackage ?? (async () => []))
-    const pickFolder = vi.fn(overrides?.pickFolder ?? (async () => '/Users/dev/my-vault'))
-    const createExampleVault = vi.fn(
-      overrides?.createExampleVault ?? (async () => '/tmp/piframe-example-vault')
+    const pickFolder = vi.fn(overrides?.pickFolder ?? (async () => '/Users/dev/my-project'))
+    const createExampleProject = vi.fn(
+      overrides?.createExampleProject ?? (async () => '/tmp/piframe-example-project')
     )
     const fitOnboardingWindow = vi.fn(overrides?.fitOnboardingWindow ?? (async () => undefined))
     ;(window as unknown as { piframe: unknown }).piframe = {
@@ -98,9 +98,9 @@ describe('OnboardingScreen', () => {
         listPackages,
         installPackage
       },
-      vault: {
+      project: {
         pickFolder,
-        createExampleVault
+        createExampleProject
       }
     }
     return {
@@ -108,7 +108,7 @@ describe('OnboardingScreen', () => {
       listPackages,
       installPackage,
       pickFolder,
-      createExampleVault,
+      createExampleProject,
       fitOnboardingWindow
     }
   }
@@ -127,7 +127,7 @@ describe('OnboardingScreen', () => {
     installMockPiframe()
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={vi.fn()} />)
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenProjectPath={vi.fn()} />)
     })
     await flushReact()
 
@@ -151,11 +151,11 @@ describe('OnboardingScreen', () => {
       el.textContent?.replace(/\s+/g, ' ').trim()
     )
     expect(labels).toEqual([
-      'Open existing folder (or create a new one) as a piframe Vault:',
-      'If you want to test the capabilities of piframe, try this pre-created example Vault:'
+      'Open existing folder (or create a new one) as a piframe Project:',
+      'If you want to test the capabilities of piframe, try this pre-created example Project:'
     ])
-    expect(findButton(/^Open Vault$/)).toBeDefined()
-    expect(findButton(/^Open Example Vault$/).className).toContain('onboarding-example-btn')
+    expect(findButton(/^Open Project$/)).toBeDefined()
+    expect(findButton(/^Open Example Project$/).className).toContain('onboarding-example-btn')
     expect(findButton(/^Skip for now$/)).toBeDefined()
   })
 
@@ -172,7 +172,7 @@ describe('OnboardingScreen', () => {
     })
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={vi.fn()} />)
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenProjectPath={vi.fn()} />)
     })
     await flushReact()
 
@@ -217,7 +217,7 @@ describe('OnboardingScreen', () => {
     expect(pdfRow.textContent).not.toContain('Settings tab')
   })
 
-  it('toggles extension selection without installing immediately, then runs staged install -> scaffold -> open on Open Example Vault', async () => {
+  it('toggles extension selection without installing immediately, then runs staged install -> scaffold -> open on Open Example Project', async () => {
     const order: string[] = []
     let resolveFirstInstall!: () => void
     const firstInstallPromise = new Promise<PiPackageInfo[]>((resolve) => {
@@ -225,7 +225,7 @@ describe('OnboardingScreen', () => {
         resolve([{ source: 'npm:piframe-notebook', scope: 'user', filtered: false }])
     })
 
-    const { installPackage, createExampleVault } = installMockPiframe({
+    const { installPackage, createExampleProject } = installMockPiframe({
       installPackage: async (source, scope) => {
         order.push(`install:${source}:${scope}`)
         if (source === 'npm:piframe-notebook') {
@@ -233,17 +233,17 @@ describe('OnboardingScreen', () => {
         }
         return [{ source, scope, filtered: false }]
       },
-      createExampleVault: async () => {
+      createExampleProject: async () => {
         order.push('scaffold-example')
-        return '/tmp/piframe-example-vault'
+        return '/tmp/piframe-example-project'
       }
     })
-    const onOpenVaultPath = vi.fn(async (vaultPath: string) => {
-      order.push(`open:${vaultPath}`)
+    const onOpenProjectPath = vi.fn(async (projectPath: string) => {
+      order.push(`open:${projectPath}`)
     })
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={onOpenVaultPath} />)
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenProjectPath={onOpenProjectPath} />)
     })
     await flushReact()
 
@@ -276,9 +276,9 @@ describe('OnboardingScreen', () => {
       '2 extensions selected'
     )
 
-    // Clicking Open Example Vault starts stage 1 (installing extensions) and shows live progress.
+    // Clicking Open Example Project starts stage 1 (installing extensions) and shows live progress.
     act(() => {
-      findButton(/^Open Example Vault$/).click()
+      findButton(/^Open Example Project$/).click()
     })
     await flushReact()
 
@@ -288,7 +288,7 @@ describe('OnboardingScreen', () => {
     expect(
       container.querySelector<HTMLElement>('[data-install-item="piframe-notebook"]')?.dataset.state
     ).toBe('active')
-    expect(createExampleVault).not.toHaveBeenCalled()
+    expect(createExampleProject).not.toHaveBeenCalled()
 
     await act(async () => {
       resolveFirstInstall()
@@ -300,12 +300,12 @@ describe('OnboardingScreen', () => {
       'install:npm:piframe-notebook:user',
       'install:npm:piframe-pdf:user',
       'scaffold-example',
-      'open:/tmp/piframe-example-vault'
+      'open:/tmp/piframe-example-project'
     ])
-    expect(onOpenVaultPath).toHaveBeenCalledWith('/tmp/piframe-example-vault')
+    expect(onOpenProjectPath).toHaveBeenCalledWith('/tmp/piframe-example-project')
   })
 
-  it('picks folder first on Open Vault (cancel does not install) and installs selected extensions before opening or skipping', async () => {
+  it('picks folder first on Open Project (cancel does not install) and installs selected extensions before opening or skipping', async () => {
     const order: string[] = []
     let pickedFolder: string | null = null
     const { installPackage } = installMockPiframe({
@@ -318,12 +318,12 @@ describe('OnboardingScreen', () => {
     const onSkip = vi.fn(async () => {
       order.push('skip')
     })
-    const onOpenVaultPath = vi.fn(async (vaultPath: string) => {
-      order.push(`open:${vaultPath}`)
+    const onOpenProjectPath = vi.fn(async (projectPath: string) => {
+      order.push(`open:${projectPath}`)
     })
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={onSkip} onOpenVaultPath={onOpenVaultPath} />)
+      root.render(<OnboardingScreen onSkip={onSkip} onOpenProjectPath={onOpenProjectPath} />)
     })
     await flushReact()
 
@@ -341,19 +341,19 @@ describe('OnboardingScreen', () => {
 
     // Canceling folder picker does not install extensions or leave the selection view.
     act(() => {
-      findButton(/^Open Vault$/).click()
+      findButton(/^Open Project$/).click()
     })
     await flushReact()
     expect(installPackage).not.toHaveBeenCalled()
-    expect(onOpenVaultPath).not.toHaveBeenCalled()
+    expect(onOpenProjectPath).not.toHaveBeenCalled()
 
     // Picking a folder runs install -> open.
-    pickedFolder = '/Users/dev/notes-vault'
+    pickedFolder = '/Users/dev/notes-project'
     act(() => {
-      findButton(/^Open Vault$/).click()
+      findButton(/^Open Project$/).click()
     })
     await flushReact()
-    expect(order).toEqual(['install:npm:piframe-markdown', 'open:/Users/dev/notes-vault'])
+    expect(order).toEqual(['install:npm:piframe-markdown', 'open:/Users/dev/notes-project'])
   })
 
   it('installs selected extensions before completing Skip for now, and skips immediately when none selected', async () => {
@@ -369,7 +369,7 @@ describe('OnboardingScreen', () => {
     })
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={onSkip} onOpenVaultPath={vi.fn()} />)
+      root.render(<OnboardingScreen onSkip={onSkip} onOpenProjectPath={vi.fn()} />)
     })
     await flushReact()
 
@@ -402,7 +402,7 @@ describe('OnboardingScreen', () => {
 
   it('handles extension install failures gracefully with Retry failed and Continue anyway recovery', async () => {
     let failPdf = true
-    const { installPackage, createExampleVault } = installMockPiframe({
+    const { installPackage, createExampleProject } = installMockPiframe({
       installPackage: async (source) => {
         if (source === 'npm:piframe-pdf' && failPdf) {
           throw new Error('Registry timeout')
@@ -410,10 +410,10 @@ describe('OnboardingScreen', () => {
         return [{ source, scope: 'user', filtered: false }]
       }
     })
-    const onOpenVaultPath = vi.fn(async () => undefined)
+    const onOpenProjectPath = vi.fn(async () => undefined)
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={onOpenVaultPath} />)
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenProjectPath={onOpenProjectPath} />)
     })
     await flushReact()
 
@@ -430,11 +430,11 @@ describe('OnboardingScreen', () => {
     await flushReact()
 
     act(() => {
-      findButton(/^Open Example Vault$/).click()
+      findButton(/^Open Example Project$/).click()
     })
     await flushReact()
 
-    // Notebook succeeded, PDF failed -> pauses before creating example vault
+    // Notebook succeeded, PDF failed -> pauses before creating example project
     expect(
       container.querySelector<HTMLElement>('[data-install-item="piframe-notebook"]')?.dataset.state
     ).toBe('done')
@@ -442,9 +442,9 @@ describe('OnboardingScreen', () => {
       container.querySelector<HTMLElement>('[data-install-item="piframe-pdf"]')?.dataset.state
     ).toBe('error')
     expect(container.textContent).toContain('Registry timeout')
-    expect(createExampleVault).not.toHaveBeenCalled()
+    expect(createExampleProject).not.toHaveBeenCalled()
 
-    // Retry failed only retries piframe-pdf and then creates + opens the example vault
+    // Retry failed only retries piframe-pdf and then creates + opens the example project
     failPdf = false
     act(() => {
       findButton(/^Retry failed$/).click()
@@ -452,8 +452,8 @@ describe('OnboardingScreen', () => {
     await flushReact()
 
     expect(installPackage).toHaveBeenCalledTimes(3) // notebook + failed pdf + retried pdf
-    expect(createExampleVault).toHaveBeenCalledTimes(1)
-    expect(onOpenVaultPath).toHaveBeenCalledWith('/tmp/piframe-example-vault')
+    expect(createExampleProject).toHaveBeenCalledTimes(1)
+    expect(onOpenProjectPath).toHaveBeenCalledWith('/tmp/piframe-example-project')
   })
 
   it('shows retryable error when offline while keeping all action buttons enabled', async () => {
@@ -468,13 +468,13 @@ describe('OnboardingScreen', () => {
     const onSkip = vi.fn()
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={onSkip} onOpenVaultPath={vi.fn()} />)
+      root.render(<OnboardingScreen onSkip={onSkip} onOpenProjectPath={vi.fn()} />)
     })
     await flushReact()
 
     expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/offline|could not/i)
-    expect(findButton(/^Open Vault$/).disabled).toBe(false)
-    expect(findButton(/^Open Example Vault$/).disabled).toBe(false)
+    expect(findButton(/^Open Project$/).disabled).toBe(false)
+    expect(findButton(/^Open Example Project$/).disabled).toBe(false)
     expect(findButton(/^Skip for now$/).disabled).toBe(false)
 
     act(() => {
@@ -529,7 +529,7 @@ describe('OnboardingScreen', () => {
       })
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={vi.fn()} />)
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenProjectPath={vi.fn()} />)
     })
     await flushReact()
 

@@ -8,7 +8,7 @@ import {
   createExcelReadTool
 } from '../../src/pi/excel-tools'
 import { writeFileSync } from 'node:fs'
-import { writeXlsxBuffer } from '../../src/main/vault/office/spreadsheet-io'
+import { writeXlsxBuffer } from '../../src/main/project/office/spreadsheet-io'
 import {
   clearLiveSpreadsheetViewForTests,
   resolveSpreadsheetSaveRequest,
@@ -526,8 +526,8 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     }))
     const emit = vi.fn()
     ;(globalThis as { __PIFRAME__?: unknown }).__PIFRAME__ = {
-      apiVersion: 1,
-      getVaultPath: () => tempDir,
+      apiVersion: 2,
+      getProjectPath: () => tempDir,
       navigation: { openFile },
       emit
     }
@@ -1089,7 +1089,7 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     let onSaveRequest: ((payload: SpreadsheetSaveRequestPayload) => void) | null = null
 
     ;(globalThis as { __PIFRAME__?: unknown }).__PIFRAME__ = {
-      getVaultPath: () => tempDir,
+      getProjectPath: () => tempDir,
       emit: (extId: string, event: string, payload: unknown) => {
         emitted.push({ extId, event, payload })
         if (event === SPREADSHEET_REQUEST_SAVE_EVENT && onSaveRequest) {

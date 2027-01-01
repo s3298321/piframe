@@ -1,6 +1,6 @@
 /**
  * Course project workspace scaffolding & external editor launching.
- * Zero database: project state lives in `<vault>/.pi/piframe-extension-data/piframe-opencourse/courses/<id>/projects/`.
+ * Zero database: project state lives in `<project>/.pi/piframe-extension-data/piframe-opencourse/courses/<id>/projects/`.
  */
 import { spawn } from 'node:child_process'
 import {
@@ -63,12 +63,12 @@ function findInstalledEditors(): InstalledEditor[] {
 }
 
 export class ProjectService {
-  private readonly vaultPath: string
+  private readonly projectPath: string
   private readonly courses: CourseService
   private preferredEditor: string | null = null
 
-  constructor(vaultPath: string, courses: CourseService) {
-    this.vaultPath = vaultPath
+  constructor(projectPath: string, courses: CourseService) {
+    this.projectPath = projectPath
     this.courses = courses
   }
 
@@ -78,8 +78,8 @@ export class ProjectService {
     const mod = findProject(course, target.moduleId)
     if (!mod) throw new Error('Project module not found in this course.')
 
-    const dir = courseProjectDir(this.vaultPath, target.courseId, target.moduleId)
-    const stateFile = courseProjectStatePath(this.vaultPath, target.courseId, target.moduleId)
+    const dir = courseProjectDir(this.projectPath, target.courseId, target.moduleId)
+    const stateFile = courseProjectStatePath(this.projectPath, target.courseId, target.moduleId)
     const relDirectory = `${OPENCOURSE_REL_ROOT}/courses/${target.courseId}/projects/${target.moduleId}`
 
     const stored = readJsonFile<ProjectStateFile>(stateFile)

@@ -65,19 +65,19 @@ function emptyFlashcardsFile(): StoredFlashcardsFile {
 }
 
 export class ReviewService {
-  private readonly vaultPath: string
+  private readonly projectPath: string
   private readonly courses: CourseService
   private readonly documents: DocumentService
   private readonly onReviewChanged?: (target: ReviewTarget) => void
   private readonly sessions = new Map<string, ActiveReviewSession>()
 
   constructor(options: {
-    vaultPath: string
+    projectPath: string
     courses: CourseService
     documents: DocumentService
     onReviewChanged?: (target: ReviewTarget) => void
   }) {
-    this.vaultPath = options.vaultPath
+    this.projectPath = options.projectPath
     this.courses = options.courses
     this.documents = options.documents
     this.onReviewChanged = options.onReviewChanged
@@ -85,8 +85,8 @@ export class ReviewService {
 
   private filePathFor(target: ReviewTarget): string {
     return target.kind === 'course'
-      ? courseFlashcardsPath(this.vaultPath, target.id)
-      : documentFlashcardsPath(this.vaultPath, target.id)
+      ? courseFlashcardsPath(this.projectPath, target.id)
+      : documentFlashcardsPath(this.projectPath, target.id)
   }
 
   private readStore(target: ReviewTarget): StoredFlashcardsFile {

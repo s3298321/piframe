@@ -99,7 +99,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(async () => undefined),
     reloadResources: vi.fn(async () => undefined),
-    setVaultTrust: vi.fn(async () => undefined),
+    setProjectTrust: vi.fn(async () => undefined),
     refreshSessions: vi.fn(async () => [session]),
     searchSessions: vi.fn(async () => []),
     setViewedSession: vi.fn(async () => undefined),
@@ -111,7 +111,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
 
 function makeDropEvent(
   type: 'dragenter' | 'dragover' | 'drop',
-  data: { types: string[]; files?: File[]; vaultPath?: string }
+  data: { types: string[]; files?: File[]; projectPath?: string }
 ): Event {
   const event = new Event(type, { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'dataTransfer', {
@@ -119,7 +119,7 @@ function makeDropEvent(
       types: data.types,
       files: data.files ?? [],
       dropEffect: 'none',
-      getData: (mime: string) => (mime === 'text/x-piframe-entry' ? data.vaultPath ?? '' : '')
+      getData: (mime: string) => (mime === 'text/x-piframe-entry' ? data.projectPath ?? '' : '')
     }
   })
   return event
@@ -129,14 +129,14 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
   let container: HTMLDivElement
   let root: Root
   const stageMediaMock = vi.fn()
-  const stageVaultMediaMock = vi.fn()
+  const stageProjectMediaMock = vi.fn()
   const discardMediaMock = vi.fn()
   const pickAttachmentsMock = vi.fn()
   const revealAttachmentMock = vi.fn()
 
   beforeEach(() => {
     stageMediaMock.mockReset()
-    stageVaultMediaMock.mockReset()
+    stageProjectMediaMock.mockReset()
     discardMediaMock.mockReset().mockResolvedValue(undefined)
     pickAttachmentsMock.mockReset().mockResolvedValue({ attachments: [], rejected: [] })
     revealAttachmentMock.mockReset().mockResolvedValue(true)
@@ -151,7 +151,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
         stageMedia: stageMediaMock,
-        stageVaultMedia: stageVaultMediaMock,
+        stageProjectMedia: stageProjectMediaMock,
         discardMedia: discardMediaMock,
         pickAttachments: pickAttachmentsMock,
         revealAttachment: revealAttachmentMock
@@ -187,7 +187,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}
@@ -243,7 +243,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
       storageName: 'att-img-2.png',
       url: 'piframe-asset://chat-media/att-img-2.png'
     }
-    stageVaultMediaMock.mockResolvedValue({ attachments: [imgAttachment], rejected: [] })
+    stageProjectMediaMock.mockResolvedValue({ attachments: [imgAttachment], rejected: [] })
 
     const textOnlySession = makeSession({ provider: 'local', modelId: 'text-only-model' })
     const textOnlyChat = makeChatState({ activeSession: textOnlySession, sessions: [textOnlySession] })
@@ -251,7 +251,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}
@@ -268,11 +268,11 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     const pane = container.querySelector('aside.sidechat')!
     await act(async () => {
       pane.dispatchEvent(
-        makeDropEvent('drop', { types: ['text/x-piframe-entry'], vaultPath: 'images/diagram.png' })
+        makeDropEvent('drop', { types: ['text/x-piframe-entry'], projectPath: 'images/diagram.png' })
       )
     })
 
-    expect(stageVaultMediaMock).toHaveBeenCalledWith('images/diagram.png')
+    expect(stageProjectMediaMock).toHaveBeenCalledWith('images/diagram.png')
     expect(container.querySelector('.sidechat-attachment-chip.unsupported')).not.toBeNull()
     expect(container.querySelector('.sidechat-media-notice')?.textContent).toContain(
       'does not support image inputs'
@@ -285,7 +285,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}
@@ -334,7 +334,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}
@@ -393,7 +393,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}
@@ -449,7 +449,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}
@@ -470,7 +470,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     const fileAtt: ChatAttachment = {
       id: 'att-csv',
       kind: 'file',
-      source: 'vault',
+      source: 'project',
       name: 'data.csv',
       mimeType: 'text/csv',
       size: 1024,
@@ -496,7 +496,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}
@@ -557,27 +557,27 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     expect(container.querySelector('.sidechat-attachment-chip.file.unsupported')).toBeNull()
     expect(container.querySelector<HTMLButtonElement>('button.sidechat-send')!.disabled).toBe(true)
 
-    // Removing the vault file chip does NOT call discardMedia (storageName is empty)
-    const vaultRemoveBtn = container.querySelector<HTMLButtonElement>(
+    // Removing the project file chip does NOT call discardMedia (storageName is empty)
+    const projectRemoveBtn = container.querySelector<HTMLButtonElement>(
       '.sidechat-attachment-chip.file .sidechat-attachment-remove'
     )!
     await act(async () => {
-      vaultRemoveBtn.click()
+      projectRemoveBtn.click()
     })
     expect(discardMediaMock).not.toHaveBeenCalled()
   })
 
-  it('opens vault file chips, reveals staged file chips, and disables cleaned-up file chips in sent messages', async () => {
-    const onOpenVaultFile = vi.fn()
+  it('opens project file chips, reveals staged file chips, and disables cleaned-up file chips in sent messages', async () => {
+    const onOpenProjectFile = vi.fn()
     const message: PiChatMessage = {
       id: 'msg-files-1',
       role: 'user',
       text: 'Inspect these',
       attachments: [
         {
-          id: 'f-vault',
+          id: 'f-project',
           kind: 'file',
-          source: 'vault',
+          source: 'project',
           name: 'spec.md',
           mimeType: 'text/markdown',
           size: 512,
@@ -617,7 +617,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}
@@ -627,7 +627,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
           onAskAbout={vi.fn()}
           onWidthChange={vi.fn()}
           onOpenSettings={vi.fn()}
-          onOpenVaultFile={onOpenVaultFile}
+          onOpenProjectFile={onOpenProjectFile}
         />
       )
     })
@@ -637,11 +637,11 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     )
     expect(fileBtns).toHaveLength(3)
 
-    // Vault chip opens in workspace
+    // Project chip opens in workspace
     await act(async () => {
       fileBtns[0]!.click()
     })
-    expect(onOpenVaultFile).toHaveBeenCalledWith('docs/spec.md')
+    expect(onOpenProjectFile).toHaveBeenCalledWith('docs/spec.md')
 
     // Existing staged chip reveals in file manager
     await act(async () => {
@@ -685,7 +685,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
           {
             id: 'f2',
             kind: 'file',
-            source: 'vault',
+            source: 'project',
             name: 'notes.md',
             mimeType: '',
             size: 200,
@@ -732,7 +732,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
 
     let latestChat: PiChatState | null = null
     function Harness() {
-      latestChat = usePiChat('/vault', true)
+      latestChat = usePiChat('/project', true)
       return null
     }
 
@@ -772,7 +772,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     ;(window as unknown as { piframe: Record<string, unknown> }).piframe = {
       pi: {
         stageMedia: stageMediaMock,
-        stageVaultMedia: stageVaultMediaMock,
+        stageProjectMedia: stageProjectMediaMock,
         discardMedia: discardMediaMock,
         pickAttachments: pickAttachmentsMock,
         revealAttachment: revealAttachmentMock,
@@ -787,7 +787,7 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}

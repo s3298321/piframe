@@ -49,9 +49,9 @@ interface ConflictState {
 }
 
 /**
- * Mounts the vault-isolated HTML viewer & code editor into a piframe WorkspaceView container.
- * Renders HTML inside a sandboxed iframe backed by `piframe-asset://vault/` with zero external
- * web or out-of-vault access, and supports instant Rendered ↔ Code switching.
+ * Mounts the project-isolated HTML viewer & code editor into a piframe WorkspaceView container.
+ * Renders HTML inside a sandboxed iframe backed by `piframe-asset://project/` with zero external
+ * web or out-of-project access, and supports instant Rendered ↔ Code switching.
  */
 export function mount(container: HTMLElement, ctx: FileHandlerContext): () => void {
   const releaseStyles = styleManager.acquire()
@@ -750,7 +750,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       })
   })
 
-  const offVaultChange = ctx.onVaultChange?.((event) => {
+  const offProjectChange = ctx.onProjectChange?.((event) => {
     if (disposed || !initComplete || isParked()) return
     if (event.type !== 'file-changed' && event.type !== 'file-removed') {
       return
@@ -827,7 +827,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     offThemeChange?.()
     offTextScaleChange?.()
     offExternalChange?.()
-    offVaultChange?.()
+    offProjectChange?.()
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null

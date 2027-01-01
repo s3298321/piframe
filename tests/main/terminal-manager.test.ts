@@ -68,16 +68,16 @@ function createFakePtyFactory() {
 }
 
 describe('main/terminal/TerminalManager', () => {
-  let vaultDir: string
+  let projectDir: string
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-term-'))
-    mkdirSync(path.join(vaultDir, 'sub'), { recursive: true })
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-term-'))
+    mkdirSync(path.join(projectDir, 'sub'), { recursive: true })
   })
 
   afterEach(() => {
     vi.useRealTimers()
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('resolves login shells on macOS/Linux and COMSPEC on Windows', () => {
@@ -115,22 +115,22 @@ describe('main/terminal/TerminalManager', () => {
     expect(env['LANG']).toBe('en_US.UTF-8')
   })
 
-  it('rejects terminal creation when no vault is open or when cwdRelPath escapes vault', () => {
+  it('rejects terminal creation when no project is open or when cwdRelPath escapes project', () => {
     const { spawn } = createFakePtyFactory()
-    let currentVault: string | null = null
+    let currentProject: string | null = null
     const manager = new TerminalManager({
-      getVaultPath: () => currentVault,
+      getProjectPath: () => currentProject,
       onData: vi.fn(),
       onExit: vi.fn(),
       ptySpawn: spawn
     })
 
-    expect(() => manager.create(1)).toThrow(/no vault/i)
+    expect(() => manager.create(1)).toThrow(/no project/i)
 
-    currentVault = vaultDir
+    currentProject = projectDir
     expect(() => manager.create(1, { cwdRelPath: '../outside' })).toThrow()
     const subSession = manager.create(1, { cwdRelPath: 'sub' })
-    expect(subSession.cwd).toBe(realpathSync(path.join(vaultDir, 'sub')))
+    expect(subSession.cwd).toBe(realpathSync(path.join(projectDir, 'sub')))
   })
 
   it('enforces per-window ownership for write, resize, kill, and disposeWindow', () => {
@@ -138,7 +138,7 @@ describe('main/terminal/TerminalManager', () => {
     const onData = vi.fn()
     const onExit = vi.fn()
     const manager = new TerminalManager({
-      getVaultPath: () => vaultDir,
+      getProjectPath: () => projectDir,
       onData,
       onExit,
       ptySpawn: spawn,
@@ -151,7 +151,7 @@ describe('main/terminal/TerminalManager', () => {
     const s2 = manager.create(202, { cols: 1, rows: 999 })
     expect(s2.id).not.toBe(s1.id)
 
-    expect(spawned[0]!.options.cwd).toBe(vaultDir)
+    expect(spawned[0]!.options.cwd).toBe(projectDir)
     expect(spawned[0]!.options.cols).toBe(100)
     expect(spawned[0]!.options.rows).toBe(30)
     // Clamped dimensions on creation
@@ -192,7 +192,7 @@ describe('main/terminal/TerminalManager', () => {
     const { spawn, spawned } = createFakePtyFactory()
     const events: Array<string> = []
     const manager = new TerminalManager({
-      getVaultPath: () => vaultDir,
+      getProjectPath: () => projectDir,
       onData: (_winId, e) => events.push(`data:${e.data}`),
       onExit: (_winId, e) => events.push(`exit:${e.exitCode}`),
       ptySpawn: spawn,

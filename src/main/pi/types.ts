@@ -2,7 +2,7 @@
  * Internal interfaces for the embedded Pi SDK backend.
  */
 
-import type { VaultSettings } from '../../shared/types'
+import type { ProjectSettings } from '../../shared/types'
 
 export interface ImageContent {
   type: 'image'
@@ -16,12 +16,12 @@ export type PiImageNormalizer = (
 ) => { bytes: Uint8Array; mimeType: string } | null
 
 /**
- * Minimal vault port required by `PiSdkService` (no Electron imports, easy to mock in tests).
+ * Minimal project port required by `PiSdkService` (no Electron imports, easy to mock in tests).
  */
-export interface VaultAccessPort {
-  getVaultPath(): string | null
-  getSettings(): VaultSettings
-  setProjectTrusted?(vaultPath: string, trusted: boolean): void
+export interface ProjectAccessPort {
+  getProjectPath(): string | null
+  getSettings(): ProjectSettings
+  setProjectTrusted?(projectPath: string, trusted: boolean): void
   isProtectedPath?(relPath: string): boolean
   isProtectedDiskPath?(diskRelPath: string): boolean
   getUnreadSessionIds(): string[]

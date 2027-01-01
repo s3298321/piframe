@@ -109,7 +109,14 @@ describe('@piframe/ui React primitives', () => {
         <SettingsHeader
           title="Markdown"
           lead="Configure markdown options."
-          actions={<SettingsScopeSwitch value="project" onChange={onScope} />}
+          actions={
+            <SettingsScopeSwitch
+              value="project"
+              projectScopeValue="project"
+              globalScopeValue="user"
+              onChange={onScope}
+            />
+          }
         />
         <SettingsCard>
           <SegmentedControl
@@ -130,6 +137,14 @@ describe('@piframe/ui React primitives', () => {
       </SettingsStack>
     )
 
+    const scopeButtons = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.pf-settings-scope-switch button')
+    )
+    expect(scopeButtons.map((b) => b.textContent?.trim())).toEqual(['This Project', 'Global'])
+    expect(scopeButtons[0]!.getAttribute('aria-pressed')).toBe('true')
+    act(() => scopeButtons[1]!.click())
+    expect(onScope).toHaveBeenCalledWith('user')
+
     const codeRadio = Array.from(host.querySelectorAll('[role="radio"]')).find(
       (el) => el.textContent === 'Code'
     ) as HTMLButtonElement
@@ -140,6 +155,25 @@ describe('@piframe/ui React primitives', () => {
     expect(disclosureBtn.getAttribute('aria-expanded')).toBe('false')
     act(() => disclosureBtn.click())
     expect(disclosureBtn.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('supports SettingsScopeSwitch projectLabel and projectDisabled props', () => {
+    const onScope = vi.fn()
+    const host = mount(
+      <SettingsScopeSwitch
+        value="user"
+        projectLabel="Current Project"
+        projectDisabled
+        onChange={onScope}
+      />
+    )
+    const buttons = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.pf-settings-scope-switch button')
+    )
+    expect(buttons[0]!.textContent?.trim()).toBe('Current Project')
+    expect(buttons[0]!.disabled).toBe(true)
+    expect(buttons[1]!.disabled).toBe(false)
+    expect(buttons[1]!.getAttribute('aria-pressed')).toBe('true')
   })
 
   it('renders ConfirmDialog via portal with Escape cancel and safe focus on Cancel', () => {

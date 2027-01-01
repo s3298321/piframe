@@ -10,7 +10,7 @@ import PiframeLogo from './PiframeLogo'
 
 export interface OnboardingScreenProps {
   onSkip: () => void | Promise<void>
-  onOpenVaultPath: (vaultPath: string) => Promise<void>
+  onOpenProjectPath: (projectPath: string) => Promise<void>
   bootError?: string | null
 }
 
@@ -18,7 +18,7 @@ type ExtensionRowStatus = 'idle' | 'selected' | 'installed'
 type StageStatus = 'pending' | 'active' | 'done' | 'error'
 
 type OnboardingActionTarget =
-  | { kind: 'vault'; vaultPath: string; vaultName: string }
+  | { kind: 'project'; projectPath: string; projectName: string }
   | { kind: 'example' }
   | { kind: 'skip' }
 
@@ -37,7 +37,7 @@ interface OnboardingFlowState {
   scaffoldError?: string
   openStage: StageStatus
   openError?: string
-  exampleVaultPath?: string
+  exampleProjectPath?: string
   phase: 'running' | 'install_failed' | 'stage_failed'
 }
 
@@ -65,10 +65,10 @@ function extractPackageNamesFromInstalled(packages: readonly PiPackageInfo[]): S
   return names
 }
 
-function vaultNameFromPath(vaultPath: string): string {
-  const trimmed = vaultPath.replace(/[\\/]+$/, '')
+function projectNameFromPath(projectPath: string): string {
+  const trimmed = projectPath.replace(/[\\/]+$/, '')
   const segments = trimmed.split(/[\\/]/)
-  return segments[segments.length - 1] || vaultPath
+  return segments[segments.length - 1] || projectPath
 }
 
 function StageIcon({ status }: { status: StageStatus }): JSX.Element {
@@ -86,7 +86,7 @@ function StageIcon({ status }: { status: StageStatus }): JSX.Element {
 
 export function OnboardingScreen({
   onSkip,
-  onOpenVaultPath,
+  onOpenProjectPath,
   bootError
 }: OnboardingScreenProps): JSX.Element {
   const [catalog, setCatalog] = useState<OfficialExtensionCatalogResult | null>(null)
@@ -258,7 +258,7 @@ export function OnboardingScreen({
             ? 'done'
             : 'pending'
           : null
-      let exampleVaultPath = options?.existingExamplePath
+      let exampleProjectPath = options?.existingExamplePath
 
       const syncFlow = (patch: Partial<OnboardingFlowState>): void => {
         if (!mountedRef.current) return
@@ -268,7 +268,7 @@ export function OnboardingScreen({
           installStage,
           scaffoldStage,
           openStage: 'pending',
-          exampleVaultPath,
+          exampleProjectPath,
           phase: 'running',
           ...patch
         })
@@ -322,44 +322,44 @@ export function OnboardingScreen({
         syncFlow({})
       }
 
-      // Stage 2: Scaffold the example Vault in a writable temp directory (global Pi env).
-      if (target.kind === 'example' && !exampleVaultPath) {
+      // Stage 2: Scaffold the example Project in a writable temp directory (global Pi env).
+      if (target.kind === 'example' && !exampleProjectPath) {
         scaffoldStage = 'active'
         syncFlow({})
         try {
-          exampleVaultPath = await window.piframe.vault.createExampleVault()
+          exampleProjectPath = await window.piframe.project.createExampleProject()
           scaffoldStage = 'done'
-          syncFlow({ exampleVaultPath })
+          syncFlow({ exampleProjectPath })
         } catch (err) {
           scaffoldStage = 'error'
           syncFlow({
             scaffoldError:
-              err instanceof Error ? err.message : 'Could not create the example Vault.',
+              err instanceof Error ? err.message : 'Could not create the example Project.',
             phase: 'stage_failed'
           })
           return
         }
       }
 
-      // Stage 3: Open the chosen Vault (or finish Skip).
+      // Stage 3: Open the chosen Project (or finish Skip).
       syncFlow({ openStage: 'active' })
       try {
         if (target.kind === 'skip') {
           await onSkip()
         } else {
-          const vaultPath = target.kind === 'example' ? exampleVaultPath! : target.vaultPath
-          await onOpenVaultPath(vaultPath)
+          const projectPath = target.kind === 'example' ? exampleProjectPath! : target.projectPath
+          await onOpenProjectPath(projectPath)
         }
         syncFlow({ openStage: 'done' })
       } catch (err) {
         syncFlow({
           openStage: 'error',
-          openError: err instanceof Error ? err.message : 'Could not open Vault.',
+          openError: err instanceof Error ? err.message : 'Could not open Project.',
           phase: 'stage_failed'
         })
       }
     },
-    [onOpenVaultPath, onSkip]
+    [onOpenProjectPath, onSkip]
   )
 
   const buildInitialInstallItems = useCallback((): ExtensionInstallItem[] => {
@@ -370,14 +370,14 @@ export function OnboardingScreen({
     }))
   }, [pendingInstallEntries])
 
-  const handleOpenVaultClick = useCallback(async (): Promise<void> => {
+  const handleOpenProjectClick = useCallback(async (): Promise<void> => {
     if (pickingFolder || flow) return
     setPickingFolder(true)
     try {
-      const picked = await window.piframe.vault.pickFolder()
+      const picked = await window.piframe.project.pickFolder()
       if (!picked || !mountedRef.current) return
       void runFlow(
-        { kind: 'vault', vaultPath: picked, vaultName: vaultNameFromPath(picked) },
+        { kind: 'project', projectPath: picked, projectName: projectNameFromPath(picked) },
         buildInitialInstallItems()
       )
     } finally {
@@ -387,7 +387,7 @@ export function OnboardingScreen({
     }
   }, [buildInitialInstallItems, flow, pickingFolder, runFlow])
 
-  const handleOpenExampleVaultClick = useCallback((): void => {
+  const handleOpenExampleProjectClick = useCallback((): void => {
     if (pickingFolder || flow) return
     void runFlow({ kind: 'example' }, buildInitialInstallItems())
   }, [buildInitialInstallItems, flow, pickingFolder, runFlow])
@@ -409,14 +409,14 @@ export function OnboardingScreen({
         ? item
         : { ...item, status: 'pending' as StageStatus, error: undefined }
     )
-    void runFlow(flow.target, nextItems, { existingExamplePath: flow.exampleVaultPath })
+    void runFlow(flow.target, nextItems, { existingExamplePath: flow.exampleProjectPath })
   }, [flow, runFlow])
 
   const handleContinueAfterInstallFailure = useCallback((): void => {
     if (!flow) return
     void runFlow(flow.target, flow.installItems, {
       skipInstalls: true,
-      existingExamplePath: flow.exampleVaultPath
+      existingExamplePath: flow.exampleProjectPath
     })
   }, [flow, runFlow])
 
@@ -424,7 +424,7 @@ export function OnboardingScreen({
     if (!flow) return
     void runFlow(flow.target, flow.installItems, {
       skipInstalls: true,
-      existingExamplePath: flow.exampleVaultPath
+      existingExamplePath: flow.exampleProjectPath
     })
   }, [flow, runFlow])
 
@@ -437,11 +437,11 @@ export function OnboardingScreen({
     if (flow.phase === 'install_failed') return 'Some extensions could not be installed'
     if (flow.phase === 'stage_failed') {
       return flow.scaffoldStage === 'error'
-        ? 'Could not create the example Vault'
-        : 'Could not open Vault'
+        ? 'Could not create the example Project'
+        : 'Could not open Project'
     }
-    if (flow.target.kind === 'example') return 'Setting up your example Vault…'
-    if (flow.target.kind === 'vault') return `Opening ${flow.target.vaultName}…`
+    if (flow.target.kind === 'example') return 'Setting up your example Project…'
+    if (flow.target.kind === 'project') return `Opening ${flow.target.projectName}…`
     return 'Installing selected extensions…'
   }, [flow])
 
@@ -545,12 +545,12 @@ export function OnboardingScreen({
                       <div className="onboarding-stage-text">
                         <span className="onboarding-stage-label">
                           {flow.scaffoldStage === 'done'
-                            ? 'Example Vault created'
+                            ? 'Example Project created'
                             : flow.scaffoldStage === 'active'
-                              ? 'Creating pre-seeded example Vault…'
+                              ? 'Creating pre-seeded example Project…'
                               : flow.scaffoldStage === 'error'
-                                ? 'Could not create example Vault'
-                                : 'Create pre-seeded example Vault'}
+                                ? 'Could not create example Project'
+                                : 'Create pre-seeded example Project'}
                         </span>
                         {flow.scaffoldError && (
                           <span className="onboarding-stage-item-error" role="alert">
@@ -575,15 +575,15 @@ export function OnboardingScreen({
                             : 'Finish setup'
                           : flow.target.kind === 'example'
                             ? flow.openStage === 'active'
-                              ? 'Opening example Vault…'
+                              ? 'Opening example Project…'
                               : flow.openStage === 'done'
-                                ? 'Example Vault opened'
-                                : 'Open example Vault'
+                                ? 'Example Project opened'
+                                : 'Open example Project'
                             : flow.openStage === 'active'
-                              ? `Opening ${flow.target.vaultName}…`
+                              ? `Opening ${flow.target.projectName}…`
                               : flow.openStage === 'done'
-                                ? `Opened ${flow.target.vaultName}`
-                                : `Open ${flow.target.vaultName}`}
+                                ? `Opened ${flow.target.projectName}`
+                                : `Open ${flow.target.projectName}`}
                       </span>
                       {flow.openError && (
                         <span className="onboarding-stage-item-error" role="alert">
@@ -751,32 +751,32 @@ export function OnboardingScreen({
               <footer className="onboarding-footer">
                 <div className="onboarding-action-group">
                   <p className="onboarding-action-label">
-                    Open existing folder (or create a new one) as a piframe Vault:
+                    Open existing folder (or create a new one) as a piframe Project:
                   </p>
                   <ActionButton
                     type="button"
                     icon="folderOpen"
                     className="onboarding-open-btn"
                     disabled={pickingFolder}
-                    onClick={() => void handleOpenVaultClick()}
+                    onClick={() => void handleOpenProjectClick()}
                   >
-                    Open Vault
+                    Open Project
                   </ActionButton>
                 </div>
 
                 <div className="onboarding-action-group">
                   <p className="onboarding-action-label">
                     If you want to test the capabilities of piframe, try this pre-created example
-                    Vault:
+                    Project:
                   </p>
                   <ActionButton
                     type="button"
                     icon="sparkles"
                     className="onboarding-example-btn"
                     disabled={pickingFolder}
-                    onClick={handleOpenExampleVaultClick}
+                    onClick={handleOpenExampleProjectClick}
                   >
-                    Open Example Vault
+                    Open Example Project
                   </ActionButton>
                 </div>
 

@@ -18,7 +18,7 @@ export type PiQueueMode = 'all' | 'one-at-a-time'
 export type PiStreamingBehavior = 'steer' | 'followUp'
 export type PiPackageScope = 'user' | 'project'
 
-export interface VaultInfo {
+export interface ProjectInfo {
   path: string
   name: string
   lastOpenedAt: number
@@ -38,7 +38,7 @@ export const DEFAULT_THREAD_TITLE_GENERATION_SETTINGS: ThreadTitleGenerationSett
   thinkingLevel: 'off'
 }
 
-export interface VaultSettings {
+export interface ProjectSettings {
   theme: ThemeId
   textScale: number
   chatOpen: boolean
@@ -56,10 +56,10 @@ export interface VaultSettings {
   ribbonWorkspaceOrder: string[]
   /** Whether dotfiles and dot-directories (e.g. `.pi`, `.gitignore`) are shown in the file tree. */
   showHiddenFiles: boolean
-  /** Vault-relative paths of folders currently expanded in the file tree sidebar. */
+  /** Project-relative paths of folders currently expanded in the file tree sidebar. */
   expandedFolders: string[]
   /**
-   * Per-vault default file handler overrides mapping format key
+   * Per-project default file handler overrides mapping format key
    * (e.g. ".md", "name:makefile", "extensionless") to "<extensionId>:<handlerId>".
    */
   fileHandlerOverrides: Record<string, string>
@@ -81,7 +81,7 @@ export interface VaultSettings {
   spellcheckEnabled: boolean
 }
 
-export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
+export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   theme: 'bond',
   textScale: 1,
   chatOpen: true,
@@ -116,7 +116,7 @@ export const PROVIDER_SETTING_KEYS = [
   'voiceId',
   'dictationProvider',
   'dictationModel'
-] as const satisfies ReadonlyArray<keyof VaultSettings>
+] as const satisfies ReadonlyArray<keyof ProjectSettings>
 
 export const PIFRAME_SETTING_KEYS = [
   'theme',
@@ -128,25 +128,25 @@ export const PIFRAME_SETTING_KEYS = [
   'onboardingCompleted',
   'spellcheckEnabled',
   ...PROVIDER_SETTING_KEYS
-] as const satisfies ReadonlyArray<keyof VaultSettings>
+] as const satisfies ReadonlyArray<keyof ProjectSettings>
 
 /**
- * Vault-wide settings synchronized across all open windows in the same vault.
+ * Project-wide settings synchronized across all open windows in the same project.
  * Per-window layout/navigation fields (`activeWorkspaceId`, `activeFilePath`, `chatOpen`,
  * `chatWidth`, `sidebarWidth`, `expandedFolders`) remain independent per open window.
  */
-export const SHARED_VAULT_SETTING_KEYS = [
+export const SHARED_PROJECT_SETTING_KEYS = [
   'theme', 'textScale', 'showHiddenFiles', 'hiddenRibbonWorkspaces', 'ribbonWorkspaceOrder', 'fileHandlerOverrides', 'spellcheckEnabled',
   ...PROVIDER_SETTING_KEYS
-] as const satisfies ReadonlyArray<keyof VaultSettings>
+] as const satisfies ReadonlyArray<keyof ProjectSettings>
 
-export type PiframeSettingsScope = 'global' | 'vault'
+export type PiframeSettingsScope = 'global' | 'project'
 
 export type PiframeSettingKey = (typeof PIFRAME_SETTING_KEYS)[number]
 
 export interface ResolvedPiframeSettings {
-  settings: VaultSettings
-  globalSettings: Pick<VaultSettings, PiframeSettingKey>
+  settings: ProjectSettings
+  globalSettings: Pick<ProjectSettings, PiframeSettingKey>
   overriddenKeys: PiframeSettingKey[]
   settingsWarnings?: string[]
   providerOverridesAllowed?: boolean
@@ -179,8 +179,8 @@ export interface SessionClaimResult {
   ownerWindowId: number | null
 }
 
-export interface VaultTreeNode {
-  /** Vault-relative POSIX path (e.g. "notes/intro.md"). */
+export interface ProjectTreeNode {
+  /** Project-relative POSIX path (e.g. "notes/intro.md"). */
   path: string
   /** File or folder basename. */
   name: string
@@ -197,7 +197,7 @@ export interface VaultTreeNode {
   ignored?: boolean
   /** Optional context-menu actions contributed by an active file layer. */
   contextActions?: FileTreeContextAction[]
-  children?: VaultTreeNode[]
+  children?: ProjectTreeNode[]
 }
 
 export interface FileTreeContextAction {
@@ -215,7 +215,7 @@ export type FileLayerActionResult =
   | { status: 'needs_auth'; mode: 'setup' | 'unlock'; reason?: string }
   | { status: 'error'; message: string }
 
-export interface VaultFileLayerStatus {
+export interface ProjectFileLayerStatus {
   registered: boolean
   extensionId: string | null
   label: string | null
@@ -225,21 +225,21 @@ export interface VaultFileLayerStatus {
   protectedFileCount: number
 }
 
-export interface VaultState {
-  vault: VaultInfo
-  settings: VaultSettings
-  tree: VaultTreeNode[]
+export interface ProjectState {
+  project: ProjectInfo
+  settings: ProjectSettings
+  tree: ProjectTreeNode[]
 }
 
-export interface VaultWatchEvent {
+export interface ProjectWatchEvent {
   type: 'tree-changed' | 'file-changed' | 'file-removed'
-  /** Vault-relative POSIX path when applicable. */
+  /** Project-relative POSIX path when applicable. */
   path?: string
   mtimeMs?: number
 }
 
 // =============================================================================
-// Format-agnostic vault file primitives (consumed by piframe extensions)
+// Format-agnostic project file primitives (consumed by piframe extensions)
 // =============================================================================
 
 export interface FileStatResult {
@@ -260,7 +260,7 @@ export interface FileBytesResult extends FileStatResult {
 }
 
 export interface FileWriteContext {
-  /** Optional vault-relative path of the active file whose handler initiated this write. */
+  /** Optional project-relative path of the active file whose handler initiated this write. */
   sourceFilePath?: string
 }
 
@@ -382,7 +382,7 @@ export interface PiToolActivity {
 }
 
 export type ChatAttachmentKind = 'image' | 'file'
-export type ChatAttachmentSource = 'staged' | 'vault'
+export type ChatAttachmentSource = 'staged' | 'project'
 
 export interface ChatAttachment {
   /** Unique attachment ID (also filename stem in the ephemeral chat-media temp dir). */
@@ -394,13 +394,13 @@ export interface ChatAttachment {
   mimeType: string
   /** File size in bytes. */
   size: number
-  /** Ephemeral draft key (`<id>.<ext>` for images or `<id>/<name>` for staged file drafts), or `""` for vault/history items. */
+  /** Ephemeral draft key (`<id>.<ext>` for images or `<id>/<name>` for staged file drafts), or `""` for project/history items. */
   storageName: string
   /** `piframe-asset://chat-media/<storageName>` (or data URL) for images; `""` for `kind: 'file'`. */
   url: string
-  /** Present on `kind: 'file'`: `'staged'` (copied into `~/.piframe/chat-attachments/`) or `'vault'` (referenced in place). */
+  /** Present on `kind: 'file'`: `'staged'` (copied into `~/.piframe/chat-attachments/`) or `'project'` (referenced in place). */
   source?: ChatAttachmentSource
-  /** Present on `kind: 'file'`: absolute path for committed staged files, or vault-relative POSIX path for vault files. */
+  /** Present on `kind: 'file'`: absolute path for committed staged files, or project-relative POSIX path for project files. */
   filePath?: string
   /** Present on historical `kind: 'file'` items when the file has been cleaned up or removed from disk. */
   missing?: boolean
@@ -608,7 +608,7 @@ export interface PiPackageProgressEvent {
   message?: string
 }
 
-export interface PiVaultTrustStatus {
+export interface PiProjectTrustStatus {
   state: PiTrustState
   detectedPaths: string[]
   source?: 'pi-trust-store'
@@ -617,7 +617,7 @@ export interface PiVaultTrustStatus {
 export interface PiEnvironmentInfo {
   agentDir: string
   sdkVersion: string
-  trust: PiVaultTrustStatus
+  trust: PiProjectTrustStatus
   loadedExtensionCount: number
   loadedSkillCount: number
   loadedPromptCount: number
@@ -909,7 +909,7 @@ export interface PiCodemodeScopeSettings {
 }
 
 export interface PiCodemodeSettingsState {
-  hasVault: boolean
+  hasProject: boolean
   projectTrusted: boolean
   global: PiCodemodeScopeSettings
   project: PiCodemodeScopeSettings
@@ -1016,7 +1016,7 @@ export interface PiMcpServerPatch {
 export interface PiMcpState {
   globalConfigPath: string
   projectConfigPath?: string
-  hasVault: boolean
+  hasProject: boolean
   projectTrusted: boolean
   builtinMcpEnabled: boolean
   replacedBy?: string
@@ -1275,7 +1275,7 @@ export interface DictationTranscribeResult {
 }
 
 // =============================================================================
-// Integrated Vault Terminal Contracts
+// Integrated Project Terminal Contracts
 // =============================================================================
 
 export interface TerminalSessionInfo {
@@ -1289,7 +1289,7 @@ export interface TerminalSessionInfo {
 export interface TerminalCreateOptions {
   cols?: number
   rows?: number
-  /** Optional vault-relative directory; defaults to vault root. */
+  /** Optional project-relative directory; defaults to project root. */
   cwdRelPath?: string
 }
 

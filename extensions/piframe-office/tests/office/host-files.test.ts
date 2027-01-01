@@ -8,7 +8,7 @@ import {
   readOfficeFile,
   writeOfficeDocument,
   writeOfficeSpreadsheet
-} from '../../src/main/vault/office/index'
+} from '../../src/main/project/office/index'
 
 function createInMemoryFilesApi(): {
   api: ExtensionBackendFilesApi
@@ -52,21 +52,21 @@ function createInMemoryFilesApi(): {
 }
 
 describe('piframe-office via host ctx.files (decoupled from disk)', () => {
-  let vaultDir: string
+  let projectDir: string
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-office-host-'))
+    projectDir = mkdtempSync(path.join(tmpdir(), 'piframe-office-host-'))
   })
 
   afterEach(() => {
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('writes and reads .docx and .xlsx purely through injected ctx.files without touching disk', async () => {
     const { api, store } = createInMemoryFilesApi()
 
     const docWrite = await writeOfficeDocument(
-      vaultDir,
+      projectDir,
       'private/memo.docx',
       { html: '<p>Confidential memo text</p>' },
       null,
@@ -75,14 +75,14 @@ describe('piframe-office via host ctx.files (decoupled from disk)', () => {
     expect(docWrite.status).toBe('ok')
     expect(store.has('private/memo.docx')).toBe(true)
 
-    const docRead = await readOfficeFile(vaultDir, 'private/memo.docx', api)
+    const docRead = await readOfficeFile(projectDir, 'private/memo.docx', api)
     expect(docRead.kind).toBe('document')
     if (docRead.kind === 'document') {
       expect(docRead.html).toContain('Confidential memo text')
     }
 
     const xlsWrite = await writeOfficeSpreadsheet(
-      vaultDir,
+      projectDir,
       'private/budget.xlsx',
       {
         sheets: [
@@ -103,7 +103,7 @@ describe('piframe-office via host ctx.files (decoupled from disk)', () => {
     )
     expect(xlsWrite.status).toBe('ok')
 
-    const xlsRead = await readOfficeFile(vaultDir, 'private/budget.xlsx', api)
+    const xlsRead = await readOfficeFile(projectDir, 'private/budget.xlsx', api)
     expect(xlsRead.kind).toBe('spreadsheet')
     if (xlsRead.kind === 'spreadsheet') {
       expect(xlsRead.workbook.sheets[0]?.cells['A1']?.value).toBe('Secret Item')

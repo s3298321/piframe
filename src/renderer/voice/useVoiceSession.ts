@@ -68,7 +68,7 @@ export interface VoiceLiveTurn {
 export interface UseVoiceSessionOptions {
   activeId: string | null
   visible: boolean
-  vaultPath: string
+  projectPath: string
   chatStreaming?: boolean
   voiceProviders?: readonly VoiceProviderInfo[]
   voiceProvider?: string | null
@@ -117,7 +117,7 @@ function upsertTool(list: PiToolActivity[], activity: PiToolActivity): PiToolAct
 export function useVoiceSession({
   activeId,
   visible,
-  vaultPath,
+  projectPath,
   chatStreaming = false,
   voiceProviders = [],
   voiceProvider,
@@ -658,7 +658,7 @@ export function useVoiceSession({
         const synced = await window.piframe.pi.getSessionMessages(targetSessionId)
         onSyncedRef.current?.(targetSessionId, synced)
       } catch {
-        // Ignore refresh failures if vault/session closed.
+        // Ignore refresh failures if project/session closed.
       }
     }
   }, [enqueueTurnCommit, resetTracking])
@@ -958,16 +958,16 @@ export function useVoiceSession({
     }
   }, [activeId, hangUp])
 
-  // Hang up cleanly on vault change.
-  const prevVaultRef = useRef(vaultPath)
+  // Hang up cleanly on project change.
+  const prevProjectRef = useRef(projectPath)
   useEffect(() => {
-    if (prevVaultRef.current !== vaultPath) {
-      prevVaultRef.current = vaultPath
+    if (prevProjectRef.current !== projectPath) {
+      prevProjectRef.current = projectPath
       if (modeRef.current !== 'idle') {
         void hangUp()
       }
     }
-  }, [vaultPath, hangUp])
+  }, [projectPath, hangUp])
 
   // Hang up cleanly on unmount.
   useEffect(() => {

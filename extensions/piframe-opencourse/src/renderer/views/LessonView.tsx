@@ -47,7 +47,7 @@ export function LessonView({
   courseId,
   moduleId,
   lessonId,
-  vaultPath,
+  projectPath,
   active = true,
   appearance,
   readingScale,
@@ -62,7 +62,7 @@ export function LessonView({
   courseId: string
   moduleId: string
   lessonId: string
-  vaultPath?: string
+  projectPath?: string
   active?: boolean
   appearance: 'dark' | 'light'
   readingScale: number
@@ -78,14 +78,14 @@ export function LessonView({
   const [course, setCourse] = useState<CourseView | null>(null)
   const [progress, setProgress] = useState<CourseProgress | null>(null)
   const [openExerciseId, setOpenExerciseId] = useState<string | null>(() => {
-    const saved = loadViewState<LessonViewSavedState>(vaultPath, routeKey)
+    const saved = loadViewState<LessonViewSavedState>(projectPath, routeKey)
     return typeof saved.openExerciseId === 'string' ? saved.openExerciseId : null
   })
   const [offer, setOffer] = useState<AskOffer | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
   const savedScroll = useRef<number>(
-    loadViewState<LessonViewSavedState>(vaultPath, routeKey).scrollTop ?? 0
+    loadViewState<LessonViewSavedState>(projectPath, routeKey).scrollTop ?? 0
   )
   const restoredForRouteRef = useRef<string | null>(null)
   const scrollSaveTimer = useRef<number | undefined>(undefined)
@@ -121,17 +121,17 @@ export function LessonView({
   }, [client, courseId, moduleId, lessonId, navigate])
 
   useEffect(() => {
-    const saved = loadViewState<LessonViewSavedState>(vaultPath, routeKey)
+    const saved = loadViewState<LessonViewSavedState>(projectPath, routeKey)
     setOpenExerciseId(typeof saved.openExerciseId === 'string' ? saved.openExerciseId : null)
     setOffer(null)
     savedScroll.current = typeof saved.scrollTop === 'number' ? saved.scrollTop : 0
     restoredForRouteRef.current = null
     void client.touchLesson(courseId, moduleId, lessonId).then(setProgress)
-  }, [client, courseId, moduleId, lessonId, vaultPath, routeKey])
+  }, [client, courseId, moduleId, lessonId, projectPath, routeKey])
 
   useEffect(() => {
-    saveViewState<LessonViewSavedState>(vaultPath, routeKey, { openExerciseId })
-  }, [vaultPath, routeKey, openExerciseId])
+    saveViewState<LessonViewSavedState>(projectPath, routeKey, { openExerciseId })
+  }, [projectPath, routeKey, openExerciseId])
 
   useEffect(() => {
     return () => {
@@ -309,7 +309,7 @@ export function LessonView({
           savedScroll.current = top
           window.clearTimeout(scrollSaveTimer.current)
           scrollSaveTimer.current = window.setTimeout(() => {
-            saveViewState<LessonViewSavedState>(vaultPath, routeKey, { scrollTop: top })
+            saveViewState<LessonViewSavedState>(projectPath, routeKey, { scrollTop: top })
           }, 150)
         }}
       >

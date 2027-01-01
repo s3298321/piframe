@@ -1,5 +1,5 @@
 /**
- * Non-committed, atomic sync runtime state store under `<vault>/.piframe/extension-data/piframe-email/`.
+ * Non-committed, atomic sync runtime state store under `<project>/.piframe/extension-data/piframe-email/`.
  *
  * Pure Node stdlib + `../shared/*` only. Reading never creates `.piframe/` files;
  * the first mutation lazily writes `.gitignore` (`*\n`) and `sync-state.json`.
@@ -96,16 +96,16 @@ function mergePayload(
 }
 
 export class SyncStateStore {
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly rootDir: string
 
-  constructor(vaultPath: string) {
-    if (!vaultPath || typeof vaultPath !== 'string') {
-      throw new EmailPathError('Vault path must be a non-empty string')
+  constructor(projectPath: string) {
+    if (!projectPath || typeof projectPath !== 'string') {
+      throw new EmailPathError('Project path must be a non-empty string')
     }
-    this.vaultPath = vaultPath
-    const candidate = path.join(vaultPath, EMAIL_DATA_REL)
-    assertInsideRoot(vaultPath, candidate, false)
+    this.projectPath = projectPath
+    const candidate = path.join(projectPath, EMAIL_DATA_REL)
+    assertInsideRoot(projectPath, candidate, false)
     this.rootDir = candidate
   }
 
@@ -144,7 +144,7 @@ export class SyncStateStore {
       state.log = state.log.slice(-MAX_LOG_ENTRIES)
     }
     const normalized = cloneSyncState(state)
-    ensureDataDir(this.vaultPath, this.rootDir)
+    ensureDataDir(this.projectPath, this.rootDir)
     atomicWriteFile(this.rootDir, this.getStatePath(), `${JSON.stringify(normalized, null, 2)}\n`)
     return cloneSyncState(normalized)
   }

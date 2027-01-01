@@ -9,10 +9,10 @@ import {
   moveResizeChart,
   recalculateWorkbook
 } from '../../src/core/spreadsheet'
-import { ZipArchive, parseXml, serializeXml } from '../../src/main/vault/office/ooxml'
-import { findChildLocal, findChildrenLocal, getAttrLocal } from '../../src/main/vault/office/xlsx/types'
-import { readXlsxWorkbook } from '../../src/main/vault/office/xlsx/reader'
-import { writeXlsxWorkbook } from '../../src/main/vault/office/xlsx/writer'
+import { ZipArchive, parseXml, serializeXml } from '../../src/main/project/office/ooxml'
+import { findChildLocal, findChildrenLocal, getAttrLocal } from '../../src/main/project/office/xlsx/types'
+import { readXlsxWorkbook } from '../../src/main/project/office/xlsx/reader'
+import { writeXlsxWorkbook } from '../../src/main/project/office/xlsx/writer'
 
 function makeDataWorkbook(): SpreadsheetWorkbookData {
   return recalculateWorkbook({

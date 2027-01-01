@@ -85,7 +85,7 @@ interface PiExtensionAPI {
 }
 
 interface CreatorHostBridge {
-  vaultPath?: string
+  projectPath?: string
   getActiveView?: () => ActiveCreatorView
   runAuthoringTool?: (
     toolName: string,
@@ -102,21 +102,21 @@ function safeRealpath(target: string): string {
   }
 }
 
-function resolveVaultPath(ctx?: PiToolExecutionContext): string | null {
+function resolveProjectPath(ctx?: PiToolExecutionContext): string | null {
   const cwd = typeof ctx?.cwd === 'string' && ctx.cwd.trim() ? ctx.cwd.trim() : null
-  const host = (globalThis as { __PIFRAME__?: { getVaultPath?: () => string | null } }).__PIFRAME__
-  const hostVault = typeof host?.getVaultPath === 'function' ? host.getVaultPath() : null
-  if (hostVault && (!cwd || safeRealpath(cwd) === safeRealpath(hostVault))) {
-    return hostVault
+  const host = (globalThis as { __PIFRAME__?: { getProjectPath?: () => string | null } }).__PIFRAME__
+  const hostProject = typeof host?.getProjectPath === 'function' ? host.getProjectPath() : null
+  if (hostProject && (!cwd || safeRealpath(cwd) === safeRealpath(hostProject))) {
+    return hostProject
   }
   return cwd ?? process.cwd()
 }
 
-function getLiveBridge(vaultPath: string): CreatorHostBridge | null {
+function getLiveBridge(projectPath: string): CreatorHostBridge | null {
   const bridge = (globalThis as { __PIFRAME_OPENCOURSE_CREATOR__?: CreatorHostBridge })
     .__PIFRAME_OPENCOURSE_CREATOR__
-  if (!bridge?.vaultPath || typeof bridge.runAuthoringTool !== 'function') return null
-  return safeRealpath(bridge.vaultPath) === safeRealpath(vaultPath) ? bridge : null
+  if (!bridge?.projectPath || typeof bridge.runAuthoringTool !== 'function') return null
+  return safeRealpath(bridge.projectPath) === safeRealpath(projectPath) ? bridge : null
 }
 
 function extensionSpecDir(): string {
@@ -239,7 +239,7 @@ async function resolveActiveCourseId(bridge: CreatorHostBridge | null): Promise<
 }
 
 async function courseExistsInCreator(
-  vaultPath: string,
+  projectPath: string,
   bridge: CreatorHostBridge | null,
   courseId: string
 ): Promise<{ exists: boolean; unsavedNew?: boolean }> {
@@ -258,13 +258,13 @@ async function courseExistsInCreator(
     return { exists: false }
   }
   const doc = readJson<RawDoc>(
-    path.join(vaultPath, OPENCOURSE_REL_ROOT, 'courses', courseId, 'document.json')
+    path.join(projectPath, OPENCOURSE_REL_ROOT, 'courses', courseId, 'document.json')
   )
   return { exists: Boolean(doc?.manifest && doc.source === 'created') }
 }
 
 async function courseElementExistsInCreator(
-  vaultPath: string,
+  projectPath: string,
   bridge: CreatorHostBridge | null,
   courseId: string,
   ref: string
@@ -294,7 +294,7 @@ async function courseElementExistsInCreator(
     return false
   }
   const doc = readJson<RawDoc>(
-    path.join(vaultPath, OPENCOURSE_REL_ROOT, 'courses', courseId, 'document.json')
+    path.join(projectPath, OPENCOURSE_REL_ROOT, 'courses', courseId, 'document.json')
   )
   if (!doc?.manifest || doc.source !== 'created') return false
   return hasSelectableRef(doc.manifest, ref)
@@ -378,12 +378,12 @@ function pageStr(text: string, offset: unknown) {
 }
 
 async function runStandaloneTool(
-  vaultPath: string,
+  projectPath: string,
   toolName: string,
   args: Record<string, any>
 ): Promise<PiToolResult> {
   try {
-    const coursesDir = path.join(vaultPath, OPENCOURSE_REL_ROOT, 'courses')
+    const coursesDir = path.join(projectPath, OPENCOURSE_REL_ROOT, 'courses')
     if (toolName === 'course_creator_get_format') {
       const fileName = args.section === 'schema' ? 'course-schema.json' : 'course-format.md'
       const text = readFileSync(path.join(extensionSpecDir(), fileName), 'utf8')
@@ -444,7 +444,7 @@ async function runStandaloneTool(
     }
 
     if (toolName === 'course_creator_get_active_context') {
-      // No live piframe Course Creator for this vault: there is no active screen or selection.
+      // No live piframe Course Creator for this project: there is no active screen or selection.
       return okJson({ activeView: null, courses: listCreated() })
     }
 
@@ -492,7 +492,7 @@ async function runStandaloneTool(
         quizAttempts: {},
         exercises: {}
       })
-      logCreatorActivity(vaultPath, {
+      logCreatorActivity(projectPath, {
         actor: 'agent',
         action: 'course_created',
         entityType: 'course',
@@ -550,7 +550,7 @@ async function runStandaloneTool(
       case 'course_creator_set_course': {
         const nextManifest = fromAuthored(args.course)
         saveDoc(nextManifest)
-        logCreatorActivity(vaultPath, {
+        logCreatorActivity(projectPath, {
           actor: 'agent',
           action: 'course_replaced',
           entityType: 'course',
@@ -570,7 +570,7 @@ async function runStandaloneTool(
         const updatedTitle = snippetForSummary(
           String(target.title ?? target.slug ?? args.ref ?? doc.manifest.title ?? courseId)
         )
-        logCreatorActivity(vaultPath, {
+        logCreatorActivity(projectPath, {
           actor: 'agent',
           action: 'element_updated',
           entityType: typeof args.ref === 'string' ? 'element' : 'course',
@@ -609,7 +609,7 @@ async function runStandaloneTool(
               'element'
           )
         )
-        logCreatorActivity(vaultPath, {
+        logCreatorActivity(projectPath, {
           actor: 'agent',
           action: 'element_added',
           entityType: args.collection === 'flashcards' ? 'flashcard' : 'element',
@@ -651,7 +651,7 @@ async function runStandaloneTool(
         const deletedTitle = snippetForSummary(
           String(existingTarget?.title ?? existingTarget?.question ?? existingTarget?.slug ?? targetRef)
         )
-        logCreatorActivity(vaultPath, {
+        logCreatorActivity(projectPath, {
           actor: 'agent',
           action: 'element_deleted',
           entityType: 'element',
@@ -672,7 +672,7 @@ async function runStandaloneTool(
         return okJson({ course_id: courseId, errors, deleted: [], affectedProgressItems: 0, workspaces: 0 })
       }
       case 'course_creator_save_course': {
-        logCreatorActivity(vaultPath, {
+        logCreatorActivity(projectPath, {
           actor: 'agent',
           action: 'course_saved',
           entityType: 'course',
@@ -714,14 +714,14 @@ async function dispatchTool(
   signal: AbortSignal | undefined,
   ctx: PiToolExecutionContext
 ): Promise<PiToolResult> {
-  const vaultPath = resolveVaultPath(ctx)
-  if (!vaultPath) return errResult('No active vault found.')
-  const bridge = getLiveBridge(vaultPath)
+  const projectPath = resolveProjectPath(ctx)
+  if (!projectPath) return errResult('No active project found.')
+  const bridge = getLiveBridge(projectPath)
   if (bridge?.runAuthoringTool) {
     const res = await bridge.runAuthoringTool(toolName, params, signal)
     return res.ok ? okJson(res.result) : errResult(res.error)
   }
-  return runStandaloneTool(vaultPath, toolName, params)
+  return runStandaloneTool(projectPath, toolName, params)
 }
 
 const courseIdProp = {
@@ -757,7 +757,7 @@ export function createCourseCreatorTools(): PiToolDefinition<any, any>[] {
     {
       name: 'course_creator_list_courses',
       label: 'List Created Courses',
-      description: 'List all courses created in Course Creator in this vault.',
+      description: 'List all courses created in Course Creator in this project.',
       promptSnippet: 'List all authored courses in Course Creator',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
@@ -1114,7 +1114,7 @@ export function createCourseCreatorTools(): PiToolDefinition<any, any>[] {
       entityTypes: CREATOR_LOG_ENTITY_TYPES,
       seedEntityTypes: CREATOR_LOG_ENTITY_TYPES,
       actions: CREATOR_LOG_ACTIONS,
-      resolveVaultPath
+      resolveProjectPath
     }),
     createWorkspaceNavigationTool<
       Record<string, unknown>,
@@ -1201,11 +1201,11 @@ export function createCourseCreatorTools(): PiToolDefinition<any, any>[] {
           }
         }
 
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) {
-          return { error: 'No active vault found.' }
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) {
+          return { error: 'No active project found.' }
         }
-        const bridge = getLiveBridge(vaultPath)
+        const bridge = getLiveBridge(projectPath)
 
         let courseId: string
         if (rec.course_id !== undefined) {
@@ -1225,7 +1225,7 @@ export function createCourseCreatorTools(): PiToolDefinition<any, any>[] {
           courseId = activeId
         }
 
-        const courseState = await courseExistsInCreator(vaultPath, bridge, courseId)
+        const courseState = await courseExistsInCreator(projectPath, bridge, courseId)
         if (!courseState.exists) {
           return { error: `Course '${courseId}' not found.` }
         }
@@ -1244,7 +1244,7 @@ export function createCourseCreatorTools(): PiToolDefinition<any, any>[] {
         }
 
         if (typeof ref === 'string') {
-          const elementFound = await courseElementExistsInCreator(vaultPath, bridge, courseId, ref)
+          const elementFound = await courseElementExistsInCreator(projectPath, bridge, courseId, ref)
           if (!elementFound) {
             return { error: `Element '${ref}' was not found in course '${courseId}'.` }
           }

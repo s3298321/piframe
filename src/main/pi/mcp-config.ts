@@ -2,7 +2,7 @@
  * Standard Pi `mcp.json` configuration loader, validator, and indent-preserving editor.
  *
  * 100% compatible with `@earendil-works/pi-coding-agent` (`~/.pi/agent/mcp.json` and
- * trusted `<vault>/.pi/mcp.json`), including project override-only entries, exposure
+ * trusted `<project>/.pi/mcp.json`), including project override-only entries, exposure
  * aliases, `toolExposure` glob patterns, and `autoEnableCodemode`.
  */
 
@@ -277,15 +277,15 @@ function readConfigFile(
   }
 }
 
-/** Loads global and (when trusted) vault-local `mcp.json` with exact Pi merge semantics. */
+/** Loads global and (when trusted) project-local `mcp.json` with exact Pi merge semantics. */
 export function loadPiMcpConfig(options: {
   agentDir: string
-  vaultPath: string | null
+  projectPath: string | null
   projectTrusted: boolean
 }): LoadedMcpConfigResult {
   const globalConfigPath = path.join(options.agentDir, 'mcp.json')
-  const projectConfigPath = options.vaultPath
-    ? path.join(options.vaultPath, '.pi', 'mcp.json')
+  const projectConfigPath = options.projectPath
+    ? path.join(options.projectPath, '.pi', 'mcp.json')
     : undefined
 
   const state: {

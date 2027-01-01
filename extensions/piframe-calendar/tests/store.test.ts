@@ -13,7 +13,7 @@ import { SyncStateStore } from '../src/main/sync-state-store'
 
 let tmpDirs: string[] = []
 
-function makeTempVault(): string {
+function makeTempProject(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'piframe-cal-store-'))
   tmpDirs.push(dir)
   return dir
@@ -30,9 +30,9 @@ afterEach(() => {
 })
 
 describe('CalendarStore', () => {
-  it('returns virtual personal calendar and empty events without creating .pi or .piframe files on empty vault', () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+  it('returns virtual personal calendar and empty events without creating .pi or .piframe files on empty project', () => {
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
 
     const calendars = store.listCalendars()
     expect(calendars).toHaveLength(1)
@@ -49,13 +49,13 @@ describe('CalendarStore', () => {
     expect(store.getEventContentHash('evt_missing')).toBeNull()
     expect(store.listTombstones()).toEqual([])
 
-    expect(fs.existsSync(path.join(vault, '.pi'))).toBe(false)
-    expect(fs.existsSync(path.join(vault, '.piframe'))).toBe(false)
+    expect(fs.existsSync(path.join(project, '.pi'))).toBe(false)
+    expect(fs.existsSync(path.join(project, '.piframe'))).toBe(false)
   })
 
   it('creates an event in YYYY-MM bucket and moves file atomically when start month changes', () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
 
     const created = store.createEvent({
       id: 'evt_alpha',
@@ -69,7 +69,7 @@ describe('CalendarStore', () => {
 
     const expectedRelOld =
       '.pi/piframe-extension-data/piframe-calendar/events/2026-12/year-end-planning--evt_alpha.md'
-    const absOld = path.join(vault, expectedRelOld)
+    const absOld = path.join(project, expectedRelOld)
     expect(created.filePath).toBe(expectedRelOld)
     expect(fs.existsSync(absOld)).toBe(true)
 
@@ -80,7 +80,7 @@ describe('CalendarStore', () => {
 
     const expectedRelNew =
       '.pi/piframe-extension-data/piframe-calendar/events/2027-01/year-end-planning--evt_alpha.md'
-    const absNew = path.join(vault, expectedRelNew)
+    const absNew = path.join(project, expectedRelNew)
     expect(updated.filePath).toBe(expectedRelNew)
     expect(fs.existsSync(absNew)).toBe(true)
     expect(fs.existsSync(absOld)).toBe(false)
@@ -92,8 +92,8 @@ describe('CalendarStore', () => {
   })
 
   it('picks up external disk edits on next read and updates content hash', () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
 
     const created = store.createEvent({
       id: 'evt_disk_edit',
@@ -107,7 +107,7 @@ describe('CalendarStore', () => {
     const hashBefore = store.getEventContentHash('evt_disk_edit')
     expect(hashBefore).toMatch(/^[0-9a-f]{64}$/)
 
-    const absPath = path.join(vault, created.filePath!)
+    const absPath = path.join(project, created.filePath!)
     const raw = fs.readFileSync(absPath, 'utf8')
     const editedRaw = raw.replace('Initial notes', 'Edited externally in vim')
     fs.writeFileSync(absPath, editedRaw, 'utf8')
@@ -125,8 +125,8 @@ describe('CalendarStore', () => {
   })
 
   it('saveSyncedRemoteMeta persists remote and htmlLink without bumping updatedAt', () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
 
     const created = store.createEvent({
       id: 'evt_sync_meta',
@@ -167,8 +167,8 @@ describe('CalendarStore', () => {
   })
 
   it('writes tombstones only for explicit recordTombstone deletes of synced events and removes tombstones.json when empty', () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
 
     const syncedEvent = store.createEvent({
       id: 'evt_synced_del',
@@ -203,7 +203,7 @@ describe('CalendarStore', () => {
     })
 
     // External unlink creates NO tombstone
-    fs.unlinkSync(path.join(vault, externalRmEvent.filePath!))
+    fs.unlinkSync(path.join(project, externalRmEvent.filePath!))
     expect(store.getEvent('evt_external_rm')).toBeNull()
     expect(store.listTombstones()).toEqual([])
 
@@ -212,7 +212,7 @@ describe('CalendarStore', () => {
     expect(store.listTombstones()).toEqual([])
 
     const tombstonesPath = path.join(
-      vault,
+      project,
       '.pi/piframe-extension-data/piframe-calendar/tombstones.json'
     )
     expect(fs.existsSync(tombstonesPath)).toBe(false)
@@ -240,8 +240,8 @@ describe('CalendarStore', () => {
   })
 
   it('rejects path traversal IDs and escaping symlinks with CalendarPathError', () => {
-    const vault = makeTempVault()
-    const outsideDir = makeTempVault()
+    const project = makeTempProject()
+    const outsideDir = makeTempProject()
     const outsideFile = path.join(outsideDir, 'secret.md')
     fs.writeFileSync(
       outsideFile,
@@ -249,7 +249,7 @@ describe('CalendarStore', () => {
       'utf8'
     )
 
-    const store = new CalendarStore(vault)
+    const store = new CalendarStore(project)
 
     expect(() => store.getEvent('../etc/passwd')).toThrow(CalendarPathError)
     expect(() => store.getEvent('foo/bar')).toThrow(CalendarPathError)
@@ -268,7 +268,7 @@ describe('CalendarStore', () => {
 
     // Escaping symlink inside events/YYYY-MM/
     const bucketDir = path.join(
-      vault,
+      project,
       '.pi/piframe-extension-data/piframe-calendar/events/2026-12'
     )
     fs.mkdirSync(bucketDir, { recursive: true })
@@ -276,19 +276,19 @@ describe('CalendarStore', () => {
     expect(() => store.listRawEvents()).toThrow(CalendarPathError)
 
     // Escaping calendar data root symlink
-    const vault2 = makeTempVault()
-    fs.mkdirSync(path.join(vault2, '.pi/piframe-extension-data'), { recursive: true })
+    const project2 = makeTempProject()
+    fs.mkdirSync(path.join(project2, '.pi/piframe-extension-data'), { recursive: true })
     fs.symlinkSync(
       outsideDir,
-      path.join(vault2, '.pi/piframe-extension-data/piframe-calendar')
+      path.join(project2, '.pi/piframe-extension-data/piframe-calendar')
     )
-    const store2 = new CalendarStore(vault2)
+    const store2 = new CalendarStore(project2)
     expect(() => store2.listCalendars()).toThrow(CalendarPathError)
   })
 
   it('supports calendar CRUD, upsertRemoteCalendar, recurrence expansion, and upsertFromRemote', () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
 
     const work = store.createCalendar({
       id: 'work',
@@ -406,8 +406,8 @@ describe('CalendarStore', () => {
 
 describe('SyncStateStore', () => {
   it('reads empty state lazily without creating .piframe files, then writes .gitignore on first mutation', () => {
-    const vault = makeTempVault()
-    const syncStore = new SyncStateStore(vault)
+    const project = makeTempProject()
+    const syncStore = new SyncStateStore(project)
 
     const empty = syncStore.read()
     expect(empty).toEqual({
@@ -418,13 +418,13 @@ describe('SyncStateStore', () => {
       tombstones: [],
       log: []
     })
-    expect(fs.existsSync(path.join(vault, '.piframe'))).toBe(false)
+    expect(fs.existsSync(path.join(project, '.piframe'))).toBe(false)
 
     syncStore.mutate((state) => {
       state.syncTokens['personal'] = 'tok_123'
     })
 
-    const dataDir = path.join(vault, '.piframe/extension-data/piframe-calendar')
+    const dataDir = path.join(project, '.piframe/extension-data/piframe-calendar')
     const gitignorePath = path.join(dataDir, '.gitignore')
     const statePath = path.join(dataDir, 'sync-state.json')
     expect(fs.existsSync(gitignorePath)).toBe(true)
@@ -435,8 +435,8 @@ describe('SyncStateStore', () => {
   })
 
   it('coalesces outbox operations (create+update->create, create+delete->drop, update+update->update, update+delete->delete)', () => {
-    const vault = makeTempVault()
-    const syncStore = new SyncStateStore(vault)
+    const project = makeTempProject()
+    const syncStore = new SyncStateStore(project)
 
     // create + update -> create
     const op1 = syncStore.enqueueOutbox({
@@ -502,8 +502,8 @@ describe('SyncStateStore', () => {
   })
 
   it('caps appendLog at 50 entries', () => {
-    const vault = makeTempVault()
-    const syncStore = new SyncStateStore(vault)
+    const project = makeTempProject()
+    const syncStore = new SyncStateStore(project)
 
     for (let i = 1; i <= 60; i += 1) {
       syncStore.appendLog({
@@ -520,22 +520,22 @@ describe('SyncStateStore', () => {
   })
 
   it('rejects escaping symlinks under .piframe with CalendarPathError', () => {
-    const vault = makeTempVault()
-    const outsideDir = makeTempVault()
-    fs.mkdirSync(path.join(vault, '.piframe/extension-data'), { recursive: true })
+    const project = makeTempProject()
+    const outsideDir = makeTempProject()
+    fs.mkdirSync(path.join(project, '.piframe/extension-data'), { recursive: true })
     fs.symlinkSync(
       outsideDir,
-      path.join(vault, '.piframe/extension-data/piframe-calendar')
+      path.join(project, '.piframe/extension-data/piframe-calendar')
     )
-    const syncStore = new SyncStateStore(vault)
+    const syncStore = new SyncStateStore(project)
     expect(() => syncStore.read()).toThrow(CalendarPathError)
   })
 })
 
 describe('CalendarStore edge cases', () => {
   it('preserves unknown frontmatter keys across updateEvent and saveSyncedRemoteMeta', () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
 
     const created = store.createEvent({
       id: 'evt_extra_fm',
@@ -556,7 +556,7 @@ describe('CalendarStore edge cases', () => {
       eventId: 'gcal_extra_1'
     })
 
-    const raw = fs.readFileSync(path.join(vault, created.filePath!), 'utf8')
+    const raw = fs.readFileSync(path.join(project, created.filePath!), 'utf8')
     expect(raw).toContain('customTag: vip')
     expect(raw).toContain('priority: 1')
     expect(raw).toContain('location: Room 101')
@@ -564,8 +564,8 @@ describe('CalendarStore edge cases', () => {
   })
 
   it('replaces recurring occurrences with detached exceptions and supports expandRecurrence: false', () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
 
     store.createEvent({
       id: 'evt_series',
@@ -606,8 +606,8 @@ describe('CalendarStore edge cases', () => {
   })
 
   it('finds and deletes an event even when its markdown file was manually renamed on disk', () => {
-    const vault = makeTempVault()
-    const store = new CalendarStore(vault)
+    const project = makeTempProject()
+    const store = new CalendarStore(project)
 
     const created = store.createEvent({
       id: 'evt_renamed_file',
@@ -617,7 +617,7 @@ describe('CalendarStore edge cases', () => {
       end: '2026-12-30T11:00:00Z'
     })
 
-    const oldAbs = path.join(vault, created.filePath!)
+    const oldAbs = path.join(project, created.filePath!)
     const manualAbs = path.join(path.dirname(oldAbs), 'custom-user-filename.md')
     fs.renameSync(oldAbs, manualAbs)
 

@@ -96,7 +96,7 @@ function createMockSettings(options?: { rejectProject?: boolean }) {
     },
     set: async (key, value, scope = 'user') => {
       if (scope === 'project') {
-        if (options?.rejectProject) throw new Error('Vault is not trusted')
+        if (options?.rejectProject) throw new Error('Project is not trusted')
         projectData.set(key, value)
       } else {
         userData.set(key, value)
@@ -117,7 +117,7 @@ function createMockSettings(options?: { rejectProject?: boolean }) {
 function createMockContext(
   filePath: string,
   rpcHandler: (method: string, params?: unknown) => Promise<unknown>,
-  options?: { settings?: ExtensionSettingsApi; vaultPath?: string }
+  options?: { settings?: ExtensionSettingsApi; projectPath?: string }
 ) {
   const themeListeners = new Set<(theme: ThemeState) => void>()
   const scaleListeners = new Set<(scale: number) => void>()
@@ -147,7 +147,7 @@ function createMockContext(
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-office',
-    vaultPath: options?.vaultPath ?? '/mock-vault',
+    projectPath: options?.projectPath ?? '/mock-project',
     filePath,
     externalChangeVersion: 0,
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
@@ -689,7 +689,7 @@ describe('piframe-office renderer mount bundles', () => {
       cleanupB()
     })
 
-    // Untrusted vault rejects project scope and falls back to user scope
+    // Untrusted project rejects project scope and falls back to user scope
     window.localStorage.clear()
     const untrustedSettings = createMockSettings({ rejectProject: true })
     const mockUntrusted = createMockContext(
@@ -1182,7 +1182,7 @@ describe('piframe-office renderer mount bundles', () => {
     void slowHook
     await act(async () => {
       mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
-        vaultPath: mock.ctx.vaultPath,
+        projectPath: mock.ctx.projectPath,
         relPath: diskSheet.path,
         requestId: 'req-1'
       })
@@ -1211,7 +1211,7 @@ describe('piframe-office renderer mount bundles', () => {
     const writesBeforeConflictReq = writeCalls.length
     await act(async () => {
       mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
-        vaultPath: mock.ctx.vaultPath,
+        projectPath: mock.ctx.projectPath,
         relPath: diskSheet.path,
         requestId: 'req-conflict'
       })
@@ -1223,7 +1223,7 @@ describe('piframe-office renderer mount bundles', () => {
     expect(saveResults.at(-1)?.error).toMatch(/conflict/i)
   })
 
-  it('flushes on unmount without duplicating in-flight saves, ignores wrong-vault requestSave & parked Cmd+S/F, keeps Undo clean after sheet switch, and leaves Word autosave/menu untouched', async () => {
+  it('flushes on unmount without duplicating in-flight saves, ignores wrong-project requestSave & parked Cmd+S/F, keeps Undo clean after sheet switch, and leaves Word autosave/menu untouched', async () => {
     const multiDoc = makeSpreadsheetDoc({
       path: 'sheets/multi-save.xlsx',
       hash: 'ms-v1',
@@ -1319,16 +1319,16 @@ describe('piframe-office renderer mount bundles', () => {
     await flushUi()
     expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
 
-    // Important #4: SPREADSHEET_REQUEST_SAVE_EVENT for a different vaultPath is ignored
+    // Important #4: SPREADSHEET_REQUEST_SAVE_EVENT for a different projectPath is ignored
     await act(async () => {
       mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
-        vaultPath: '/some/other/vault',
+        projectPath: '/some/other/project',
         relPath: multiDoc.path,
-        requestId: 'req-other-vault'
+        requestId: 'req-other-project'
       })
     })
     await flushUi()
-    expect(saveResults.some((r) => r.requestId === 'req-other-vault')).toBe(false)
+    expect(saveResults.some((r) => r.requestId === 'req-other-project')).toBe(false)
 
     // Important #8: two parallel requestSave events on a persistent write failure both report error without retrying 3x
     await act(async () => {
@@ -1347,12 +1347,12 @@ describe('piframe-office renderer mount bundles', () => {
     const writesBeforeFail = writeCount
     await act(async () => {
       mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
-        vaultPath: mock.ctx.vaultPath,
+        projectPath: mock.ctx.projectPath,
         relPath: multiDoc.path,
         requestId: 'req-fail-1'
       })
       mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
-        vaultPath: mock.ctx.vaultPath,
+        projectPath: mock.ctx.projectPath,
         relPath: multiDoc.path,
         requestId: 'req-fail-2'
       })

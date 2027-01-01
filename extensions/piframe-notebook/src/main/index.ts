@@ -32,7 +32,7 @@ function optionalString(obj: Record<string, unknown>, field: string): string | u
 export function activate(ctx: PiframeMainContext): () => Promise<void> {
   const workerPath = path.join(ctx.extensionDir, 'resources', 'worker.py')
   const service = new NotebookService({
-    vaultPath: ctx.vaultPath,
+    projectPath: ctx.projectPath,
     workerPath,
     settings: ctx.settings,
     onEvent: (event) => {
@@ -85,8 +85,8 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
           : (() => {
               throw new Error("Invalid 'pythonPath' parameter.")
             })()
-    const setAsVaultDefault = p.setAsVaultDefault === true
-    return service.selectNotebookEnvironment(relPath, pythonPath, setAsVaultDefault)
+    const setAsProjectDefault = p.setAsProjectDefault === true
+    return service.selectNotebookEnvironment(relPath, pythonPath, setAsProjectDefault)
   })
 
   ctx.registerRpc('kernel.status', (params) => {

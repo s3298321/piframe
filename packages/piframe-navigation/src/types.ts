@@ -69,8 +69,8 @@ export interface HostNavigationApi {
 }
 
 export interface HostNavigationBridge {
-  readonly apiVersion: 1
-  getVaultPath: () => string | null
+  readonly apiVersion: number
+  getProjectPath: () => string | null
   getActiveFile?: (options?: { sessionId?: string }) => { path: string } | null
   getNavigationHistory?: (limit?: number) => NavigationEntry[]
   navigation?: HostNavigationApi

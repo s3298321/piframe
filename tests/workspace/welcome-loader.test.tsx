@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ThemeState, VaultInfo, VaultState } from '../../src/shared/types'
+import type { ThemeState, ProjectInfo, ProjectState } from '../../src/shared/types'
 import { App } from '../../src/renderer/App'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -13,10 +13,10 @@ const DEFAULT_THEME: ThemeState = {
   reducedTransparency: false
 }
 
-const RECENT_VAULTS: VaultInfo[] = [
+const RECENT_PROJECTS: ProjectInfo[] = [
   {
     name: 'research-notes',
-    path: '/Users/tester/vaults/research-notes',
+    path: '/Users/tester/projects/research-notes',
     lastOpenedAt: 1700000000000
   }
 ]
@@ -28,17 +28,17 @@ async function flushReact(ms = 0): Promise<void> {
   })
 }
 
-describe('Welcome window vault selection loader', () => {
+describe('Welcome window project selection loader', () => {
   let container: HTMLDivElement
   let root: Root
-  let openVaultMock: ReturnType<typeof vi.fn<(vaultPath: string) => Promise<VaultState>>>
+  let openProjectMock: ReturnType<typeof vi.fn<(projectPath: string) => Promise<ProjectState>>>
   let pickFolderMock: ReturnType<typeof vi.fn<() => Promise<string | null>>>
 
   beforeEach(() => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    openVaultMock = vi.fn<(vaultPath: string) => Promise<VaultState>>()
+    openProjectMock = vi.fn<(projectPath: string) => Promise<ProjectState>>()
     pickFolderMock = vi.fn<() => Promise<string | null>>()
     ;(window as unknown as { piframe: unknown }).piframe = {
       app: {
@@ -47,12 +47,12 @@ describe('Welcome window vault selection loader', () => {
         onThemeChanged: vi.fn(() => () => {}),
         windowReady: vi.fn()
       },
-      vault: {
+      project: {
         getState: vi.fn(async () => null),
-        getRecent: vi.fn(async () => RECENT_VAULTS),
+        getRecent: vi.fn(async () => RECENT_PROJECTS),
         removeRecent: vi.fn(async () => []),
         pickFolder: pickFolderMock,
-        open: openVaultMock
+        open: openProjectMock
       },
       extensions: {
         list: vi.fn(async () => [])
@@ -68,11 +68,11 @@ describe('Welcome window vault selection loader', () => {
     delete (window as unknown as { piframe?: unknown }).piframe
   })
 
-  it('shows a loader in the welcome window immediately when a recent vault is clicked', async () => {
-    let resolveOpen!: (state: VaultState) => void
-    openVaultMock.mockImplementation(
+  it('shows a loader in the welcome window immediately when a recent project is clicked', async () => {
+    let resolveOpen!: (state: ProjectState) => void
+    openProjectMock.mockImplementation(
       () =>
-        new Promise<VaultState>((resolve) => {
+        new Promise<ProjectState>((resolve) => {
           resolveOpen = resolve
         })
     )
@@ -90,25 +90,25 @@ describe('Welcome window vault selection loader', () => {
       await Promise.resolve()
     })
 
-    // Loader appears immediately before vault.open resolves.
+    // Loader appears immediately before project.open resolves.
     expect(container.querySelector('.welcome-loading')).not.toBeNull()
     expect(container.querySelector('.welcome-loader-spinner')).not.toBeNull()
     expect(container.textContent).toContain('Opening research-notes…')
 
-    // After the paint yield, vault.open is invoked with the selected vault path.
+    // After the paint yield, project.open is invoked with the selected project path.
     await flushReact(60)
-    expect(openVaultMock).toHaveBeenCalledTimes(1)
-    expect(openVaultMock).toHaveBeenCalledWith('/Users/tester/vaults/research-notes')
+    expect(openProjectMock).toHaveBeenCalledTimes(1)
+    expect(openProjectMock).toHaveBeenCalledWith('/Users/tester/projects/research-notes')
 
-    // Loader stays visible while vault.open is in flight.
+    // Loader stays visible while project.open is in flight.
     expect(container.querySelector('.welcome-loading')).not.toBeNull()
 
     // Keep the pending promise clean on teardown.
     void resolveOpen
   })
 
-  it('returns to the welcome screen with an error banner if opening the vault fails', async () => {
-    openVaultMock.mockRejectedValue(new Error('Vault directory does not exist'))
+  it('returns to the welcome screen with an error banner if opening the project fails', async () => {
+    openProjectMock.mockRejectedValue(new Error('Project directory does not exist'))
 
     act(() => {
       root.render(<App />)
@@ -129,14 +129,14 @@ describe('Welcome window vault selection loader', () => {
 
     expect(container.querySelector('.welcome-loading')).toBeNull()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      'Vault directory does not exist'
+      'Project directory does not exist'
     )
     expect(container.querySelector('.welcome-recent-row')).not.toBeNull()
   })
 
-  it('shows the loader after selecting a folder via Open Vault', async () => {
-    pickFolderMock.mockResolvedValue('/Users/tester/vaults/fresh-vault')
-    openVaultMock.mockImplementation(() => new Promise<VaultState>(() => {}))
+  it('shows the loader after selecting a folder via Open Project', async () => {
+    pickFolderMock.mockResolvedValue('/Users/tester/projects/fresh-project')
+    openProjectMock.mockImplementation(() => new Promise<ProjectState>(() => {}))
 
     act(() => {
       root.render(<App />)
@@ -153,8 +153,8 @@ describe('Welcome window vault selection loader', () => {
     await flushReact(60)
 
     expect(pickFolderMock).toHaveBeenCalledTimes(1)
-    expect(openVaultMock).toHaveBeenCalledWith('/Users/tester/vaults/fresh-vault')
+    expect(openProjectMock).toHaveBeenCalledWith('/Users/tester/projects/fresh-project')
     expect(container.querySelector('.welcome-loading')).not.toBeNull()
-    expect(container.textContent).toContain('Opening fresh-vault…')
+    expect(container.textContent).toContain('Opening fresh-project…')
   })
 })

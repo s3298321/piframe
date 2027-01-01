@@ -108,7 +108,7 @@ describe('piframe-opencourse UI & ChatBlock components', () => {
       kind: 'workspace',
       extensionId: 'piframe-opencourse',
       workspaceId: 'opencourse',
-      vaultPath: '/tmp/vault',
+      projectPath: '/tmp/project',
       theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
       textScale: 1,
       rpc: {
@@ -325,7 +325,7 @@ describe('piframe-opencourse UI & ChatBlock components', () => {
       kind: 'workspace',
       extensionId: 'piframe-opencourse',
       workspaceId: 'opencourse',
-      vaultPath: '/tmp/vault-state-persist',
+      projectPath: '/tmp/project-state-persist',
       theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
       textScale: 1,
       rpc: {
@@ -612,7 +612,7 @@ describe('piframe-opencourse UI & ChatBlock components', () => {
       kind: 'workspace',
       extensionId: 'piframe-opencourse',
       workspaceId: 'opencourse',
-      vaultPath: '/tmp/vault-ask-python',
+      projectPath: '/tmp/project-ask-python',
       theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
       textScale: 1,
       rpc: {
@@ -869,7 +869,7 @@ describe('piframe-opencourse UI & ChatBlock components', () => {
       kind: 'workspace',
       extensionId: 'piframe-opencourse',
       workspaceId: 'opencourse',
-      vaultPath: '/tmp/vault',
+      projectPath: '/tmp/project',
       theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
       textScale: 1,
       rpc: {

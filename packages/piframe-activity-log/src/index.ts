@@ -35,6 +35,6 @@ export {
 } from './query.js'
 export {
   createActivityLogTools,
-  defaultResolveVaultPath,
+  defaultResolveProjectPath,
   type ActivityLogToolsConfig
 } from './pi-tools.js'

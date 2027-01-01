@@ -18,10 +18,10 @@ test('top-level docs discovery includes all 6 user docs and ignores docs/superpo
   assert.ok(!files.some((f) => f.includes('superpowers')))
 })
 
-test('extension scanner reads all 14 extensions with npm:<name> install specs and surfaces', async () => {
+test('extension scanner reads all 12 extensions with npm:<name> install specs and surfaces', async () => {
   const { scanExtensions } = await import('./build-resources.mjs')
   const list = scanExtensions(repoDir)
-  assert.equal(list.length, 14)
+  assert.equal(list.length, 12)
   const md = list.find((e) => e.name === 'piframe-markdown')
   assert.ok(md)
   assert.equal(md.installSpec, 'npm:piframe-markdown')
@@ -30,15 +30,15 @@ test('extension scanner reads all 14 extensions with npm:<name> install specs an
   assert.ok(md.surfaces.includes('File handler'))
   assert.ok(md.surfaces.includes('Settings tab'))
 
-  const priv = list.find((e) => e.name === 'piframe-private')
-  assert.ok(priv)
-  assert.equal(priv.category, 'Privacy')
-  assert.ok(priv.surfaces.includes('File layer'))
+  const cal = list.find((e) => e.name === 'piframe-calendar')
+  assert.ok(cal)
+  assert.equal(cal.category, 'Workspaces')
+  assert.ok(cal.surfaces.includes('Workspace'))
 
-  const org = list.find((e) => e.name === 'piframe-organizer')
-  assert.ok(org)
-  assert.equal(org.category, 'Workspaces')
-  assert.ok(org.surfaces.includes('Workspace'))
+  const email = list.find((e) => e.name === 'piframe-email')
+  assert.ok(email)
+  assert.equal(email.category, 'Workspaces')
+  assert.ok(email.surfaces.includes('Workspace'))
 })
 
 test('GitHub metadata fetch degrades gracefully when offline with no cache', async () => {
@@ -276,12 +276,11 @@ test('extension scanner discovers optional screenshots for visual extensions and
     'piframe-svg',
     'piframe-text-editor',
     'piframe-opencourse',
-    'piframe-opencourse-creator',
-    'piframe-organizer'
+    'piframe-opencourse-creator'
   ]) {
     assert.equal(byId.get(id)?.screenshot?.dark, `/extensions/${id}/preview.webp`, `${id} should expose screenshot`)
   }
-  for (const id of ['piframe-private', 'piframe-ask-questions']) {
+  for (const id of ['piframe-ask-questions']) {
     assert.equal(byId.get(id)?.screenshot, null, `${id} should not force a screenshot`)
   }
 
@@ -315,12 +314,12 @@ test('extension scanner discovers optional screenshots for visual extensions and
   }
 })
 
-test('all 14 first-party extensions declare non-empty piframe.topics', async () => {
+test('all 12 first-party extensions declare non-empty piframe.topics', async () => {
   const { readdirSync, readFileSync, existsSync } = await import('node:fs')
   const { join } = await import('node:path')
   const extRoot = join(repoDir, 'extensions')
   const dirs = readdirSync(extRoot).filter((d) => existsSync(join(extRoot, d, 'package.json'))).sort()
-  assert.equal(dirs.length, 14)
+  assert.equal(dirs.length, 12)
   for (const dir of dirs) {
     const pkg = JSON.parse(readFileSync(join(extRoot, dir, 'package.json'), 'utf8'))
     assert.ok(
@@ -399,7 +398,7 @@ test('fetchOfficialNpmExtensions verifies s3298321 maintainer on search and /lat
             maintainers: [{ name: 's3298321' }],
             repository: { url: 'git+https://github.com/s3298321/piframe-lab.git' },
             piframe: {
-              apiVersion: 1,
+              apiVersion: 2,
               topics: ['Science', 'Research'],
               workspaces: [{ id: 'lab', label: 'Lab', entry: './dist/lab.mjs' }]
             }
@@ -411,7 +410,7 @@ test('fetchOfficialNpmExtensions verifies s3298321 maintainer on search and /lat
             version: '0.2.0',
             description: 'Hijacked',
             maintainers: [{ name: 'other-user' }],
-            piframe: { apiVersion: 1, topics: ['Coding'] }
+            piframe: { apiVersion: 2, topics: ['Coding'] }
           }
         }
         throw new Error(`404 ${url}`)

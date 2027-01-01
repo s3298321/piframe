@@ -66,18 +66,18 @@ export interface CourseServiceCallbacks {
 }
 
 export class CourseService {
-  private readonly vaultPath: string
+  private readonly projectPath: string
   private readonly callbacks: CourseServiceCallbacks
 
-  constructor(vaultPath: string, callbacks?: CourseServiceCallbacks) {
-    this.vaultPath = vaultPath
+  constructor(projectPath: string, callbacks?: CourseServiceCallbacks) {
+    this.projectPath = projectPath
     this.callbacks = callbacks ?? {}
   }
 
   private ensureVizBridge(): void {
     try {
-      ensureOpenCourseGitignore(this.vaultPath)
-      const target = vizBridgeFilePath(this.vaultPath)
+      ensureOpenCourseGitignore(this.projectPath)
+      const target = vizBridgeFilePath(this.projectPath)
       if (!existsSync(target) || readFileSync(target, 'utf8') !== VIZ_BRIDGE_SCRIPT) {
         atomicWriteText(target, VIZ_BRIDGE_SCRIPT)
       }
@@ -128,16 +128,14 @@ export class CourseService {
   }
 
   private loadDocument(courseId: string): CourseDocument | null {
-    const doc = readJsonFile<CourseDocument>(courseDocumentPath(this.vaultPath, courseId))
+    const doc = readJsonFile<CourseDocument>(courseDocumentPath(this.projectPath, courseId))
     if (!doc || !doc.manifest) return null
     return doc
   }
 
-  getFullCourse(courseId: string): Course | null {
-    const doc = this.loadDocument(courseId)
-    if (!doc) return null
-    const pkgDir = coursePackageDir(this.vaultPath, courseId)
-    const nbExists = existsSync(courseNotebookDocPath(this.vaultPath, courseId))
+  private buildCourseFromDocument(courseId: string, doc: CourseDocument): Course {
+    const pkgDir = coursePackageDir(this.projectPath, courseId)
+    const nbExists = existsSync(courseNotebookDocPath(this.projectPath, courseId))
     const source = doc.source === 'created' ? 'created' : 'imported'
     return buildCourse(
       doc.manifest,
@@ -150,17 +148,25 @@ export class CourseService {
     )
   }
 
+  getFullCourse(courseId: string): Course | null {
+    const doc = this.loadDocument(courseId)
+    if (!doc) return null
+    return this.buildCourseFromDocument(courseId, doc)
+  }
+
   getCourseView(courseId: string): CourseView | null {
-    const course = this.getFullCourse(courseId)
-    if (!course) return null
+    const doc = this.loadDocument(courseId)
+    if (!doc) return null
+    const course = this.buildCourseFromDocument(courseId, doc)
     if (this.modulesHaveVisualizations(course.modules)) {
       this.ensureVizBridge()
+      this.injectVizBridgesInDir(coursePackageDir(this.projectPath, courseId), doc.manifest)
     }
     return toCourseView(course)
   }
 
   listCourses(): CourseSummary[] {
-    const root = coursesRoot(this.vaultPath)
+    const root = coursesRoot(this.projectPath)
     if (!existsSync(root)) return []
 
     let entries
@@ -256,8 +262,8 @@ export class CourseService {
       version: manifest.version ?? DEFAULT_COURSE_VERSION
     }
 
-    const targetDir = courseDir(this.vaultPath, courseId)
-    const pkgDir = coursePackageDir(this.vaultPath, courseId)
+    const targetDir = courseDir(this.projectPath, courseId)
+    const pkgDir = coursePackageDir(this.projectPath, courseId)
     mkdirSync(targetDir, { recursive: true })
 
     try {
@@ -277,8 +283,8 @@ export class CourseService {
         importedAt: new Date().toISOString(),
         source: 'imported'
       }
-      atomicWriteJson(courseDocumentPath(this.vaultPath, courseId), doc)
-      atomicWriteJson(courseProgressPath(this.vaultPath, courseId), emptyProgress(courseId))
+      atomicWriteJson(courseDocumentPath(this.projectPath, courseId), doc)
+      atomicWriteJson(courseProgressPath(this.projectPath, courseId), emptyProgress(courseId))
       this.callbacks.onCoursesChanged?.()
       return { status: 'ok', courseId, title: identified.title }
     } catch (err) {
@@ -326,8 +332,8 @@ export class CourseService {
   }
 
   async removeCourse(courseId: string): Promise<void> {
-    const target = courseDir(this.vaultPath, courseId)
-    if (!existsSync(courseDocumentPath(this.vaultPath, courseId))) {
+    const target = courseDir(this.projectPath, courseId)
+    if (!existsSync(courseDocumentPath(this.projectPath, courseId))) {
       throw new Error(`Course not found: ${courseId}`)
     }
     await this.callbacks.beforeRemoveCourse?.(courseId)
@@ -338,12 +344,12 @@ export class CourseService {
   // --- Progress, Quizzes, Exercises ---
 
   getProgress(courseId: string): CourseProgress {
-    const raw = readJsonFile<unknown>(courseProgressPath(this.vaultPath, courseId))
+    const raw = readJsonFile<unknown>(courseProgressPath(this.projectPath, courseId))
     return normalizeProgress(courseId, raw)
   }
 
   saveProgress(progress: CourseProgress): CourseProgress {
-    atomicWriteJson(courseProgressPath(this.vaultPath, progress.courseId), progress)
+    atomicWriteJson(courseProgressPath(this.projectPath, progress.courseId), progress)
     this.callbacks.onCoursesChanged?.()
     return progress
   }

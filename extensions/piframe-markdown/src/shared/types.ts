@@ -180,7 +180,7 @@ export interface FileHandlerHeaderApi {
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly filePath: string
   readonly autoFocus?: boolean
   readonly externalChangeVersion: number
@@ -205,7 +205,7 @@ export interface SettingsTabExtensionContext {
   readonly extensionId: string
   readonly tabId: string
   readonly tabKey: `ext:${string}:${string}`
-  readonly vaultPath: string | null
+  readonly projectPath: string | null
   readonly projectTrusted: boolean
   readonly theme: ThemeState
   readonly settings: ExtensionSettingsApi

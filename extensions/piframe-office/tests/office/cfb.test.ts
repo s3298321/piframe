@@ -7,7 +7,7 @@ import {
   isCfbBuffer,
   readCfb,
   writeCfb
-} from '../../src/main/vault/office/xls/cfb'
+} from '../../src/main/project/office/xls/cfb'
 
 const ENDOFCHAIN = 0xfffffffe
 const FREESECT = 0xffffffff

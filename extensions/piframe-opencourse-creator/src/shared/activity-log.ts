@@ -1,7 +1,7 @@
 /**
  * Activity log configuration and helpers for `piframe-opencourse-creator`.
  *
- * Stored in `<vault>/.pi/piframe-extension-data/piframe-opencourse-creator/activity.jsonl`
+ * Stored in `<project>/.pi/piframe-extension-data/piframe-opencourse-creator/activity.jsonl`
  * so both the piframe desktop Course Creator UI and vanilla `pi` CLI authoring tools
  * append to and query the exact same append-only audit log.
  */
@@ -54,9 +54,9 @@ export const creatorActivityLogger = createActivityLogger<CreatorLogAction, Crea
   seedEntityTypes: CREATOR_LOG_ENTITY_TYPES
 })
 
-export function logCreatorActivity(vaultPath: string, input: CreatorActivityInput): void {
+export function logCreatorActivity(projectPath: string, input: CreatorActivityInput): void {
   try {
-    creatorActivityLogger.log(vaultPath, input)
+    creatorActivityLogger.log(projectPath, input)
   } catch {
     // Logging must never break course authoring operations.
   }

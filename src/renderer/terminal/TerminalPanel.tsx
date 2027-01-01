@@ -24,7 +24,7 @@ interface TerminalTab {
 }
 
 export interface TerminalPanelProps {
-  vaultPath: string
+  projectPath: string
   visible: boolean
   height: number
   themeState: ThemeState
@@ -45,7 +45,7 @@ function clampHeight(rawHeight: number, hostElement: HTMLElement | null): number
 }
 
 export default function TerminalPanel({
-  vaultPath,
+  projectPath,
   visible,
   height,
   themeState,
@@ -132,7 +132,7 @@ export default function TerminalPanel({
       offData?.()
       offExit?.()
     }
-  }, [vaultPath])
+  }, [projectPath])
 
   const spawnTerminal = useCallback(async (): Promise<void> => {
     if (spawningRef.current) return

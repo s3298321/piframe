@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_VAULT_SETTINGS } from '../../src/shared/types'
+import { DEFAULT_PROJECT_SETTINGS } from '../../src/shared/types'
 import {
   buildVoiceSystemInstructions,
   GOOGLE_AUTH_TOKENS_URL,
@@ -181,10 +181,10 @@ describe('VoiceService & VoiceProviderRegistry', () => {
     service = new VoiceService({
       registry,
       getAuth: async () => createMockAuth({ openaiKey: null, googleKey: 'AIza-only' }),
-      getSettings: () => ({ ...DEFAULT_VAULT_SETTINGS }),
+      getSettings: () => ({ ...DEFAULT_PROJECT_SETTINGS }),
       getVoiceContext: async () => ({
-        vaultName: 'my-vault',
-        loadedExtensions: ['piframe-office', 'piframe-organizer'],
+        projectName: 'my-project',
+        loadedExtensions: ['piframe-office', 'piframe-calendar'],
         loadedSkills: ['summarize'],
         recentTurns: [{ role: 'user', text: 'Hi' }],
         backgroundProvider: 'anthropic',
@@ -229,7 +229,7 @@ describe('VoiceService & VoiceProviderRegistry', () => {
     service = new VoiceService({
       registry: new VoiceProviderRegistry([]),
       getAuth: async () => createMockAuth({}),
-      getSettings: () => ({ ...DEFAULT_VAULT_SETTINGS }),
+      getSettings: () => ({ ...DEFAULT_PROJECT_SETTINGS }),
       getVoiceContext: vi.fn(),
       runDelegation: vi.fn(),
       cancelDelegation: vi.fn(async () => undefined),
@@ -248,8 +248,8 @@ describe('VoiceService & VoiceProviderRegistry', () => {
   it('builds voice system instructions without injecting activeFilePath and instructs delegation for open-file and UI navigation queries', () => {
     const instructions = buildVoiceSystemInstructions(
       {
-        vaultName: 'my-vault',
-        loadedExtensions: ['piframe-organizer'],
+        projectName: 'my-project',
+        loadedExtensions: ['piframe-calendar'],
         loadedSkills: [],
         recentTurns: [],
         backgroundProvider: 'anthropic',
@@ -257,8 +257,8 @@ describe('VoiceService & VoiceProviderRegistry', () => {
       },
       'google'
     )
-    expect(instructions).toContain('Active vault: my-vault')
-    expect(instructions).toContain('Installed workspace extensions: piframe-organizer')
+    expect(instructions).toContain('Active project: my-project')
+    expect(instructions).toContain('Installed workspace extensions: piframe-calendar')
     expect(instructions).not.toContain('Currently open file:')
     expect(instructions).toMatch(/currently open file, active workspace, or recent navigation history/i)
     expect(instructions).toMatch(/open files or folders, switch workspaces, or navigate extension views/i)

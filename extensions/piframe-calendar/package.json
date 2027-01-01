@@ -1,6 +1,6 @@
 {
   "name": "piframe-calendar",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Local-first, Markdown-backed calendar workspace with optional MCP sync for Pi and piframe",
   "type": "module",
   "license": "MIT",
@@ -33,7 +33,7 @@
     ]
   },
   "piframe": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "topics": [
       "Planning",
       "Productivity"
@@ -67,7 +67,7 @@
   "devDependencies": {
     "@piframe/navigation": "file:../../packages/piframe-navigation",
     "@piframe/ui": "file:../../packages/piframe-ui",
-    "@types/node": "^22.20.0",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.4.0",

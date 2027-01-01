@@ -3,7 +3,7 @@
  *
  * Tracks per-window active file & workspace state, resolves which workspace window
  * should receive host-initiated navigation commands (with fail-closed semantics when a
- * session's originating window has closed), validates vault paths & workspace visibility
+ * session's originating window has closed), validates project paths & workspace visibility
  * prior to IPC dispatch, and manages in-flight command timeouts and lifecycle cancellation.
  */
 
@@ -35,8 +35,8 @@ export interface NavigationCoordinatorPorts {
   getFocusedWindowId: () => number | null
   sendCommand: (windowId: number, command: HostNavigationCommand) => void
   getSessionTargetWindowId: (sessionId: string) => { windowId: number | null; wasBound: boolean }
-  getVaultPath: () => string | null
-  resolveExistingVaultEntry: (relPath: string) => { path: string; kind: 'file' | 'folder' }
+  getProjectPath: () => string | null
+  resolveExistingProjectEntry: (relPath: string) => { path: string; kind: 'file' | 'folder' }
   getInstalledWorkspaces: () => InstalledWorkspaceDescriptor[]
   getHiddenRibbonWorkspaces: () => readonly string[]
   getFallbackActiveFile: () => { path: string } | null
@@ -126,10 +126,10 @@ export class NavigationCoordinator {
     }
   }
 
-  handleVaultChanged(): void {
+  handleProjectChanged(): void {
     this.activeFileByWindow.clear()
     this.activeWorkspaceByWindow.clear()
-    this.cancelAllPending('Navigation cancelled because the vault changed.')
+    this.cancelAllPending('Navigation cancelled because the project changed.')
   }
 
   dispose(): void {
@@ -161,7 +161,7 @@ export class NavigationCoordinator {
   }
 
   getActiveWorkspace(options?: { sessionId?: string }): PiframeActiveWorkspaceState | null {
-    if (!this.ports.getVaultPath()) return null
+    if (!this.ports.getProjectPath()) return null
     const target = this.resolveTargetWindow(options?.sessionId)
     if (!target.ok) return null
 
@@ -241,13 +241,13 @@ export class NavigationCoordinator {
     relPath: string,
     options?: PiframeNavigationOptions
   ): Promise<PiframeNavigationResult<{ path: string; kind: 'file' | 'folder' }>> {
-    if (!this.ports.getVaultPath()) {
-      return { ok: false, error: 'No vault is currently open.' }
+    if (!this.ports.getProjectPath()) {
+      return { ok: false, error: 'No project is currently open.' }
     }
 
     let entry: { path: string; kind: 'file' | 'folder' }
     try {
-      entry = this.ports.resolveExistingVaultEntry(relPath)
+      entry = this.ports.resolveExistingProjectEntry(relPath)
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
@@ -277,8 +277,8 @@ export class NavigationCoordinator {
     target: PiframeWorkspaceTarget,
     options?: PiframeNavigationOptions
   ): Promise<PiframeNavigationResult<{ workspaceId: string; label: string; extensionId?: string }>> {
-    if (!this.ports.getVaultPath()) {
-      return { ok: false, error: 'No vault is currently open.' }
+    if (!this.ports.getProjectPath()) {
+      return { ok: false, error: 'No project is currently open.' }
     }
 
     const resolved = this.resolveWorkspaceTarget(target)
@@ -322,8 +322,8 @@ export class NavigationCoordinator {
     req: PiframeWorkspaceNavigationRequest,
     options?: PiframeNavigationOptions
   ): Promise<PiframeNavigationResult<TState>> {
-    if (!this.ports.getVaultPath()) {
-      return { ok: false, error: 'No vault is currently open.' }
+    if (!this.ports.getProjectPath()) {
+      return { ok: false, error: 'No project is currently open.' }
     }
 
     const extensionId = typeof req?.extensionId === 'string' ? req.extensionId.trim() : ''

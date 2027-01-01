@@ -225,7 +225,7 @@ function createMockContext(options: {
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-pdf',
-    vaultPath: '/vault',
+    projectPath: '/project',
     filePath,
     externalChangeVersion: 0,
     theme: options.theme ?? BOND_THEME,

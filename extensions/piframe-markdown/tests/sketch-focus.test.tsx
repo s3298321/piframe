@@ -73,7 +73,7 @@ function createMemoryFiles(): { files: ExtensionFilesApi; store: Map<string, str
       mtimeMs: Date.now(),
       hash: `bytes-${bytes.byteLength}`
     })),
-    getAssetUrl: vi.fn(async (relPath: string) => `piframe-asset://vault/${relPath}`),
+    getAssetUrl: vi.fn(async (relPath: string) => `piframe-asset://project/${relPath}`),
     delete: vi.fn(async (relPath: string) => {
       deleted.push(relPath)
       store.delete(relPath)

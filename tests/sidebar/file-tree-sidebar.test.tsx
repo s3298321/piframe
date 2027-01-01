@@ -5,25 +5,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   FileTreeContextAction,
   PiframeFileHandlerContribution,
-  VaultInfo,
-  VaultTreeNode
+  ProjectInfo,
+  ProjectTreeNode
 } from '../../src/shared/types'
 import FileTreeSidebar, {
   filterHiddenTreeNodes,
   formatNodeAbsolutePath,
   formatNodeRelativePath,
-  searchVaultTreeNodes
+  searchProjectTreeNodes
 } from '../../src/renderer/sidebar/FileTreeSidebar'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const VAULT: VaultInfo = {
-  path: '/tmp/test-vault',
-  name: 'test-vault',
+const PROJECT: ProjectInfo = {
+  path: '/tmp/test-project',
+  name: 'test-project',
   lastOpenedAt: 1
 }
 
-const SAMPLE_TREE: VaultTreeNode[] = [
+const SAMPLE_TREE: ProjectTreeNode[] = [
   {
     path: '.pi',
     name: '.pi',
@@ -93,33 +93,33 @@ describe('FileTreeSidebar', () => {
   function renderSidebar(
     showHiddenFiles?: boolean,
     callbacks?: {
-      tree?: VaultTreeNode[]
+      tree?: ProjectTreeNode[]
       width?: number
       onWidthChange?: (width: number) => void
       expandedFolders?: string[]
       onExpandedFoldersChange?: (expandedFolders: string[]) => void
       onCreateFile?: (parentRelPath: string, name: string) => Promise<void>
       onRename?: (relPath: string, newName: string) => Promise<void>
-      onDuplicate?: (relPath: string) => Promise<VaultTreeNode | null>
-      onDuplicateMany?: (relPaths: string[]) => Promise<VaultTreeNode[]>
-      onCopyEntries?: (sourceRelPaths: string[], targetFolderRelPath: string) => Promise<VaultTreeNode[]>
-      onDelete?: (node: VaultTreeNode) => void
-      onDeleteMany?: (nodes: VaultTreeNode[]) => void
+      onDuplicate?: (relPath: string) => Promise<ProjectTreeNode | null>
+      onDuplicateMany?: (relPaths: string[]) => Promise<ProjectTreeNode[]>
+      onCopyEntries?: (sourceRelPaths: string[], targetFolderRelPath: string) => Promise<ProjectTreeNode[]>
+      onDelete?: (node: ProjectTreeNode) => void
+      onDeleteMany?: (nodes: ProjectTreeNode[]) => void
       onSelectFile?: (relPath: string) => void
-      onRunNodeContextAction?: (actionId: string, node: VaultTreeNode) => void
-      onRunBatchNodeContextAction?: (items: Array<{ actionId: string; node: VaultTreeNode }>) => void
-      onLoadNodeContextActions?: (node: VaultTreeNode) => Promise<FileTreeContextAction[]>
+      onRunNodeContextAction?: (actionId: string, node: ProjectTreeNode) => void
+      onRunBatchNodeContextAction?: (items: Array<{ actionId: string; node: ProjectTreeNode }>) => void
+      onLoadNodeContextActions?: (node: ProjectTreeNode) => Promise<FileTreeContextAction[]>
       revealPath?: string | null
       onRevealPathConsumed?: () => void
       getFileHandlers?: (relPath: string) => PiframeFileHandlerContribution[]
-      onOpenWith?: (node: VaultTreeNode) => void
+      onOpenWith?: (node: ProjectTreeNode) => void
     }
   ): void {
     act(() => {
       root.render(
         <FileTreeSidebar
-          vault={VAULT}
-          recentVaults={[VAULT]}
+          project={PROJECT}
+          recentProjects={[PROJECT]}
           tree={callbacks?.tree ?? SAMPLE_TREE}
           showHiddenFiles={showHiddenFiles}
           expandedFolders={callbacks?.expandedFolders}
@@ -139,8 +139,8 @@ describe('FileTreeSidebar', () => {
           onMove={vi.fn(async () => undefined)}
           onRevealInFinder={vi.fn()}
           onImportDropped={vi.fn(async () => undefined)}
-          onPickVault={vi.fn()}
-          onSelectVault={vi.fn()}
+          onPickProject={vi.fn()}
+          onSelectProject={vi.fn()}
           getFileHandlers={callbacks?.getFileHandlers}
           onOpenWith={callbacks?.onOpenWith}
           onRunNodeContextAction={callbacks?.onRunNodeContextAction}
@@ -319,7 +319,7 @@ describe('FileTreeSidebar', () => {
   })
 
   it('places a duplicated file immediately below in rename state, selects only the name before extension, and uses "Delete" label', async () => {
-    const initialTree: VaultTreeNode[] = [
+    const initialTree: ProjectTreeNode[] = [
       {
         path: 'notes',
         name: 'notes',
@@ -335,8 +335,8 @@ describe('FileTreeSidebar', () => {
 
     const onRename = vi.fn(async () => undefined)
     let currentTree = initialTree
-    const onDuplicate = vi.fn(async (relPath: string): Promise<VaultTreeNode | null> => {
-      const copyNode: VaultTreeNode = {
+    const onDuplicate = vi.fn(async (relPath: string): Promise<ProjectTreeNode | null> => {
+      const copyNode: ProjectTreeNode = {
         path: 'notes/alpha - Copy.md',
         name: 'alpha - Copy.md',
         kind: 'file',
@@ -449,24 +449,24 @@ describe('FileTreeSidebar', () => {
       configurable: true
     })
 
-    // Path formatting helpers handle POSIX and Windows vault paths
-    expect(formatNodeAbsolutePath('/Users/me/vault', 'notes/visible.md')).toBe(
-      '/Users/me/vault/notes/visible.md'
+    // Path formatting helpers handle POSIX and Windows project paths
+    expect(formatNodeAbsolutePath('/Users/me/project', 'notes/visible.md')).toBe(
+      '/Users/me/project/notes/visible.md'
     )
-    expect(formatNodeAbsolutePath('/Users/me/vault/', 'notes/visible.md')).toBe(
-      '/Users/me/vault/notes/visible.md'
+    expect(formatNodeAbsolutePath('/Users/me/project/', 'notes/visible.md')).toBe(
+      '/Users/me/project/notes/visible.md'
     )
-    expect(formatNodeRelativePath('/Users/me/vault', 'notes/visible.md')).toBe('notes/visible.md')
-    expect(formatNodeAbsolutePath('C:\\Users\\me\\vault', 'notes/visible.md')).toBe(
-      'C:\\Users\\me\\vault\\notes\\visible.md'
+    expect(formatNodeRelativePath('/Users/me/project', 'notes/visible.md')).toBe('notes/visible.md')
+    expect(formatNodeAbsolutePath('C:\\Users\\me\\project', 'notes/visible.md')).toBe(
+      'C:\\Users\\me\\project\\notes\\visible.md'
     )
-    expect(formatNodeRelativePath('C:\\Users\\me\\vault', 'notes/visible.md')).toBe(
+    expect(formatNodeRelativePath('C:\\Users\\me\\project', 'notes/visible.md')).toBe(
       'notes\\visible.md'
     )
 
     renderSidebar(false, { expandedFolders: ['notes'] })
 
-    // Nested file: Copy path -> full path; Copy relative path -> vault-relative path
+    // Nested file: Copy path -> full path; Copy relative path -> project-relative path
     const fileRow = Array.from(container.querySelectorAll('.writing-tree-row.file')).find((row) =>
       row.textContent?.includes('visible.md')
     )
@@ -483,7 +483,7 @@ describe('FileTreeSidebar', () => {
     act(() => {
       copyPathBtn!.click()
     })
-    expect(writeText).toHaveBeenLastCalledWith('/tmp/test-vault/notes/visible.md')
+    expect(writeText).toHaveBeenLastCalledWith('/tmp/test-project/notes/visible.md')
 
     act(() => {
       fileTrigger?.dispatchEvent(
@@ -515,7 +515,7 @@ describe('FileTreeSidebar', () => {
     act(() => {
       folderCopyPathBtn!.click()
     })
-    expect(writeText).toHaveBeenLastCalledWith('/tmp/test-vault/notes')
+    expect(writeText).toHaveBeenLastCalledWith('/tmp/test-project/notes')
 
     act(() => {
       folderTrigger?.dispatchEvent(
@@ -534,7 +534,7 @@ describe('FileTreeSidebar', () => {
 
   it('supports Copy and Paste (folders only) for files and folders', async () => {
     const onCopyEntries = vi.fn(async () => [])
-    const tree: VaultTreeNode[] = [
+    const tree: ProjectTreeNode[] = [
       {
         path: 'src',
         name: 'src',
@@ -650,7 +650,7 @@ describe('FileTreeSidebar', () => {
     const onDeleteMany = vi.fn()
     const onRunBatchNodeContextAction = vi.fn()
 
-    const tree: VaultTreeNode[] = [
+    const tree: ProjectTreeNode[] = [
       {
         path: 'folderA',
         name: 'folderA',
@@ -883,7 +883,7 @@ describe('FileTreeSidebar', () => {
 
   it('renders contributed node icon badges next to filetype/folder icons and file-layer context actions', () => {
     const onRunAction = vi.fn()
-    const treeWithBadges: VaultTreeNode[] = [
+    const treeWithBadges: ProjectTreeNode[] = [
       {
         path: 'personal',
         name: 'personal',
@@ -918,8 +918,8 @@ describe('FileTreeSidebar', () => {
     act(() => {
       root.render(
         <FileTreeSidebar
-          vault={VAULT}
-          recentVaults={[VAULT]}
+          project={PROJECT}
+          recentProjects={[PROJECT]}
           tree={treeWithBadges}
           expandedFolders={['personal']}
           activeFilePath="personal/diary.md"
@@ -933,8 +933,8 @@ describe('FileTreeSidebar', () => {
           onMove={vi.fn(async () => undefined)}
           onRevealInFinder={vi.fn()}
           onImportDropped={vi.fn(async () => undefined)}
-          onPickVault={vi.fn()}
-          onSelectVault={vi.fn()}
+          onPickProject={vi.fn()}
+          onSelectProject={vi.fn()}
           onRunNodeContextAction={onRunAction}
         />
       )
@@ -1021,7 +1021,7 @@ describe('FileTreeSidebar', () => {
   })
 
   it('searches file and folder names only, ranks matches, and respects hidden-files filtering', () => {
-    const nestedTree: VaultTreeNode[] = [
+    const nestedTree: ProjectTreeNode[] = [
       {
         path: 'alpha',
         name: 'alpha',
@@ -1050,19 +1050,19 @@ describe('FileTreeSidebar', () => {
     ]
 
     // Empty or whitespace-only query returns no results
-    expect(searchVaultTreeNodes(nestedTree, '')).toEqual([])
-    expect(searchVaultTreeNodes(nestedTree, '   ')).toEqual([])
+    expect(searchProjectTreeNodes(nestedTree, '')).toEqual([])
+    expect(searchProjectTreeNodes(nestedTree, '   ')).toEqual([])
 
     // Matches only node.name (does NOT match alpha/nested/readme.md when searching "alpha")
     const visibleOnly = filterHiddenTreeNodes(nestedTree, false)
-    expect(searchVaultTreeNodes(visibleOnly, 'ALPHA').map((n) => n.path)).toEqual([
+    expect(searchProjectTreeNodes(visibleOnly, 'ALPHA').map((n) => n.path)).toEqual([
       'alpha',
       'alpha/alpha-guide.md',
       'alpha/nested/my-alpha-doc.md'
     ])
 
     // Including hidden files surfaces dotfiles matching by name
-    expect(searchVaultTreeNodes(nestedTree, 'alpha').map((n) => n.path)).toEqual([
+    expect(searchProjectTreeNodes(nestedTree, 'alpha').map((n) => n.path)).toEqual([
       'alpha',
       'alpha/alpha-guide.md',
       '.alpha-hidden',
@@ -1073,7 +1073,7 @@ describe('FileTreeSidebar', () => {
   it('toggles animated search, shows path tooltip on hover, reveals file or Cmd-selects folder on click, and preserves state until cleared', () => {
     vi.useFakeTimers()
     try {
-      const deepTree: VaultTreeNode[] = [
+      const deepTree: ProjectTreeNode[] = [
         {
           path: 'projects',
           name: 'projects',
@@ -1178,7 +1178,7 @@ describe('FileTreeSidebar', () => {
         )
         expect(fileResults[1]!.querySelector('svg.writing-tree-icon')).not.toBeNull()
 
-        // Hovering a result row opens the app Tooltip with the full vault-relative path
+        // Hovering a result row opens the app Tooltip with the full project-relative path
         const PointerEventCtor = window.PointerEvent ?? MouseEvent
         act(() => {
           fileResults[1]!.dispatchEvent(new PointerEventCtor('pointerover', { bubbles: true }))
@@ -1336,8 +1336,8 @@ describe('FileTreeSidebar', () => {
     )
   })
 
-  it('loads and runs dynamic vault-root context actions when right-clicking empty sidebar space', async () => {
-    const onLoadNodeContextActions = vi.fn(async (node: VaultTreeNode): Promise<FileTreeContextAction[]> =>
+  it('loads and runs dynamic project-root context actions when right-clicking empty sidebar space', async () => {
+    const onLoadNodeContextActions = vi.fn(async (node: ProjectTreeNode): Promise<FileTreeContextAction[]> =>
       node.path === ''
         ? [
             { id: 'ext:office:new-excel', label: 'New Excel document', icon: 'table' },
@@ -1401,7 +1401,7 @@ describe('FileTreeSidebar', () => {
   })
 
   it('applies the ignored class to gitignored folders, files, and sidebar search results', () => {
-    const ignoredTree: VaultTreeNode[] = [
+    const ignoredTree: ProjectTreeNode[] = [
       {
         path: 'dist',
         name: 'dist',

@@ -125,7 +125,7 @@ export function CourseEditorView({
   courseId,
   initialSelected,
   initialMode,
-  vaultPath,
+  projectPath,
   appearance,
   client,
   topbarCenter,
@@ -139,7 +139,7 @@ export function CourseEditorView({
   courseId: string
   initialSelected?: string | null
   initialMode?: 'manual' | 'ai'
-  vaultPath: string
+  projectPath: string
   appearance: 'dark' | 'light'
   client: CreatorClient
   topbarCenter?: HTMLElement | null
@@ -150,7 +150,7 @@ export function CourseEditorView({
   onDirtyChange: (state: { unsaved: boolean; neverSaved: boolean }) => void
   onHandleChange: (handle: CourseEditorHandle | null) => void
 }): JSX.Element {
-  const storageKey = `piframe-creator:${vaultPath}:${courseId}`
+  const storageKey = `piframe-creator:${projectPath}:${courseId}`
   const readSavedUi = (): { mode?: string; selected?: string | null; collapsed?: unknown } => {
     try {
       return JSON.parse(localStorage.getItem(`${storageKey}:editor`) ?? '{}') ?? {}
@@ -798,7 +798,7 @@ export function CourseEditorView({
       <EditorClientProvider value={client}>
         <EditorAppearanceProvider value={appearance}>
           <EditorAttachments value={data?.document.attachments ?? []}>
-            <CourseEditorLayout mode={mode} storageScope={vaultPath}>
+            <CourseEditorLayout mode={mode} storageScope={projectPath}>
               <aside
                 id="author-outline"
                 className="author-outline"

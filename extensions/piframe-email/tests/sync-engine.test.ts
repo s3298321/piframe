@@ -838,4 +838,33 @@ describe('EmailSyncEngine', () => {
     await vi.advanceTimersByTimeAsync(600_000)
     expect(gmailAttempts).toBe(2)
   })
+
+  it('treats lookbackDays: 0 as no cutoff and logs synced message counts', async () => {
+    const store = new EmailStore(tmpDir)
+    const syncStateStore = new SyncStateStore(tmpDir)
+    store.createAccount({ id: 'gmail', name: 'Gmail', email: 'alice@gmail.com', isDefault: true })
+
+    const mock = createMockAdapter('gmail', {
+      pullMessages: async () => ({
+        messages: [makeRemoteMessage({ remoteId: 'r_old_1', subject: 'Older email' })]
+      })
+    })
+    const config = makeConfig([makeBinding('gmail')], { lookbackDays: 0 })
+
+    const engine = new EmailSyncEngine({
+      store,
+      syncStateStore,
+      getConfig: () => config,
+      createAdapter: () => mock.adapter,
+      now: () => Date.parse('2026-12-31T06:00:00.000Z')
+    })
+
+    const status = await engine.syncNow()
+    expect(status.state).toBe('idle')
+    expect(mock.pullCalls).toHaveLength(1)
+    expect(mock.pullCalls[0].lookbackDays).toBeUndefined()
+
+    const logs = syncStateStore.read().log
+    expect(logs.some((entry) => entry.action === 'sync_complete' && /1 message/i.test(entry.message))).toBe(true)
+  })
 })

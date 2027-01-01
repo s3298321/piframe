@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC_CHANNELS } from '../../src/shared/ipc'
-import { DEFAULT_VAULT_SETTINGS } from '../../src/shared/types'
+import { DEFAULT_PROJECT_SETTINGS } from '../../src/shared/types'
 import {
   DictationProviderRegistry,
   DictationService,
@@ -109,7 +109,7 @@ describe('DictationProviderRegistry & DictationService', () => {
       registry,
       getAuth: async () => dummyAuth,
       getSettings: () => ({
-        ...DEFAULT_VAULT_SETTINGS,
+        ...DEFAULT_PROJECT_SETTINGS,
         dictationProvider: 'groq',
         dictationModel: 'groq-alt'
       }),
@@ -150,7 +150,7 @@ describe('DictationProviderRegistry & DictationService', () => {
     service = new DictationService({
       registry,
       getAuth: async () => dummyAuth,
-      getSettings: () => DEFAULT_VAULT_SETTINGS,
+      getSettings: () => DEFAULT_PROJECT_SETTINGS,
       askMicPermission: async () => false,
       platform: 'darwin'
     })
@@ -167,7 +167,7 @@ describe('DictationProviderRegistry & DictationService', () => {
     service = new DictationService({
       registry,
       getAuth: async () => dummyAuth,
-      getSettings: () => DEFAULT_VAULT_SETTINGS,
+      getSettings: () => DEFAULT_PROJECT_SETTINGS,
       platform: 'linux'
     })
     await service.begin(sender, true, 'cap-big')
@@ -190,7 +190,7 @@ describe('DictationProviderRegistry & DictationService', () => {
       registry,
       getAuth: async () => dummyAuth,
       getSettings: () => ({
-        ...DEFAULT_VAULT_SETTINGS,
+        ...DEFAULT_PROJECT_SETTINGS,
         dictationProvider: 'mistral',
         dictationModel: 'mistral-live'
       }),

@@ -1464,7 +1464,7 @@ body:has(> .dialog-backdrop, > .pf-dialog-backdrop) #root > .app > * {
   cursor: pointer;
 }
 
-.vault-trust-path {
+.project-trust-path {
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
@@ -1474,14 +1474,14 @@ body:has(> .dialog-backdrop, > .pf-dialog-backdrop) #root > .app > * {
   border: 1px solid var(--border);
   background: var(--bg);
 }
-.vault-trust-path strong {
+.project-trust-path strong {
   font-size: 0.86rem;
   color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.vault-trust-path span {
+.project-trust-path span {
   font-size: 0.75rem;
   font-family: var(--font-mono);
   color: var(--muted);
@@ -1489,11 +1489,11 @@ body:has(> .dialog-backdrop, > .pf-dialog-backdrop) #root > .app > * {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.vault-trust-detected {
+.project-trust-detected {
   margin-top: -0.45rem;
   font-size: 0.78rem;
 }
-.vault-trust-detected code {
+.project-trust-detected code {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   background: var(--chip-bg);
@@ -2146,7 +2146,7 @@ button.ghost.settings-disclosure-toggle {
   background: var(--chip-bg); color: var(--chip-fg); border: 1px solid var(--border);
 }
 
-/* ---------- Welcome / Open Vault Window ---------- */
+/* ---------- Welcome / Open Project Window ---------- */
 .welcome-window {
   background: var(--bg);
 }

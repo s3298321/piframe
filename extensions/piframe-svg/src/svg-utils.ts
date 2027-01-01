@@ -43,7 +43,7 @@ const UNIT_TO_PX: Record<string, number> = {
   q: 96 / 101.6
 }
 
-/** Extract the file basename from a vault-relative POSIX (or Windows) path. */
+/** Extract the file basename from a project-relative POSIX (or Windows) path. */
 export function getFileBasename(filePath: string): string {
   const normalized = filePath.replaceAll('\\', '/')
   const idx = normalized.lastIndexOf('/')

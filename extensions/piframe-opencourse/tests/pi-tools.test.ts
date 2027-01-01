@@ -7,7 +7,7 @@ import { activate } from '../src/main/index'
 import { opencourseActivityLogger } from '../src/shared/activity-log'
 
 describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcard proposals)', () => {
-  let vaultDir: string
+  let projectDir: string
   const courseId = '11111111-1111-4111-8111-111111111111'
   const modId = '22222222-2222-4222-8222-222222222222'
   const lessonId = '33333333-3333-4333-8333-333333333333'
@@ -20,9 +20,9 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
   }
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-tools-'))
-    const coursePath = path.join(vaultDir, '.pi/piframe-extension-data/piframe-opencourse/courses', courseId)
-    const docPath = path.join(vaultDir, '.pi/piframe-extension-data/piframe-opencourse/documents', docId)
+    projectDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-tools-'))
+    const coursePath = path.join(projectDir, '.pi/piframe-extension-data/piframe-opencourse/courses', courseId)
+    const docPath = path.join(projectDir, '.pi/piframe-extension-data/piframe-opencourse/documents', docId)
     mkdirSync(path.join(coursePath, 'notebook'), { recursive: true })
     mkdirSync(docPath, { recursive: true })
 
@@ -125,12 +125,12 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
 
   afterEach(() => {
     delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE__
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('returns activeView null in vanilla pi (no live piframe hook) and never reads .piframe/ state', async () => {
     // Simulate a stale file left behind by an older piframe build: it must be ignored.
-    const staleDir = path.join(vaultDir, '.piframe/extension-data/piframe-opencourse')
+    const staleDir = path.join(projectDir, '.piframe/extension-data/piframe-opencourse')
     mkdirSync(staleDir, { recursive: true })
     writeFileSync(
       path.join(staleDir, 'state.json'),
@@ -142,7 +142,7 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
       {},
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     const details = res.details as { activeView: unknown; courses: unknown[] }
     expect(details.activeView).toBeNull()
@@ -151,9 +151,9 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
   })
 
   it('reads active context, course sections, search, notebook, and PDF pages without ever leaking quiz/exercise spoilers', async () => {
-    const ctx = { cwd: vaultDir }
+    const ctx = { cwd: projectDir }
     ;(globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE__ = {
-      vaultPath: vaultDir,
+      projectPath: projectDir,
       getActiveView: () => ({ kind: 'lesson', courseId, moduleId: modId, lessonId })
     }
 
@@ -247,20 +247,20 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
       },
       undefined,
       undefined,
-      { cwd: vaultDir, ui: { piframe: { requestChatBlock } } }
+      { cwd: projectDir, ui: { piframe: { requestChatBlock } } }
     )
 
     expect(requestChatBlock).toHaveBeenCalledTimes(1)
     expect(res.content[0]!.text).toContain('Saved 1 of 2')
 
     const saved = JSON.parse(
-      readFileSync(path.join(vaultDir, '.pi/piframe-extension-data/piframe-opencourse/courses', courseId, 'flashcards.json'), 'utf8')
+      readFileSync(path.join(projectDir, '.pi/piframe-extension-data/piframe-opencourse/courses', courseId, 'flashcards.json'), 'utf8')
     ) as { personal: Array<{ question: string }> }
     expect(saved.personal).toHaveLength(1)
     expect(saved.personal[0]?.question).toBe('What is a pivot?')
 
     // Verify agent activity log entries were recorded for the proposal and saved flashcard
-    const logEntries = opencourseActivityLogger.read(vaultDir)
+    const logEntries = opencourseActivityLogger.read(projectDir)
     expect(logEntries.some((e) => e.actor === 'agent' && e.action === 'flashcards_proposed')).toBe(true)
     expect(logEntries.some((e) => e.actor === 'agent' && e.action === 'flashcard_created')).toBe(true)
   })
@@ -270,7 +270,7 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
     const dispose = activate({
       extensionId: 'piframe-opencourse',
       extensionDir: path.resolve(import.meta.dirname, '..'),
-      vaultPath: vaultDir,
+      projectPath: projectDir,
       registerRpc: (method, handler) => rpcs.set(method, handler),
       emit: () => {}
     })
@@ -302,11 +302,11 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
       },
       undefined,
       undefined,
-      { cwd: vaultDir, ui: { piframe: { requestChatBlock } } }
+      { cwd: projectDir, ui: { piframe: { requestChatBlock } } }
     )
 
     // Ensure no spoiler content leaked into the activity log file
-    const rawLog = readFileSync(opencourseActivityLogger.resolvePath(vaultDir), 'utf8')
+    const rawLog = readFileSync(opencourseActivityLogger.resolvePath(projectDir), 'utf8')
     expect(rawLog).not.toContain('SPOILER_EXPLANATION_TEXT')
     expect(rawLog).not.toContain('SPOILER_SOLUTION_CODE')
     expect(rawLog).not.toContain('SPOILER_TESTS_CODE')
@@ -317,7 +317,7 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
       { compact: true },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(searchAll.isError).toBeFalsy()
     const allDetails = searchAll.details as {
@@ -332,7 +332,7 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
       { actor: 'agent' },
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     const agentDetails = searchAgent.details as {
       totalMatched: number
@@ -347,7 +347,7 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
       {},
       undefined,
       undefined,
-      { cwd: vaultDir }
+      { cwd: projectDir }
     )
     expect(summaryRes.isError).toBeFalsy()
     const sum = summaryRes.details as {

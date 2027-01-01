@@ -11,8 +11,8 @@ import {
 import type {
   FileTreeContextAction,
   PiframeFileHandlerContribution,
-  VaultInfo,
-  VaultTreeNode
+  ProjectInfo,
+  ProjectTreeNode
 } from '@shared/types'
 import { IconButton } from '@piframe/ui/react'
 import { Icon, isActionIcon, type ActionIcon } from '../components/ActionButton'
@@ -20,9 +20,9 @@ import Menu, { ContextMenu, type MenuItem } from '../components/Menu'
 import Tooltip from '../components/Tooltip'
 
 export interface FileTreeSidebarProps {
-  vault: VaultInfo
-  recentVaults: VaultInfo[]
-  tree: VaultTreeNode[]
+  project: ProjectInfo
+  recentProjects: ProjectInfo[]
+  tree: ProjectTreeNode[]
   showHiddenFiles?: boolean
   expandedFolders?: string[]
   onExpandedFoldersChange?: (expandedFolders: string[]) => void
@@ -34,32 +34,32 @@ export interface FileTreeSidebarProps {
   onCreateFile: (parentRelPath: string, name: string) => Promise<void>
   onCreateFolder: (parentRelPath: string, name: string) => Promise<void>
   onRename: (relPath: string, newName: string) => Promise<void>
-  onDuplicate?: (relPath: string) => Promise<VaultTreeNode | null>
-  onDuplicateMany?: (relPaths: string[]) => Promise<VaultTreeNode[]>
-  onCopyEntries?: (sourceRelPaths: string[], targetFolderRelPath: string) => Promise<VaultTreeNode[]>
+  onDuplicate?: (relPath: string) => Promise<ProjectTreeNode | null>
+  onDuplicateMany?: (relPaths: string[]) => Promise<ProjectTreeNode[]>
+  onCopyEntries?: (sourceRelPaths: string[], targetFolderRelPath: string) => Promise<ProjectTreeNode[]>
   pendingRename?: { path: string; afterPath?: string; initialName?: string } | null
   onPendingRenameConsumed?: () => void
-  onDelete: (node: VaultTreeNode) => void
-  onDeleteMany?: (nodes: VaultTreeNode[]) => void
+  onDelete: (node: ProjectTreeNode) => void
+  onDeleteMany?: (nodes: ProjectTreeNode[]) => void
   onMove: (sourceRelPath: string, targetFolderRelPath: string) => Promise<void>
   onMoveMany?: (sourceRelPaths: string[], targetFolderRelPath: string) => Promise<void>
   onRevealInFinder: (relPath: string) => void
   onImportDropped: (targetFolderRelPath: string, files: File[]) => Promise<void>
-  onPickVault: () => void
-  onSelectVault: (vaultPath: string) => void
+  onPickProject: () => void
+  onSelectProject: (projectPath: string) => void
   /** Returns all matching file handlers for a file path; used to show "Open with…" when >1 match. */
   getFileHandlers?: (relPath: string) => PiframeFileHandlerContribution[]
   /** Triggered when the user clicks "Open with…" in a file's context menu. */
-  onOpenWith?: (node: VaultTreeNode) => void
-  /** Optional vault-relative path to expand (if folder), select, and scroll into view. */
+  onOpenWith?: (node: ProjectTreeNode) => void
+  /** Optional project-relative path to expand (if folder), select, and scroll into view. */
   revealPath?: string | null
   onRevealPathConsumed?: () => void
   /** Loads dynamic context-menu actions when right-clicking a single node. */
-  onLoadNodeContextActions?: (node: VaultTreeNode) => Promise<FileTreeContextAction[]>
+  onLoadNodeContextActions?: (node: ProjectTreeNode) => Promise<FileTreeContextAction[]>
   /** Triggered when clicking a file-layer contributed context action on a tree node. */
-  onRunNodeContextAction?: (actionId: string, node: VaultTreeNode) => void
+  onRunNodeContextAction?: (actionId: string, node: ProjectTreeNode) => void
   /** Triggered when running a file-layer context action across multiple selected nodes. */
-  onRunBatchNodeContextAction?: (items: Array<{ actionId: string; node: VaultTreeNode }>) => void
+  onRunBatchNodeContextAction?: (items: Array<{ actionId: string; node: ProjectTreeNode }>) => void
 }
 
 type DraggedEntry = { path: string; kind: 'file' | 'folder' }
@@ -87,24 +87,24 @@ function selectionEndForRename(initial: string, kind: 'file' | 'folder'): number
   return initial.length
 }
 
-function isWindowsVaultPath(vaultPath: string): boolean {
-  return /^[a-zA-Z]:\\/.test(vaultPath) || vaultPath.startsWith('\\\\')
+function isWindowsProjectPath(projectPath: string): boolean {
+  return /^[a-zA-Z]:\\/.test(projectPath) || projectPath.startsWith('\\\\')
 }
 
-export function formatNodeRelativePath(vaultPath: string, relPath: string): string {
+export function formatNodeRelativePath(projectPath: string, relPath: string): string {
   const cleaned = relPath.replace(/^\/+|\/+$/g, '')
   if (!cleaned) return ''
-  return isWindowsVaultPath(vaultPath) ? cleaned.replaceAll('/', '\\') : cleaned
+  return isWindowsProjectPath(projectPath) ? cleaned.replaceAll('/', '\\') : cleaned
 }
 
-export function formatNodeAbsolutePath(vaultPath: string, relPath: string): string {
-  const win = isWindowsVaultPath(vaultPath)
+export function formatNodeAbsolutePath(projectPath: string, relPath: string): string {
+  const win = isWindowsProjectPath(projectPath)
   const sep = win ? '\\' : '/'
   const trimmedRoot =
-    vaultPath === '/' || /^[a-zA-Z]:\\$/.test(vaultPath)
-      ? vaultPath
-      : vaultPath.replace(/[\\/]+$/, '')
-  const formattedRel = formatNodeRelativePath(vaultPath, relPath)
+    projectPath === '/' || /^[a-zA-Z]:\\$/.test(projectPath)
+      ? projectPath
+      : projectPath.replace(/[\\/]+$/, '')
+  const formattedRel = formatNodeRelativePath(projectPath, relPath)
   if (!formattedRel) return trimmedRoot
   return trimmedRoot.endsWith(sep)
     ? `${trimmedRoot}${formattedRel}`
@@ -158,7 +158,7 @@ function droppedFiles(event: DragEvent): File[] {
   return hasDroppedFiles(event) ? [...(event.dataTransfer.files ?? [])] : []
 }
 
-function fileIcon(node: VaultTreeNode): ActionIcon {
+function fileIcon(node: ProjectTreeNode): ActionIcon {
   const ext = node.extension.toLowerCase()
   if (ext === 'md' || ext === 'markdown') return 'page'
   if (ext === 'pdf') return 'book'
@@ -180,12 +180,12 @@ function fileIcon(node: VaultTreeNode): ActionIcon {
   return 'file'
 }
 
-function displayLabel(node: VaultTreeNode): string {
+function displayLabel(node: ProjectTreeNode): string {
   return node.name
 }
 
 /** Removes nodes whose ancestor folder is also present in `nodes`. */
-export function pruneSelectedDescendants(nodes: VaultTreeNode[]): VaultTreeNode[] {
+export function pruneSelectedDescendants(nodes: ProjectTreeNode[]): ProjectTreeNode[] {
   const folderPaths = new Set(nodes.filter((n) => n.kind === 'folder').map((n) => n.path))
   return nodes.filter((node) => {
     let cur = parentOf(node.path)
@@ -198,12 +198,12 @@ export function pruneSelectedDescendants(nodes: VaultTreeNode[]): VaultTreeNode[
 }
 
 function flattenVisibleNodes(
-  nodes: VaultTreeNode[],
+  nodes: ProjectTreeNode[],
   expandedSet: ReadonlySet<string>,
   draftParentFolder?: string | null,
   draftParentFile?: string | null
-): VaultTreeNode[] {
-  const out: VaultTreeNode[] = []
+): ProjectTreeNode[] {
+  const out: ProjectTreeNode[] = []
   for (const node of nodes) {
     out.push(node)
     if (
@@ -221,7 +221,7 @@ function flattenVisibleNodes(
   return out
 }
 
-function indexAllNodes(nodes: VaultTreeNode[], map: Map<string, VaultTreeNode>): void {
+function indexAllNodes(nodes: ProjectTreeNode[], map: Map<string, ProjectTreeNode>): void {
   for (const node of nodes) {
     map.set(node.path, node)
     if (node.kind === 'folder' && node.children) {
@@ -238,20 +238,20 @@ function prefersReducedMotion(): boolean {
   )
 }
 
-/** Searches a vault tree recursively by file/folder name only (case-insensitive). */
-export function searchVaultTreeNodes(nodes: VaultTreeNode[], query: string): VaultTreeNode[] {
+/** Searches a project tree recursively by file/folder name only (case-insensitive). */
+export function searchProjectTreeNodes(nodes: ProjectTreeNode[], query: string): ProjectTreeNode[] {
   const normalized = query.trim().toLowerCase()
   if (!normalized) return []
 
   type ScoredMatch = {
-    node: VaultTreeNode
+    node: ProjectTreeNode
     tier: number
     index: number
     depth: number
   }
 
   const matches: ScoredMatch[] = []
-  const visit = (list: VaultTreeNode[], depth: number): void => {
+  const visit = (list: ProjectTreeNode[], depth: number): void => {
     for (const node of list) {
       const nameLower = node.name.toLowerCase()
       const idx = nameLower.indexOf(normalized)
@@ -280,11 +280,11 @@ export function searchVaultTreeNodes(nodes: VaultTreeNode[], query: string): Vau
 
 /** Recursively filters out dotfiles and dot-directories when `showHiddenFiles` is false. */
 export function filterHiddenTreeNodes(
-  nodes: VaultTreeNode[],
+  nodes: ProjectTreeNode[],
   showHiddenFiles: boolean
-): VaultTreeNode[] {
+): ProjectTreeNode[] {
   if (showHiddenFiles) return nodes
-  const result: VaultTreeNode[] = []
+  const result: ProjectTreeNode[] = []
   for (const node of nodes) {
     if (node.name.startsWith('.')) continue
     if (node.kind === 'folder' && node.children) {
@@ -327,8 +327,8 @@ function mergeContextActions(
 }
 
 export default function FileTreeSidebar({
-  vault,
-  recentVaults,
+  project,
+  recentProjects,
   tree,
   showHiddenFiles = false,
   expandedFolders,
@@ -352,8 +352,8 @@ export default function FileTreeSidebar({
   onMoveMany,
   onRevealInFinder,
   onImportDropped,
-  onPickVault,
-  onSelectVault,
+  onPickProject,
+  onSelectProject,
   getFileHandlers,
   onOpenWith,
   revealPath,
@@ -401,11 +401,11 @@ export default function FileTreeSidebar({
   const trimmedSearchQuery = searchQuery.trim()
   const showSearchResults = searchOpen && trimmedSearchQuery.length > 0
   const searchResults = useMemo(
-    () => (trimmedSearchQuery ? searchVaultTreeNodes(visibleTree, trimmedSearchQuery) : []),
+    () => (trimmedSearchQuery ? searchProjectTreeNodes(visibleTree, trimmedSearchQuery) : []),
     [visibleTree, trimmedSearchQuery]
   )
   const allNodeMap = useMemo(() => {
-    const map = new Map<string, VaultTreeNode>()
+    const map = new Map<string, ProjectTreeNode>()
     indexAllNodes(visibleTree, map)
     return map
   }, [visibleTree])
@@ -414,7 +414,7 @@ export default function FileTreeSidebar({
     [visibleTree, expandedSet, draftFolder?.parent, draftFile?.parent]
   )
   const visibleNodeMap = useMemo(() => {
-    const map = new Map<string, VaultTreeNode>()
+    const map = new Map<string, ProjectTreeNode>()
     for (const node of visibleFlatNodes) map.set(node.path, node)
     return map
   }, [visibleFlatNodes])
@@ -422,7 +422,7 @@ export default function FileTreeSidebar({
     () =>
       selectedPaths
         .map((p) => allNodeMap.get(p))
-        .filter((n): n is VaultTreeNode => n !== undefined),
+        .filter((n): n is ProjectTreeNode => n !== undefined),
     [selectedPaths, allNodeMap]
   )
   const selectedSet = useMemo(() => new Set(selectedNodes.map((n) => n.path)), [selectedNodes])
@@ -430,7 +430,7 @@ export default function FileTreeSidebar({
     () =>
       copiedPaths
         .map((p) => allNodeMap.get(p))
-        .filter((n): n is VaultTreeNode => n !== undefined),
+        .filter((n): n is ProjectTreeNode => n !== undefined),
     [copiedPaths, allNodeMap]
   )
 
@@ -539,14 +539,14 @@ export default function FileTreeSidebar({
     void onCreateFolder(parent, trimmed)
   }
 
-  const commitRename = (node: VaultTreeNode, rawName: string): void => {
+  const commitRename = (node: ProjectTreeNode, rawName: string): void => {
     setRenaming(null)
     const trimmed = rawName.trim()
     if (!trimmed || trimmed === node.name) return
     void onRename(node.path, trimmed)
   }
 
-  const startDuplicate = async (node: VaultTreeNode): Promise<void> => {
+  const startDuplicate = async (node: ProjectTreeNode): Promise<void> => {
     if (!onDuplicate) return
     setDraftFolder(null)
     setDraftFile(null)
@@ -560,7 +560,7 @@ export default function FileTreeSidebar({
     })
   }
 
-  const startDuplicateMany = async (nodes: VaultTreeNode[]): Promise<void> => {
+  const startDuplicateMany = async (nodes: ProjectTreeNode[]): Promise<void> => {
     const targets = pruneSelectedDescendants(nodes)
     if (targets.length === 0) return
     if (targets.length === 1 && onDuplicate) {
@@ -580,7 +580,7 @@ export default function FileTreeSidebar({
     clearSelection()
   }
 
-  const handleCopyNodes = (nodes: VaultTreeNode[]): void => {
+  const handleCopyNodes = (nodes: ProjectTreeNode[]): void => {
     const targets = pruneSelectedDescendants(nodes)
     if (targets.length === 0) return
     setCopiedPaths(targets.map((n) => n.path))
@@ -612,7 +612,7 @@ export default function FileTreeSidebar({
     )
   }
 
-  const handleDeleteNodes = (nodes: VaultTreeNode[]): void => {
+  const handleDeleteNodes = (nodes: ProjectTreeNode[]): void => {
     const targets = pruneSelectedDescendants(nodes)
     if (targets.length === 0) return
     if (targets.length === 1) {
@@ -628,7 +628,7 @@ export default function FileTreeSidebar({
     }
   }
 
-  const handleNodeClick = (event: ReactMouseEvent, node: VaultTreeNode): void => {
+  const handleNodeClick = (event: ReactMouseEvent, node: ProjectTreeNode): void => {
     const isMod = event.metaKey || event.ctrlKey
     const isShift = event.shiftKey
 
@@ -684,7 +684,7 @@ export default function FileTreeSidebar({
     }
   }
 
-  const handleNodeContextMenu = (node: VaultTreeNode): void => {
+  const handleNodeContextMenu = (node: ProjectTreeNode): void => {
     if (selectedSet.has(node.path) && selectedNodes.length > 1) {
       return
     }
@@ -703,7 +703,7 @@ export default function FileTreeSidebar({
       })
   }
 
-  const handleSearchResultClick = (node: VaultTreeNode): void => {
+  const handleSearchResultClick = (node: ProjectTreeNode): void => {
     const ancestorFolder = parentOf(node.path)
     if (ancestorFolder) {
       expandFolder(ancestorFolder)
@@ -857,30 +857,30 @@ export default function FileTreeSidebar({
     [onWidthChange, width]
   )
 
-  const vaultMenuItems: MenuItem[] = [
-    ...recentVaults.map((item) => ({
-      id: `vault:${item.path}`,
+  const projectMenuItems: MenuItem[] = [
+    ...recentProjects.map((item) => ({
+      id: `project:${item.path}`,
       label: item.name,
-      checked: item.path === vault.path,
+      checked: item.path === project.path,
       checkType: 'radio' as const,
       onSelect: () => {
-        if (item.path !== vault.path) onSelectVault(item.path)
+        if (item.path !== project.path) onSelectProject(item.path)
       }
     })),
     {
       id: 'open-folder',
-      label: 'Open vault…',
+      label: 'Open project…',
       icon: <Icon name="folderOpen" />,
-      separatorBefore: recentVaults.length > 0,
-      onSelect: onPickVault
+      separatorBefore: recentProjects.length > 0,
+      onSelect: onPickProject
     }
   ]
 
-  const rootTreeNode: VaultTreeNode = { path: '', name: '', kind: 'folder', extension: '' }
+  const rootTreeNode: ProjectTreeNode = { path: '', name: '', kind: 'folder', extension: '' }
 
   const mapContextActionToMenuItem = (
     action: FileTreeContextAction,
-    targetNode: VaultTreeNode
+    targetNode: ProjectTreeNode
   ): MenuItem => {
     const hasChildren = Array.isArray(action.children) && action.children.length > 0
     return {
@@ -950,10 +950,10 @@ export default function FileTreeSidebar({
     }
   ]
 
-  const buildBatchLayerItems = (targets: VaultTreeNode[]): MenuItem[] => {
+  const buildBatchLayerItems = (targets: ProjectTreeNode[]): MenuItem[] => {
     if (!onRunBatchNodeContextAction && !onRunNodeContextAction) return []
-    const makePrivatePairs: Array<{ actionId: string; node: VaultTreeNode }> = []
-    const makePublicPairs: Array<{ actionId: string; node: VaultTreeNode }> = []
+    const makePrivatePairs: Array<{ actionId: string; node: ProjectTreeNode }> = []
+    const makePublicPairs: Array<{ actionId: string; node: ProjectTreeNode }> = []
 
     for (const target of targets) {
       const actions = target.contextActions ?? []
@@ -963,7 +963,7 @@ export default function FileTreeSidebar({
       if (pub) makePublicPairs.push({ actionId: pub.id, node: target })
     }
 
-    const runPairs = (pairs: Array<{ actionId: string; node: VaultTreeNode }>): void => {
+    const runPairs = (pairs: Array<{ actionId: string; node: ProjectTreeNode }>): void => {
       if (onRunBatchNodeContextAction) {
         onRunBatchNodeContextAction(pairs)
       } else if (onRunNodeContextAction) {
@@ -993,7 +993,7 @@ export default function FileTreeSidebar({
     return items
   }
 
-  const buildContextItems = (node: VaultTreeNode): MenuItem[] => {
+  const buildContextItems = (node: ProjectTreeNode): MenuItem[] => {
     const isMulti = selectedSet.has(node.path) && selectedNodes.length > 1
     const targetNodes = isMulti ? pruneSelectedDescendants(selectedNodes) : [node]
 
@@ -1084,13 +1084,13 @@ export default function FileTreeSidebar({
         label: 'Copy path',
         icon: <Icon name="copy" />,
         separatorBefore: true,
-        onSelect: () => copyTextToClipboard(formatNodeAbsolutePath(vault.path, node.path))
+        onSelect: () => copyTextToClipboard(formatNodeAbsolutePath(project.path, node.path))
       },
       {
         id: 'copy-relative-path',
         label: 'Copy relative path',
         icon: <Icon name="copy" />,
-        onSelect: () => copyTextToClipboard(formatNodeRelativePath(vault.path, node.path))
+        onSelect: () => copyTextToClipboard(formatNodeRelativePath(project.path, node.path))
       }
     ]
 
@@ -1219,7 +1219,7 @@ export default function FileTreeSidebar({
     ]
   }
 
-  const renderNodes = (nodes: VaultTreeNode[], depth: number): JSX.Element[] => {
+  const renderNodes = (nodes: ProjectTreeNode[], depth: number): JSX.Element[] => {
     const elements: JSX.Element[] = []
     for (const node of nodes) {
       if (
@@ -1309,7 +1309,7 @@ export default function FileTreeSidebar({
 
         if (renaming?.afterPath === node.path) {
           const targetNode = nodes.find((sibling) => sibling.path === renaming.path)
-          const renameNode: VaultTreeNode = targetNode ?? {
+          const renameNode: ProjectTreeNode = targetNode ?? {
             path: renaming.path,
             name: renaming.initialName ?? basenameOf(renaming.path),
             kind: 'folder',
@@ -1390,7 +1390,7 @@ export default function FileTreeSidebar({
 
       if (renaming?.afterPath === node.path) {
         const targetNode = nodes.find((sibling) => sibling.path === renaming.path)
-        const renameNode: VaultTreeNode = targetNode ?? {
+        const renameNode: ProjectTreeNode = targetNode ?? {
           path: renaming.path,
           name: renaming.initialName ?? basenameOf(renaming.path),
           kind: 'file',
@@ -1454,16 +1454,16 @@ export default function FileTreeSidebar({
         <Menu
           className="writing-notebook-switch"
           panelClassName="writing-notebook-switch-menu"
-          ariaLabel="Switch vault"
+          ariaLabel="Switch project"
           align="left"
-          heading="Vaults"
+          heading="Projects"
           showCaret={false}
           label={
-            <span className="writing-notebook-switch-title" title={vault.name}>
-              {vault.name}
+            <span className="writing-notebook-switch-title" title={project.name}>
+              {project.name}
             </span>
           }
-          items={vaultMenuItems}
+          items={projectMenuItems}
         />
         <IconButton
           icon="search"
@@ -1523,7 +1523,7 @@ export default function FileTreeSidebar({
       <div className="writing-sidebar-body">
         <nav
           ref={treeNavRef}
-          aria-label="Vault files"
+          aria-label="Project files"
           data-hidden={showSearchResults ? 'true' : 'false'}
           aria-hidden={showSearchResults || undefined}
           inert={showSearchResults || undefined}
@@ -1577,7 +1577,7 @@ export default function FileTreeSidebar({
           ) : (
             <div className="writing-search-results-list">
               {searchResults.map((node) => (
-                <Tooltip key={node.path} label={formatNodeRelativePath(vault.path, node.path)}>
+                <Tooltip key={node.path} label={formatNodeRelativePath(project.path, node.path)}>
                   <button
                     type="button"
                     className={`writing-search-row ${node.kind}${node.ignored ? ' ignored' : ''}`}

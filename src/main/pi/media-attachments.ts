@@ -5,7 +5,7 @@
  * - Images are staged ephemerally under `os.tmpdir()/piframe-chat-media-*` for composer
  *   thumbnails (`piframe-asset://chat-media/<storageName>`), encoded to base64 on send,
  *   and deleted once Pi embeds the preview.
- * - Non-image vault files are referenced in place by vault-relative path (no copy).
+ * - Non-image project files are referenced in place by project-relative path (no copy).
  * - External/pasted non-image files are staged ephemerally under
  *   `<chatMediaStagingDir>/files/<id>/<sanitizedName>` (never served by `piframe-asset://`),
  *   copied into `<piframeHome>/chat-attachments/<sessionId>/<id>/<sanitizedName>` on send,
@@ -37,16 +37,16 @@ import type {
 } from '../../shared/types'
 import {
   getChatMediaStagingDir,
-  getRealVaultRoot,
+  getRealProjectRoot,
   isPathInsideRoot,
   isValidChatMediaFileName,
   peekChatMediaStagingDir,
   resetChatMediaStagingDir,
-  resolveVaultPath,
+  resolveProjectPath,
   toChatMediaUrl,
-  toVaultRelPath
-} from '../vault/paths'
-import { resolvePiframeHomeDir } from '../vault/piframe-store'
+  toProjectRelPath
+} from '../project/paths'
+import { resolvePiframeHomeDir } from '../project/piframe-store'
 import type { ImageContent, PiImageNormalizer } from './types'
 
 export const MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024
@@ -68,14 +68,14 @@ export interface MediaStagingInput {
 
 export interface StageChatMediaOptions {
   stagingDirOverride?: string
-  vaultPath?: string | null
-  isProtectedVaultPath?: (relPath: string) => boolean
+  projectPath?: string | null
+  isProtectedProjectPath?: (relPath: string) => boolean
 }
 
 export interface CommittedFileAttachment {
   id: string
   name: string
-  source: 'staged' | 'vault'
+  source: 'staged' | 'project'
   path: string
   size: number
   draftStorageName?: string
@@ -293,7 +293,7 @@ function resolveStagingOptions(
 /**
  * Stages dropped, pasted, or picked attachments:
  * - Images: copied into ephemeral OS temp chat-media dir for base64 `prompt.images`.
- * - Vault non-image files: referenced in place (`source: 'vault'`, no copy).
+ * - Project non-image files: referenced in place (`source: 'project'`, no copy).
  * - External/in-memory non-image files: copied into `<stagingDir>/files/<id>/<sanitizedName>`.
  */
 export function stageChatMediaEntries(
@@ -304,12 +304,12 @@ export function stageChatMediaEntries(
   const attachments: ChatAttachment[] = []
   const rejected: Array<{ name: string; reason: string }> = []
 
-  let realVaultRoot: string | null = null
-  if (options.vaultPath) {
+  let realProjectRoot: string | null = null
+  if (options.projectPath) {
     try {
-      realVaultRoot = getRealVaultRoot(options.vaultPath)
+      realProjectRoot = getRealProjectRoot(options.projectPath)
     } catch {
-      realVaultRoot = null
+      realProjectRoot = null
     }
   }
 
@@ -358,18 +358,18 @@ export function stageChatMediaEntries(
       continue
     }
 
-    // Detect if sourcePath resolves inside the open vault.
-    let vaultRelPath: string | null = null
-    if (sourcePath && realVaultRoot) {
+    // Detect if sourcePath resolves inside the open project.
+    let projectRelPath: string | null = null
+    if (sourcePath && realProjectRoot) {
       try {
         const realSource = realpathSync(sourcePath)
-        const rel = toVaultRelPath(realVaultRoot, realSource)
+        const rel = toProjectRelPath(realProjectRoot, realSource)
         if (rel !== null && rel.length > 0) {
-          if (options.isProtectedVaultPath?.(rel)) {
+          if (options.isProtectedProjectPath?.(rel)) {
             rejected.push({ name: displayName, reason: PROTECTED_FILE_REJECT_REASON })
             continue
           }
-          vaultRelPath = rel
+          projectRelPath = rel
         }
       } catch {
         // Treat as external if realpath fails.
@@ -426,17 +426,17 @@ export function stageChatMediaEntries(
       continue
     }
 
-    // Non-image file inside the open vault: reference in place without copying.
+    // Non-image file inside the open project: reference in place without copying.
     const normalizedMime = normalizeMime(entry.mimeType)
-    if (vaultRelPath !== null) {
+    if (projectRelPath !== null) {
       attachments.push({
         id: randomUUID().replace(/-/g, ''),
         kind: 'file',
-        source: 'vault',
+        source: 'project',
         name: displayName,
         mimeType: normalizedMime,
         size,
-        filePath: vaultRelPath,
+        filePath: projectRelPath,
         storageName: '',
         url: ''
       })
@@ -490,23 +490,23 @@ export function stageChatMediaEntries(
   return { attachments, rejected }
 }
 
-/** Stages an existing file from the vault (images are staged for base64; non-images are referenced in place). */
-export function stageVaultChatMedia(
-  vaultPath: string,
+/** Stages an existing file from the project (images are staged for base64; non-images are referenced in place). */
+export function stageProjectChatMedia(
+  projectPath: string,
   relPath: string,
   stagingDirOrOptions?: string | StageChatMediaOptions
 ): StagedChatMediaResult {
   const options = resolveStagingOptions(stagingDirOrOptions)
-  if (options.isProtectedVaultPath?.(relPath)) {
+  if (options.isProtectedProjectPath?.(relPath)) {
     return {
       attachments: [],
       rejected: [{ name: sanitizeAttachmentFileName(relPath), reason: PROTECTED_FILE_REJECT_REASON }]
     }
   }
-  const absPath = resolveVaultPath(vaultPath, relPath, { mustExist: true })
+  const absPath = resolveProjectPath(projectPath, relPath, { mustExist: true })
   return stageChatMediaEntries([{ name: basename(absPath), sourcePath: absPath }], {
     ...options,
-    vaultPath
+    projectPath
   })
 }
 
@@ -752,7 +752,7 @@ export function resolveRevealableAttachmentPath(
   }
 }
 
-/** Drafts belong to the vault service. Only accepted prompts belong to a session. */
+/** Drafts belong to the project service. Only accepted prompts belong to a session. */
 export class ChatMediaStore {
   private readonly drafts = new Set<string>()
   private readonly pending = new Map<string, Map<string, string>>()
@@ -772,25 +772,25 @@ export class ChatMediaStore {
 
   stage(
     entries: MediaStagingInput[],
-    vaultContext?: Pick<StageChatMediaOptions, 'vaultPath' | 'isProtectedVaultPath'>
+    projectContext?: Pick<StageChatMediaOptions, 'projectPath' | 'isProtectedProjectPath'>
   ): StagedChatMediaResult {
     return this.remember(
       stageChatMediaEntries(entries, {
         stagingDirOverride: this.dir,
-        ...vaultContext
+        ...projectContext
       })
     )
   }
 
-  stageVault(
-    vault: string,
+  stageProject(
+    project: string,
     file: string,
-    isProtectedVaultPath?: (relPath: string) => boolean
+    isProtectedProjectPath?: (relPath: string) => boolean
   ): StagedChatMediaResult {
     return this.remember(
-      stageVaultChatMedia(vault, file, {
+      stageProjectChatMedia(project, file, {
         stagingDirOverride: this.dir,
-        isProtectedVaultPath
+        isProtectedProjectPath
       })
     )
   }
@@ -812,13 +812,13 @@ export class ChatMediaStore {
 
   /**
    * Copies staged draft non-image files into `~/.piframe/chat-attachments/<sessionId>/<attId>/<name>`
-   * and re-validates vault file references. Call `finalize()` once Pi preflight accepts the prompt
+   * and re-validates project file references. Call `finalize()` once Pi preflight accepts the prompt
    * (deleting drafts) or `rollback()` on failure (removing copied session files, keeping drafts).
    */
   commitFiles(
     sessionId: string,
     attachments: readonly ChatAttachment[],
-    vaultContext?: Pick<StageChatMediaOptions, 'vaultPath' | 'isProtectedVaultPath'>
+    projectContext?: Pick<StageChatMediaOptions, 'projectPath' | 'isProtectedProjectPath'>
   ): PreparedFileAttachments {
     const fileAttachments = attachments.filter((att) => att.kind === 'file')
     if (fileAttachments.length === 0) {
@@ -846,33 +846,33 @@ export class ChatMediaStore {
 
     try {
       for (const att of fileAttachments) {
-        if (att.source === 'vault') {
-          if (!vaultContext?.vaultPath || !att.filePath) {
-            throw new Error(`Attached vault file "${att.name}" is unavailable.`)
+        if (att.source === 'project') {
+          if (!projectContext?.projectPath || !att.filePath) {
+            throw new Error(`Attached project file "${att.name}" is unavailable.`)
           }
-          if (vaultContext.isProtectedVaultPath?.(att.filePath)) {
+          if (projectContext.isProtectedProjectPath?.(att.filePath)) {
             throw new Error(PROTECTED_FILE_REJECT_REASON)
           }
-          const absPath = resolveVaultPath(vaultContext.vaultPath, att.filePath, {
+          const absPath = resolveProjectPath(projectContext.projectPath, att.filePath, {
             mustExist: true
           })
-          const realVaultRoot = getRealVaultRoot(vaultContext.vaultPath)
+          const realProjectRoot = getRealProjectRoot(projectContext.projectPath)
           const realSource = realpathSync(absPath)
-          const normalizedRel = toVaultRelPath(realVaultRoot, realSource)
+          const normalizedRel = toProjectRelPath(realProjectRoot, realSource)
           if (!normalizedRel) {
-            throw new Error(`Attached vault file "${att.name}" is unavailable.`)
+            throw new Error(`Attached project file "${att.name}" is unavailable.`)
           }
-          if (vaultContext.isProtectedVaultPath?.(normalizedRel)) {
+          if (projectContext.isProtectedProjectPath?.(normalizedRel)) {
             throw new Error(PROTECTED_FILE_REJECT_REASON)
           }
           const st = statSync(realSource)
           if (!st.isFile()) {
-            throw new Error(`Attached vault file "${att.name}" is not a regular file.`)
+            throw new Error(`Attached project file "${att.name}" is not a regular file.`)
           }
           committed.push({
             id: att.id,
             name: att.name,
-            source: 'vault',
+            source: 'project',
             path: normalizedRel,
             size: st.size
           })

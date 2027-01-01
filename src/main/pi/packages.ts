@@ -1,7 +1,7 @@
 /**
  * Standard Pi package manager service backed directly by upstream `DefaultPackageManager`
- * and `SettingsManager` pointing at global `<agentDir>/settings.json` and vault-local
- * `<vault>/.pi/settings.json`.
+ * and `SettingsManager` pointing at global `<agentDir>/settings.json` and project-local
+ * `<project>/.pi/settings.json`.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -414,7 +414,7 @@ export class PiPackageService {
     }
     this.ensureHostPath()
     if (scope === 'project' && !this.settingsManager.isProjectTrusted()) {
-      throw new Error('Trust this vault’s .pi/ folder before installing vault-local packages.')
+      throw new Error('Trust this project’s .pi/ folder before installing project-local packages.')
     }
     await this.packageManager.installAndPersist(trimmed, { local: scope === 'project' })
     await this.settingsManager.flush()

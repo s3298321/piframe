@@ -1,5 +1,5 @@
 /* piframe-email — unified glass-shell & Bond/Panda token-based stylesheet.
-   Mirrors piframe-calendar and piframe-organizer:
+   Mirrors piframe-calendar:
    transparent root, floating 40px PillBar & glass SegmentedControl header,
    translucent glass panes, inset sheet dialogs/popovers, quiet ghost controls,
    and reusable settings tab classes. Zero hardcoded hex color literals. */
@@ -245,6 +245,13 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.mail-sync-trigger .pf-btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
 }
 
 .mail-banner-strip {

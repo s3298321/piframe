@@ -5,34 +5,40 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { newDraftRef } from '../src/core/course-document'
 import { deleteElement } from '../src/core/course-editor'
 import { CreatorService } from '../src/main/creator-service'
-import { courseDocumentPath, courseExerciseDir, courseProgressPath } from '../src/main/paths'
+import {
+  courseDocumentPath,
+  courseExerciseDir,
+  coursePackageDir,
+  courseProgressPath,
+  vizBridgeFilePath
+} from '../src/main/paths'
 
 const SPEC_DIR = path.resolve(import.meta.dirname, '..', 'resources', 'spec')
 
 describe('piframe-opencourse-creator backend service', () => {
-  let vaultDir: string
+  let projectDir: string
   let service: CreatorService
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-creator-backend-'))
-    service = new CreatorService(vaultDir, SPEC_DIR)
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-creator-backend-'))
+    service = new CreatorService(projectDir, SPEC_DIR)
   })
 
   afterEach(() => {
     service.dispose()
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('creates, edits, validates, saves to shared OpenCourse storage with source=created, and excludes imported courses', async () => {
-    // Instantiating CreatorService on a clean vault must NOT eagerly create .piframe/ or viz-bridge.js
-    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
-    expect(existsSync(path.join(vaultDir, '.pi'))).toBe(false)
+    // Instantiating CreatorService on a clean project must NOT eagerly create .piframe/ or viz-bridge.js
+    expect(existsSync(path.join(projectDir, '.piframe'))).toBe(false)
+    expect(existsSync(path.join(projectDir, '.pi'))).toBe(false)
 
     // Seed an imported course in the shared courses folder — Creator must NOT list it.
     const importedId = '11111111-1111-4111-8111-111111111111'
-    mkdirSync(path.dirname(courseDocumentPath(vaultDir, importedId)), { recursive: true })
+    mkdirSync(path.dirname(courseDocumentPath(projectDir, importedId)), { recursive: true })
     writeFileSync(
-      courseDocumentPath(vaultDir, importedId),
+      courseDocumentPath(projectDir, importedId),
       JSON.stringify({
         version: 1,
         courseId: importedId,
@@ -55,7 +61,7 @@ describe('piframe-opencourse-creator backend service', () => {
     const notifyCoursesChanged = vi.fn()
     const prepareCourseMutation = vi.fn(async () => {})
     ;(globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE__ = {
-      vaultPath: vaultDir,
+      projectPath: projectDir,
       notifyCoursesChanged,
       prepareCourseMutation
     }
@@ -117,8 +123,8 @@ describe('piframe-opencourse-creator backend service', () => {
       expect(prepareCourseMutation).toHaveBeenCalledWith(courseId)
       expect(notifyCoursesChanged).toHaveBeenCalled()
 
-      // Saved directly in <vault>/.pi/piframe-extension-data/piframe-opencourse/courses/<courseId>/document.json
-      const savedDoc = JSON.parse(readFileSync(courseDocumentPath(vaultDir, courseId), 'utf8'))
+      // Saved directly in <project>/.pi/piframe-extension-data/piframe-opencourse/courses/<courseId>/document.json
+      const savedDoc = JSON.parse(readFileSync(courseDocumentPath(projectDir, courseId), 'utf8'))
       expect(savedDoc.source).toBe('created')
       expect(savedDoc.manifest.version).toBe('0.2.0')
       expect(savedDoc.manifest.schema_version).toBe('1.9')
@@ -130,7 +136,7 @@ describe('piframe-opencourse-creator backend service', () => {
       expect(list[0]!.source).toBe('created')
 
       // Export portable ZIP
-      const zipPath = path.join(vaultDir, 'linear-algebra.zip')
+      const zipPath = path.join(projectDir, 'linear-algebra.zip')
       const exported = await service.exportCourseZip(courseId, zipPath)
       expect(exported.saved).toBe(zipPath)
       expect(existsSync(zipPath)).toBe(true)
@@ -138,7 +144,7 @@ describe('piframe-opencourse-creator backend service', () => {
       // Deleting a lesson with learner progress requires confirmation and reconciles progress
       const savedLessonId = savedDoc.manifest.modules[0].lessons[0].nodeId as string
       writeFileSync(
-        courseProgressPath(vaultDir, courseId),
+        courseProgressPath(projectDir, courseId),
         JSON.stringify({
           courseId,
           completedLessons: [savedLessonId],
@@ -176,14 +182,14 @@ describe('piframe-opencourse-creator backend service', () => {
       )
       expect(confirmed.status).toBe('ok')
       const reconciledProgress = JSON.parse(
-        readFileSync(courseProgressPath(vaultDir, courseId), 'utf8')
+        readFileSync(courseProgressPath(projectDir, courseId), 'utf8')
       )
       expect(reconciledProgress.completedLessons).toEqual([])
 
       // Delete course
       await service.deleteCourse(courseId)
       expect(service.listCourses()).toEqual([])
-      expect(existsSync(courseDocumentPath(vaultDir, courseId))).toBe(false)
+      expect(existsSync(courseDocumentPath(projectDir, courseId))).toBe(false)
     } finally {
       delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE__
     }
@@ -198,9 +204,70 @@ describe('piframe-opencourse-creator backend service', () => {
     expect(bundle.attachment.entry).toContain('.svg')
 
     // Simulate crash: create a fresh service instance with no live sessions
-    const recovered = new CreatorService(vaultDir, SPEC_DIR)
-    expect(existsSync(courseExerciseDir(vaultDir, cid, 'x'))).toBe(false)
+    const recovered = new CreatorService(projectDir, SPEC_DIR)
+    expect(existsSync(courseExerciseDir(projectDir, cid, 'x'))).toBe(false)
     expect(recovered.listCourses()).toEqual([])
     recovered.dispose()
+  })
+
+  it('upgrades legacy piframe-asset://vault/ viz-bridge script tags when opening an existing created course', () => {
+    const courseId = '33333333-3333-4333-8333-333333333333'
+    const vizRel = 'assets/viz/legacy/index.html'
+    const vizPath = path.join(coursePackageDir(projectDir, courseId), vizRel)
+    mkdirSync(path.dirname(vizPath), { recursive: true })
+    writeFileSync(
+      vizPath,
+      '<!doctype html><html><body><p>Legacy Creator Viz</p><style data-opencourse-bridge>::highlight(oc-ask-quote) { background: rgba(160, 160, 168, 0.32); }</style><script data-opencourse-bridge src="piframe-asset://vault/.piframe/extension-data/piframe-opencourse/viz-bridge.js"></script></body></html>',
+      'utf8'
+    )
+    writeFileSync(
+      courseDocumentPath(projectDir, courseId),
+      JSON.stringify({
+        version: 1,
+        courseId,
+        revision: 1,
+        source: 'created',
+        importedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        manifest: {
+          schema_version: '1.9',
+          slug: 'legacy-created',
+          title: 'Legacy Created Course',
+          version: '1.0.0',
+          modules: [
+            {
+              slug: 'basics',
+              title: 'Basics',
+              lessons: [
+                {
+                  slug: 'l1',
+                  title: 'Lesson One',
+                  blocks: [
+                    { type: 'visualization', slug: 'v1', src: vizRel, title: 'Legacy Viz' }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    const opened = service.openEditSession(courseId)
+    expect(opened.document.courseId).toBe(courseId)
+
+    const upgraded = readFileSync(vizPath, 'utf8')
+    expect(upgraded).toContain(
+      'src="piframe-asset://project/.piframe/extension-data/piframe-opencourse/viz-bridge.js"'
+    )
+    expect(upgraded).not.toContain('piframe-asset://vault/')
+    expect(upgraded.match(/<script\b[^>]*\bdata-opencourse-bridge\b[^>]*>/gi)).toHaveLength(1)
+    expect(existsSync(vizBridgeFilePath(projectDir))).toBe(true)
+
+    service.getAuthoringCourse(courseId)
+    const secondRead = readFileSync(vizPath, 'utf8')
+    expect(secondRead).toBe(upgraded)
+    expect(secondRead.match(/<script\b[^>]*\bdata-opencourse-bridge\b[^>]*>/gi)).toHaveLength(1)
   })
 })

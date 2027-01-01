@@ -25,12 +25,12 @@
 
 ## What it is
 
-Most agent harnesses live in a thread-centric app, terminal, or code editor. piframe puts the same `@earendil-works/pi-coding-agent` SDK beside your actual files: notes, PDFs, spreadsheets, Word docs, notebooks, courses, and task boards.
+Most agent harnesses live in a thread-centric app, terminal, or code editor. piframe puts the same `@earendil-works/pi-coding-agent` SDK beside your actual files: notes, PDFs, spreadsheets, Word docs, notebooks, calendars, email, and courses.
 
-- **Built for knowledge work.** Work with Markdown notes, PDFs, Excel and Word files, Python notebooks, flashcards, and goal boards beside a Pi session, quoting any selected passage straight into chat with file context.
+- **Built for knowledge work.** Work with Markdown notes, PDFs, Excel and Word files, Python notebooks, calendars, email, and flashcards beside a Pi session, quoting any selected passage straight into chat with file context.
 - **Start empty, add what fits.** Core ships with zero built-in file viewers and zero bundled workflows. First-run onboarding recommends official extensions by work type, or install packages anytime from **Settings → Extensions** or `pi install`.
-- **Builds on your existing `pi` setup, never breaks it.** Reads `~/.pi/agent/` and `<vault>/.pi/` directly. Existing logins, models, built-in `mcp`/`codemode`, project trust, and JSONL sessions work on first launch, and you can jump between the app and `pi -c` anytime.
-- **Plain files on disk.** Folders stay ordinary folders with no database lock-in. Layout state in `.piframe/state.json` is written lazily and auto-gitignored, and sensitive folders can be encrypted locally off-limits to agents.
+- **Builds on your existing `pi` setup, never breaks it.** Reads `~/.pi/agent/` and `<project>/.pi/` directly. Existing logins, models, built-in `mcp`/`codemode`, project trust, and JSONL sessions work on first launch, and you can jump between the app and `pi -c` anytime.
+- **Plain files on disk.** Folders stay ordinary folders with no database lock-in. Layout state in `.piframe/state.json` is written lazily and auto-gitignored, and project trust gates project-level extensions and MCP servers.
 
 ## In practice
 
@@ -60,13 +60,13 @@ Most agent harnesses live in a thread-centric app, terminal, or code editor. pif
   <tr>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screens/organizer-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="site/src/assets/screens/organizer-light.png" />
-        <img src="site/src/assets/screens/organizer-dark.png" alt="piframe-organizer Kanban board linking tactical goals directly to vault files." />
+        <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screens/uc-science-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="site/src/assets/screens/uc-science-light.png" />
+        <img src="site/src/assets/screens/uc-science-dark.png" alt="piframe-pdf displaying a four-hour utility storage benchmark PDF paper beside a Pi side chat comparing cycle life and discount-rate sensitivity." />
       </picture>
       <br />
-      <strong>Planning &amp; goals</strong><br />
-      Track strategic goals, routines, and waiting items on a local file-backed Kanban board linked to your documents.
+      <strong>Papers &amp; research</strong><br />
+      Read PDFs, quote passages straight into Pi chat, and keep literature notes beside your models.
     </td>
     <td width="50%" valign="top">
       <picture>
@@ -89,9 +89,9 @@ Because core ships empty, each workflow assembles only the extensions it needs:
 | --- | --- | --- |
 | **Science & research** | Read and quote PDFs, run local Python notebooks, write manuscripts with KaTeX math and diagrams | `piframe-pdf`, `piframe-notebook`, `piframe-markdown`, `piframe-svg` |
 | **Data & financial analysis** | Edit `.xlsx` models with live formulas, cross-check figures in Python, draft `.docx` memos, query MCP sources | `piframe-office`, `piframe-notebook`, `piframe-text-editor`, `piframe-ask-questions` |
-| **Office & operations** | Draft Word proposals, track budgets, manage deliverables in Kanban, encrypt confidential folders | `piframe-office`, `piframe-markdown`, `piframe-organizer`, `piframe-private` |
+| **Office & operations** | Draft Word proposals, track budgets, coordinate schedules and email, export PDFs | `piframe-office`, `piframe-markdown`, `piframe-calendar`, `piframe-email` |
 | **Learning & exam prep** | Study local courses and lecture PDFs, turn notes into FSRS flashcards, author your own courses | `piframe-opencourse`, `piframe-opencourse-creator`, `piframe-pdf`, `piframe-markdown` |
-| **Personal productivity & writing** | Maintain Markdown notes with frontmatter and tasks, tie weekly routines to goals, encrypt personal journals | `piframe-markdown`, `piframe-organizer`, `piframe-private` |
+| **Personal productivity & writing** | Maintain Markdown notes with frontmatter and tasks, manage local calendars and email | `piframe-markdown`, `piframe-calendar`, `piframe-email` |
 | **Engineering & technical writing** | Edit source code, Markdown RFCs, and SVG diagrams beside Pi chat and an integrated login shell | `piframe-text-editor`, `piframe-markdown`, `piframe-svg` |
 
 Browse the full directory at [piframe.dev/extensions](https://piframe.dev/extensions) or install packages directly from the CLI:
@@ -115,10 +115,10 @@ Already using `pi`? Open piframe and your logins, models, MCP servers, extension
 
 ~/.piframe/                    # piframe-only global state (override: PIFRAME_HOME)
 ├── settings.json              # Bond/Panda theme, UI prefs
-├── recent-vaults.json         # recent folders
+├── recent-projects.json       # recent folders
 └── updates.json               # opt-in update check (off by default)
 
-<vault>/
+<project>/
 ├── .pi/                       # project Pi config (trust-gated)
 └── .piframe/
     ├── settings.json          # optional committable folder overrides
@@ -136,7 +136,7 @@ There is one extension ecosystem: standard Pi packages. To add desktop UI surfac
     "extensions": ["./index.ts"]
   },
   "piframe": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "topics": ["Writing", "Research", "Science", "Study", "Office", "Planning"],
     "fileHandlers": [
       { "id": "markdown", "label": "Markdown", "extensions": [".md"], "entry": "./dist/piframe/editor.mjs" }
@@ -161,11 +161,11 @@ Bring your own model keys in **Settings → Providers** or reuse your existing `
 
 ## Development
 
-Requires **Node.js 22.19 or later**.
+Requires **Node.js 24 or later**.
 
 ```bash
 npm install
-npm run dev        # Electron app with hot reload (isolated dev vault)
+npm run dev        # Electron app with hot reload (isolated dev project)
 npm run typecheck  # TypeScript checks (packages, main/preload, renderer)
 npm test           # Vitest suite
 npm run build      # Production build into out/

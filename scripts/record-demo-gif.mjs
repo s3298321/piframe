@@ -11,7 +11,7 @@
  * stdlib mock Gemini Live WebSocket server so capture requires no API keys or mic prompts
  * and modifies zero production source files.
  *
- * Usage (requires Node.js >= 22.19 and Python 3 with Pillow):
+ * Usage (requires Node.js >= 24 and Python 3 with Pillow):
  *   node scripts/record-demo-gif.mjs [--out site/src/assets/demo.gif] [--width 1120] [--keep-tmp]
  */
 
@@ -85,7 +85,7 @@ function findPython3() {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal deterministic ZIP / OOXML builders for demo vault fixtures
+// Minimal deterministic ZIP / OOXML builders for demo project fixtures
 // ---------------------------------------------------------------------------
 
 function buildZipBuffer(entries) {
@@ -607,7 +607,7 @@ async function startMockVoiceServer() {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal CDP Client over Node 22 native WebSocket (with event listeners)
+// Minimal CDP Client over Node native WebSocket (with event listeners)
 // ---------------------------------------------------------------------------
 
 class CdpClient {
@@ -714,18 +714,18 @@ function scaffoldDemoWorkspace(pythonPath) {
   const piframeHomeDir = path.join(demoRoot, 'piframe-home')
   const piAgentDir = path.join(demoRoot, 'pi-agent')
   const userDataDir = path.join(demoRoot, 'user-data')
-  const vaultDir = path.join(demoRoot, 'research-workspace')
+  const projectDir = path.join(demoRoot, 'research-workspace')
   const framesDir = path.join(demoRoot, 'frames')
 
   mkdirSync(piframeHomeDir, { recursive: true })
   mkdirSync(piAgentDir, { recursive: true })
   mkdirSync(userDataDir, { recursive: true })
   mkdirSync(framesDir, { recursive: true })
-  mkdirSync(path.join(vaultDir, 'analysis'), { recursive: true })
-  mkdirSync(path.join(vaultDir, 'notes'), { recursive: true })
-  mkdirSync(path.join(vaultDir, 'papers'), { recursive: true })
-  mkdirSync(path.join(vaultDir, 'reports'), { recursive: true })
-  mkdirSync(path.join(vaultDir, '.piframe', 'extension-settings'), { recursive: true })
+  mkdirSync(path.join(projectDir, 'analysis'), { recursive: true })
+  mkdirSync(path.join(projectDir, 'notes'), { recursive: true })
+  mkdirSync(path.join(projectDir, 'papers'), { recursive: true })
+  mkdirSync(path.join(projectDir, 'reports'), { recursive: true })
+  mkdirSync(path.join(projectDir, '.piframe', 'extension-settings'), { recursive: true })
 
   const wantedIds = new Set([
     'piframe-markdown',
@@ -751,7 +751,7 @@ function scaffoldDemoWorkspace(pythonPath) {
   chmodSync(authPath, 0o600)
 
   const trustStore = new ProjectTrustStore(piAgentDir)
-  trustStore.set(vaultDir, true)
+  trustStore.set(projectDir, true)
 
   writeFileSync(
     path.join(piframeHomeDir, 'settings.json'),
@@ -769,42 +769,42 @@ function scaffoldDemoWorkspace(pythonPath) {
     'utf8'
   )
   writeFileSync(
-    path.join(piframeHomeDir, 'recent-vaults.json'),
+    path.join(piframeHomeDir, 'recent-projects.json'),
     JSON.stringify(
-      [{ path: vaultDir, name: 'research-workspace', lastOpenedAt: 1766707200000 }],
+      [{ path: projectDir, name: 'research-workspace', lastOpenedAt: 1766707200000 }],
       null,
       2
     ) + '\n',
     'utf8'
   )
 
-  writeFileSync(path.join(vaultDir, 'notes', 'literature-review.md'), LITERATURE_REVIEW_MD, 'utf8')
+  writeFileSync(path.join(projectDir, 'notes', 'literature-review.md'), LITERATURE_REVIEW_MD, 'utf8')
   writeFileSync(
-    path.join(vaultDir, 'notes', 'weekly-sync.md'),
+    path.join(projectDir, 'notes', 'weekly-sync.md'),
     '# Weekly Sync\n\n- Review LCOS sensitivity before Friday committee packet.\n',
     'utf8'
   )
   writeFileSync(
-    path.join(vaultDir, 'analysis', 'cohort-telemetry.ipynb'),
+    path.join(projectDir, 'analysis', 'cohort-telemetry.ipynb'),
     createNotebookJson(),
     'utf8'
   )
   writeFileSync(
-    path.join(vaultDir, 'reports', 'q3-budget-model.xlsx'),
+    path.join(projectDir, 'reports', 'q3-budget-model.xlsx'),
     createResearchBudgetXlsx()
   )
   writeFileSync(
-    path.join(vaultDir, 'reports', 'committee-memo.docx'),
+    path.join(projectDir, 'reports', 'committee-memo.docx'),
     createPlaceholderDocx()
   )
   writeFileSync(
-    path.join(vaultDir, 'papers', 'storage-benchmark-2026.pdf'),
+    path.join(projectDir, 'papers', 'storage-benchmark-2026.pdf'),
     '%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n',
     'utf8'
   )
 
   writeFileSync(
-    path.join(vaultDir, '.piframe', 'extension-settings', 'piframe-notebook.json'),
+    path.join(projectDir, '.piframe', 'extension-settings', 'piframe-notebook.json'),
     JSON.stringify(
       {
         version: 1,
@@ -819,7 +819,7 @@ function scaffoldDemoWorkspace(pythonPath) {
   )
 
   writeFileSync(
-    path.join(vaultDir, '.piframe', 'state.json'),
+    path.join(projectDir, '.piframe', 'state.json'),
     JSON.stringify(
       {
         activeFilePath: 'notes/literature-review.md',
@@ -844,7 +844,7 @@ function scaffoldDemoWorkspace(pythonPath) {
   process.env.PI_CODING_AGENT_DIR = piAgentDir
   delete process.env.PI_CODING_AGENT_SESSION_DIR
   try {
-    const sm = SessionManager.create(vaultDir)
+    const sm = SessionManager.create(projectDir)
     const ts = 1766707200000
     sm.appendMessage({
       role: 'user',
@@ -927,7 +927,7 @@ await import(${JSON.stringify(outMainHref)})
 `
   writeFileSync(demoMainPath, demoMainCode, 'utf8')
 
-  return { demoRoot, piframeHomeDir, piAgentDir, userDataDir, vaultDir, framesDir, demoMainPath }
+  return { demoRoot, piframeHomeDir, piAgentDir, userDataDir, projectDir, framesDir, demoMainPath }
 }
 
 // ---------------------------------------------------------------------------
@@ -1326,13 +1326,13 @@ async function main() {
       }
     })
 
-    // 1. Open our isolated demo vault from the Welcome window.
+    // 1. Open our isolated demo project from the Welcome window.
     const welcomeTarget = await waitForPageTarget(cdpPort, () => true)
     welcomeCdp = new CdpClient(welcomeTarget.webSocketDebuggerUrl)
     await welcomeCdp.connect()
     await welcomeCdp.send('Runtime.enable')
     await waitForSelector(welcomeCdp, 'button')
-    await welcomeCdp.eval(`void window.piframe.vault.open(${JSON.stringify(demo.vaultDir)})`, {
+    await welcomeCdp.eval(`void window.piframe.project.open(${JSON.stringify(demo.projectDir)})`, {
       awaitPromise: false
     })
 

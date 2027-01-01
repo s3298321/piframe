@@ -256,7 +256,7 @@ export function CreatorApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Ele
             courseId={screen.courseId}
             initialSelected={screen.initialSelected}
             initialMode={screen.initialMode}
-            vaultPath={ctx.vaultPath}
+            projectPath={ctx.projectPath}
             appearance={theme.effectiveAppearance}
             client={client}
             topbarCenter={topbarCenter}
