@@ -619,6 +619,7 @@ export class CreatorService {
     if (document.error) throw new Error(document.error)
     if (document.manifest && this.manifestHasVisualizations(document.manifest)) {
       this.ensureVizBridge()
+      this.injectVizBridgesInDir(coursePackageDir(this.projectPath, courseId), document.manifest)
     }
     const baseAttachments = this.deriveAttachments(courseId, document)
     if (session) {

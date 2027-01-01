@@ -133,9 +133,7 @@ export class CourseService {
     return doc
   }
 
-  getFullCourse(courseId: string): Course | null {
-    const doc = this.loadDocument(courseId)
-    if (!doc) return null
+  private buildCourseFromDocument(courseId: string, doc: CourseDocument): Course {
     const pkgDir = coursePackageDir(this.projectPath, courseId)
     const nbExists = existsSync(courseNotebookDocPath(this.projectPath, courseId))
     const source = doc.source === 'created' ? 'created' : 'imported'
@@ -150,11 +148,19 @@ export class CourseService {
     )
   }
 
+  getFullCourse(courseId: string): Course | null {
+    const doc = this.loadDocument(courseId)
+    if (!doc) return null
+    return this.buildCourseFromDocument(courseId, doc)
+  }
+
   getCourseView(courseId: string): CourseView | null {
-    const course = this.getFullCourse(courseId)
-    if (!course) return null
+    const doc = this.loadDocument(courseId)
+    if (!doc) return null
+    const course = this.buildCourseFromDocument(courseId, doc)
     if (this.modulesHaveVisualizations(course.modules)) {
       this.ensureVizBridge()
+      this.injectVizBridgesInDir(coursePackageDir(this.projectPath, courseId), doc.manifest)
     }
     return toCourseView(course)
   }

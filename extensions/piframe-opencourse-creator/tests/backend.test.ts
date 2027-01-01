@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { newDraftRef } from '../src/core/course-document'
 import { deleteElement } from '../src/core/course-editor'
 import { CreatorService } from '../src/main/creator-service'
-import { courseDocumentPath, courseExerciseDir, courseProgressPath } from '../src/main/paths'
+import {
+  courseDocumentPath,
+  courseExerciseDir,
+  coursePackageDir,
+  courseProgressPath,
+  vizBridgeFilePath
+} from '../src/main/paths'
 
 const SPEC_DIR = path.resolve(import.meta.dirname, '..', 'resources', 'spec')
 
@@ -202,5 +208,66 @@ describe('piframe-opencourse-creator backend service', () => {
     expect(existsSync(courseExerciseDir(projectDir, cid, 'x'))).toBe(false)
     expect(recovered.listCourses()).toEqual([])
     recovered.dispose()
+  })
+
+  it('upgrades legacy piframe-asset://vault/ viz-bridge script tags when opening an existing created course', () => {
+    const courseId = '33333333-3333-4333-8333-333333333333'
+    const vizRel = 'assets/viz/legacy/index.html'
+    const vizPath = path.join(coursePackageDir(projectDir, courseId), vizRel)
+    mkdirSync(path.dirname(vizPath), { recursive: true })
+    writeFileSync(
+      vizPath,
+      '<!doctype html><html><body><p>Legacy Creator Viz</p><style data-opencourse-bridge>::highlight(oc-ask-quote) { background: rgba(160, 160, 168, 0.32); }</style><script data-opencourse-bridge src="piframe-asset://vault/.piframe/extension-data/piframe-opencourse/viz-bridge.js"></script></body></html>',
+      'utf8'
+    )
+    writeFileSync(
+      courseDocumentPath(projectDir, courseId),
+      JSON.stringify({
+        version: 1,
+        courseId,
+        revision: 1,
+        source: 'created',
+        importedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        manifest: {
+          schema_version: '1.9',
+          slug: 'legacy-created',
+          title: 'Legacy Created Course',
+          version: '1.0.0',
+          modules: [
+            {
+              slug: 'basics',
+              title: 'Basics',
+              lessons: [
+                {
+                  slug: 'l1',
+                  title: 'Lesson One',
+                  blocks: [
+                    { type: 'visualization', slug: 'v1', src: vizRel, title: 'Legacy Viz' }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    const opened = service.openEditSession(courseId)
+    expect(opened.document.courseId).toBe(courseId)
+
+    const upgraded = readFileSync(vizPath, 'utf8')
+    expect(upgraded).toContain(
+      'src="piframe-asset://project/.piframe/extension-data/piframe-opencourse/viz-bridge.js"'
+    )
+    expect(upgraded).not.toContain('piframe-asset://vault/')
+    expect(upgraded.match(/<script\b[^>]*\bdata-opencourse-bridge\b[^>]*>/gi)).toHaveLength(1)
+    expect(existsSync(vizBridgeFilePath(projectDir))).toBe(true)
+
+    service.getAuthoringCourse(courseId)
+    const secondRead = readFileSync(vizPath, 'utf8')
+    expect(secondRead).toBe(upgraded)
+    expect(secondRead.match(/<script\b[^>]*\bdata-opencourse-bridge\b[^>]*>/gi)).toHaveLength(1)
   })
 })
