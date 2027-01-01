@@ -27,6 +27,7 @@ import type {
   FileWriteResult,
   ProjectTreeNode
 } from '../../shared/types'
+import { applyGitignoreToTree } from './gitignore'
 import {
   getRealProjectRoot,
   isSymlinkEscapingProject,
@@ -689,7 +690,7 @@ function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): Pro
  */
 export function buildProjectTree(projectPath: string): ProjectTreeNode[] {
   const realRoot = getRealProjectRoot(projectPath)
-  return scanDirectory(realRoot, '', realRoot)
+  return applyGitignoreToTree(realRoot, scanDirectory(realRoot, '', realRoot))
 }
 
 /** Builds a single ProjectTreeNode for a file or folder at `relPath`. */

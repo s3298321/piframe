@@ -59,6 +59,7 @@ import {
   writeProjectBytes,
   writeProjectText
 } from './files'
+import { applyGitignoreToTree } from './gitignore'
 import {
   getRealProjectRoot,
   normalizeRelPath,
@@ -633,6 +634,9 @@ export class ProjectManager {
     const result = intercepted ?? writeProjectText(active.projectPath, normalized, content, expectedHash)
     if (result.status === 'ok') {
       this.lastSelfWriteMtimeMs.set(normalized, result.mtimeMs)
+      if (path.posix.basename(normalized) === '.gitignore') {
+        this.emitWatchEvent({ type: 'tree-changed' })
+      }
     }
     return result
   }
@@ -655,6 +659,9 @@ export class ProjectManager {
     const result = intercepted ?? writeProjectBytes(active.projectPath, normalized, bytes, expectedHash)
     if (result.status === 'ok') {
       this.lastSelfWriteMtimeMs.set(normalized, result.mtimeMs)
+      if (path.posix.basename(normalized) === '.gitignore') {
+        this.emitWatchEvent({ type: 'tree-changed' })
+      }
     }
     return result
   }
@@ -889,7 +896,10 @@ export class ProjectManager {
   private buildEffectiveTree(projectPath: string): ProjectTreeNode[] {
     const raw = buildProjectTree(projectPath)
     if (!this.fileLayer) return raw
-    const transformed = this.fileLayer.transformTree(projectPath, raw)
+    const transformed = applyGitignoreToTree(
+      projectPath,
+      this.fileLayer.transformTree(projectPath, raw)
+    )
     if (!this.fileLayer.getContextActions) return transformed
     const getActions = this.fileLayer.getContextActions
     const attachActions = (nodes: ProjectTreeNode[]): ProjectTreeNode[] =>

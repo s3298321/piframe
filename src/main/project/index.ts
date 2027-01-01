@@ -60,6 +60,11 @@ export {
   type ProjectFrameTrustRecord
 } from './frame-isolation'
 export {
+  applyGitignoreToTree,
+  parseGitignore,
+  type GitignoreRule
+} from './gitignore'
+export {
   ProjectManager,
   type FileTreeContextActionProvider,
   type ProjectManagerOptions

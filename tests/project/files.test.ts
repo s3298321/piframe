@@ -234,4 +234,40 @@ describe('project/files', () => {
     expect(() => copyProjectEntry(projectDir, 'src', 'src')).toThrow()
     expect(() => copyProjectEntry(projectDir, 'src', 'src/sub')).toThrow()
   })
+
+  it('annotates gitignored files, folders, and descendants from root and nested .gitignore without a .git directory', () => {
+    mkdirSync(path.join(projectDir, 'node_modules/pkg'), { recursive: true })
+    mkdirSync(path.join(projectDir, 'sub/cache'), { recursive: true })
+    writeFileSync(path.join(projectDir, '.gitignore'), 'node_modules/\n*.log\n', 'utf8')
+    writeFileSync(path.join(projectDir, 'node_modules/pkg/index.js'), 'export {}', 'utf8')
+    writeFileSync(path.join(projectDir, 'debug.log'), 'log', 'utf8')
+    writeFileSync(path.join(projectDir, 'notes.md'), '# Notes', 'utf8')
+    writeFileSync(path.join(projectDir, 'sub/.gitignore'), 'cache/\n!keep.log\n', 'utf8')
+    writeFileSync(path.join(projectDir, 'sub/cache/item.json'), '{}', 'utf8')
+    writeFileSync(path.join(projectDir, 'sub/keep.log'), 'keep', 'utf8')
+    writeFileSync(path.join(projectDir, 'sub/drop.log'), 'drop', 'utf8')
+
+    const tree = buildProjectTree(projectDir)
+    const find = (nodes: typeof tree, target: string): (typeof tree)[number] | undefined => {
+      for (const n of nodes) {
+        if (n.path === target) return n
+        if (n.children) {
+          const hit = find(n.children, target)
+          if (hit) return hit
+        }
+      }
+      return undefined
+    }
+
+    expect(find(tree, 'node_modules')?.ignored).toBe(true)
+    expect(find(tree, 'node_modules/pkg')?.ignored).toBe(true)
+    expect(find(tree, 'node_modules/pkg/index.js')?.ignored).toBe(true)
+    expect(find(tree, 'debug.log')?.ignored).toBe(true)
+    expect(find(tree, 'notes.md')?.ignored).toBeUndefined()
+    expect(find(tree, 'sub')?.ignored).toBeUndefined()
+    expect(find(tree, 'sub/cache')?.ignored).toBe(true)
+    expect(find(tree, 'sub/cache/item.json')?.ignored).toBe(true)
+    expect(find(tree, 'sub/keep.log')?.ignored).toBeUndefined()
+    expect(find(tree, 'sub/drop.log')?.ignored).toBe(true)
+  })
 })

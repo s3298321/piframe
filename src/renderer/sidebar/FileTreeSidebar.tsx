@@ -1251,9 +1251,9 @@ export default function FileTreeSidebar({
               />
             ) : (
               <div
-                className={`writing-tree-row folder${selectedFolder === node.path ? ' selected' : ''}${
-                  isMultiSelected ? ' multi-selected' : ''
-                }${hint ? ' drop-target' : ''}`}
+                className={`writing-tree-row folder${node.ignored ? ' ignored' : ''}${
+                  selectedFolder === node.path ? ' selected' : ''
+                }${isMultiSelected ? ' multi-selected' : ''}${hint ? ' drop-target' : ''}`}
                 data-tree-path={node.path}
                 data-selected={isMultiSelected ? 'true' : undefined}
                 style={{ paddingLeft: depth * 12 }}
@@ -1331,7 +1331,6 @@ export default function FileTreeSidebar({
 
       const isCurrent = activeFilePath === node.path
       const isMultiSelected = selectedSet.has(node.path)
-      const isMarkdown = node.extension.toLowerCase() === 'md' || node.extension.toLowerCase() === 'markdown'
 
       if (renaming?.path === node.path) {
         elements.push(
@@ -1350,7 +1349,7 @@ export default function FileTreeSidebar({
       elements.push(
         <div
           key={node.path}
-          className={`writing-tree-row file${isMarkdown ? ' page' : ' file-other'}${isCurrent ? ' current' : ''}${
+          className={`writing-tree-row file${node.ignored ? ' ignored' : ''}${isCurrent ? ' current' : ''}${
             isMultiSelected ? ' multi-selected' : ''
           }`}
           data-tree-path={node.path}
@@ -1581,7 +1580,7 @@ export default function FileTreeSidebar({
                 <Tooltip key={node.path} label={formatNodeRelativePath(project.path, node.path)}>
                   <button
                     type="button"
-                    className={`writing-search-row ${node.kind}`}
+                    className={`writing-search-row ${node.kind}${node.ignored ? ' ignored' : ''}`}
                     data-search-path={node.path}
                     disabled={busy}
                     onClick={() => handleSearchResultClick(node)}

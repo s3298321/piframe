@@ -465,6 +465,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.writing-search-row.ignored,
+.writing-search-row.ignored .writing-tree-icon,
+.writing-search-row.ignored .writing-tree-badge {
+  color: color-mix(in srgb, var(--muted) 60%, transparent);
+}
 .writing-search-empty {
   padding: 1.5rem 0.5rem;
   text-align: center;
@@ -512,8 +517,7 @@
   --tree-tint: color-mix(in srgb, var(--accent, var(--fg)) 23%, transparent);
 }
 .writing-tree-row.multi-selected .writing-tree-icon,
-.writing-tree-row.multi-selected .writing-tree-badge,
-.writing-tree-row.file-other.multi-selected .writing-tree-label-text {
+.writing-tree-row.multi-selected .writing-tree-badge {
   color: var(--fg);
 }
 
@@ -556,8 +560,19 @@
   flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.writing-tree-row.file-other .writing-tree-label-text { color: var(--muted); }
-.writing-tree-row.file-other.current .writing-tree-label-text { color: var(--fg); }
+.writing-tree-row.ignored .writing-tree-label-text,
+.writing-tree-row.ignored .writing-tree-icon,
+.writing-tree-row.ignored .writing-tree-badge {
+  color: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.writing-tree-row.ignored.current .writing-tree-label-text,
+.writing-tree-row.ignored.current .writing-tree-icon,
+.writing-tree-row.ignored.current .writing-tree-badge,
+.writing-tree-row.ignored.multi-selected .writing-tree-label-text,
+.writing-tree-row.ignored.multi-selected .writing-tree-icon,
+.writing-tree-row.ignored.multi-selected .writing-tree-badge {
+  color: var(--fg);
+}
 
 .context-dot {
   flex: none;
