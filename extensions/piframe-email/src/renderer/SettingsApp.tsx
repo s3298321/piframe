@@ -238,6 +238,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   // Add Account form state
   const [addServerName, setAddServerName] = useState('')
   const [addPreset, setAddPreset] = useState<McpEmailPresetSetting>('auto')
+  const [addDisplayName, setAddDisplayName] = useState('')
   const [addToolkit, setAddToolkit] = useState('')
   const [addConnectedAccountId, setAddConnectedAccountId] = useState('')
   const [addCustomTools, setAddCustomTools] = useState<CustomEmailMcpToolMapping>({})
@@ -245,11 +246,14 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const [probeResult, setProbeResult] = useState<EmailProbeResult | null>(null)
   const [addingAccountKey, setAddingAccountKey] = useState<string | null>(null)
 
-  // Per-account on-demand test state & removal confirmation
+  // Per-account on-demand test state, inline rename, & removal confirmation
   const [testingAccountId, setTestingAccountId] = useState<string | null>(null)
   const [accountProbeResults, setAccountProbeResults] = useState<Record<string, EmailProbeResult>>(
     {}
   )
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
+  const [editingAccountName, setEditingAccountName] = useState('')
+  const [renamingAccountId, setRenamingAccountId] = useState<string | null>(null)
   const [pendingRemoveAccount, setPendingRemoveAccount] = useState<EmailAccountView | null>(null)
 
   // Inheritable sync behavior settings
@@ -536,6 +540,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
       }
       syncAccountsRef.current = nextBindings
       setSyncAccounts(nextBindings)
+      setAddDisplayName('')
       await loadStaticRuntimeData()
     } catch (err: unknown) {
       if (createdId) {
@@ -558,8 +563,9 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     const serverName = probeResult?.serverName || addServerName.trim()
     const toolkit = tk.toolkit.trim().toLowerCase()
     const displayName =
+      addDisplayName.trim() ||
       tk.displayName?.trim() ||
-      (tk.email ? tk.email.trim() : `${humanizeSlug(toolkit)} (${serverName})`)
+      (tk.email ? tk.email.trim() : humanizeSlug(toolkit))
     const bindingPreset = resolveBindingPreset(addPreset, probeResult?.detectedPreset, true)
 
     await createAndBindAccount({
@@ -580,6 +586,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     const toolkit = addToolkit.trim().toLowerCase() || probeResult?.toolkit?.trim().toLowerCase()
     const email = probeResult?.profileEmail?.trim() ?? ''
     const name =
+      addDisplayName.trim() ||
       probeResult?.profileName?.trim() ||
       email ||
       (toolkit ? humanizeSlug(toolkit) : serverName)
@@ -598,6 +605,51 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
         : {}),
       ...(customMapping ? { customTools: customMapping } : {})
     })
+  }
+
+  const startRenameAccount = (account: EmailAccountView): void => {
+    if (!isProjectScopeActive) return
+    setEditingAccountId(account.id)
+    setEditingAccountName(account.name || '')
+    setErrorMsg(null)
+  }
+
+  const cancelRenameAccount = (): void => {
+    setEditingAccountId(null)
+    setEditingAccountName('')
+  }
+
+  const handleSaveRenameAccount = async (account: EmailAccountView): Promise<void> => {
+    if (!isProjectScopeActive || renamingAccountId !== null) return
+    const trimmed = editingAccountName.trim()
+    if (!trimmed) {
+      setErrorMsg('Account name cannot be empty.')
+      return
+    }
+    if (trimmed === account.name) {
+      cancelRenameAccount()
+      return
+    }
+    setRenamingAccountId(account.id)
+    setErrorMsg(null)
+    try {
+      const updated = await ctx.rpc.call<EmailAccountView>('email.updateAccount', {
+        id: account.id,
+        name: trimmed
+      })
+      if (mountedRef.current) {
+        setAccounts((prev) =>
+          prev.map((acc) => (acc.id === account.id ? { ...acc, name: updated?.name ?? trimmed } : acc))
+        )
+        cancelRenameAccount()
+      }
+    } catch (err: unknown) {
+      if (mountedRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : String(err))
+      }
+    } finally {
+      if (mountedRef.current) setRenamingAccountId(null)
+    }
   }
 
   const handleToggleAccountEnabled = async (
@@ -674,6 +726,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
       const nextBindings = syncAccountsRef.current.filter((b) => b.accountId !== target.id)
       syncAccountsRef.current = nextBindings
       setSyncAccounts(nextBindings)
+      setAddDisplayName('')
       await loadStaticRuntimeData()
     } catch (err: unknown) {
       if (mountedRef.current) {
@@ -804,7 +857,49 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                           aria-hidden="true"
                         />
                         <div className="mail-nav-text">
-                          <span className="mail-link-remote-name">{displayName}</span>
+                          {editingAccountId === account.id ? (
+                            <form
+                              className="mail-rename-row"
+                              onSubmit={(e) => {
+                                e.preventDefault()
+                                void handleSaveRenameAccount(account)
+                              }}
+                            >
+                              <Input
+                                aria-label="Rename connection"
+                                value={editingAccountName}
+                                disabled={renamingAccountId === account.id}
+                                autoFocus
+                                onChange={(e) => setEditingAccountName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') {
+                                    e.preventDefault()
+                                    cancelRenameAccount()
+                                  }
+                                }}
+                              />
+                              <Button
+                                type="submit"
+                                variant="primary"
+                                size="sm"
+                                disabled={
+                                  renamingAccountId === account.id || !editingAccountName.trim()
+                                }
+                              >
+                                {renamingAccountId === account.id ? 'Saving…' : 'Save'}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={renamingAccountId === account.id}
+                                onClick={cancelRenameAccount}
+                              >
+                                Cancel
+                              </Button>
+                            </form>
+                          ) : (
+                            <span className="mail-link-remote-name">{displayName}</span>
+                          )}
                           {account.email && (
                             <span className="mail-link-remote-id">{account.email}</span>
                           )}
@@ -863,6 +958,20 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                         onClick={() => void handleTestAccount(account)}
                       >
                         {testingAccountId === account.id ? 'Testing…' : 'Test'}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon="edit"
+                        disabled={
+                          !isProjectScopeActive ||
+                          isBindingBusy ||
+                          renamingAccountId === account.id
+                        }
+                        aria-label={`Rename ${displayName}`}
+                        onClick={() => startRenameAccount(account)}
+                      >
+                        Rename
                       </Button>
                       {authUrl && (
                         <a
@@ -931,6 +1040,16 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                 <option value="composio-tool-router">Composio Tool Router</option>
                 <option value="custom">Custom MCP</option>
               </Select>
+            </Field>
+
+            <Field label="Display name (optional)">
+              <Input
+                aria-label="Account name"
+                disabled={!isProjectScopeActive}
+                placeholder="e.g. Personal, Work"
+                value={addDisplayName}
+                onChange={(e) => setAddDisplayName(e.target.value)}
+              />
             </Field>
 
             <Field label="Toolkit slug (optional)">

@@ -1283,6 +1283,18 @@
   background: var(--sheet-surface);
 }
 
+.mail-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 340px;
+}
+
+.mail-rename-row .pf-input {
+  flex: 1;
+  min-width: 120px;
+}
+
 .mail-link-table {
   display: flex;
   flex-direction: column;
