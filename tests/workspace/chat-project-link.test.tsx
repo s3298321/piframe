@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_VAULT_SETTINGS, type VaultSettings, type VaultState, type VaultTreeNode } from '../../src/shared/types'
+import { DEFAULT_PROJECT_SETTINGS, type ProjectSettings, type ProjectState, type ProjectTreeNode } from '../../src/shared/types'
 import { App } from '../../src/renderer/App'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -14,7 +14,7 @@ async function flushReact(): Promise<void> {
   })
 }
 
-describe('Chat vault file links in App', () => {
+describe('Chat project file links in App', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -41,16 +41,16 @@ describe('Chat vault file links in App', () => {
     vi.unstubAllGlobals()
   })
 
-  it('auto-switches from another workspace to the main workspace only for files in the vault', async () => {
-    let settings: VaultSettings = {
-      ...DEFAULT_VAULT_SETTINGS,
+  it('auto-switches from another workspace to the main workspace only for files in the project', async () => {
+    let settings: ProjectSettings = {
+      ...DEFAULT_PROJECT_SETTINGS,
       chatOpen: true,
       activeWorkspaceId: 'mail',
       activeFilePath: 'notes.md',
       expandedFolders: []
     }
 
-    let currentTree: VaultTreeNode[] = [
+    let currentTree: ProjectTreeNode[] = [
       {
         path: 'docs',
         name: 'docs',
@@ -83,13 +83,13 @@ describe('Chat vault file links in App', () => {
       }
     ]
 
-    const vaultState: VaultState = {
-      vault: { path: '/Users/dev/vault', name: 'vault', lastOpenedAt: 1000 },
+    const projectState: ProjectState = {
+      project: { path: '/Users/dev/project', name: 'project', lastOpenedAt: 1000 },
       settings,
       tree: currentTree
     }
 
-    const updateSettings = vi.fn(async (patch: Partial<VaultSettings>) => {
+    const updateSettings = vi.fn(async (patch: Partial<ProjectSettings>) => {
       settings = { ...settings, ...patch }
       return settings
     })
@@ -112,8 +112,8 @@ describe('Chat vault file links in App', () => {
         windowReady: vi.fn(),
         openExternal
       },
-      vault: {
-        getState: vi.fn(async () => vaultState),
+      project: {
+        getState: vi.fn(async () => projectState),
         getRecent: vi.fn(async () => []),
         getTree,
         updateSettings,
@@ -286,7 +286,7 @@ describe('Chat vault file links in App', () => {
     expect(mailRibbonBtn().getAttribute('aria-pressed')).toBe('true')
     expect(updateSettings).not.toHaveBeenCalled()
 
-    // Clicking a file in the vault switches to the main Files workspace and opens it.
+    // Clicking a file in the project switches to the main Files workspace and opens it.
     await clickChatLink('BNP-Form.pdf')
     expect(filesRibbonBtn().getAttribute('aria-pressed')).toBe('true')
     expect(updateSettings).toHaveBeenCalledWith(
@@ -297,7 +297,7 @@ describe('Chat vault file links in App', () => {
       undefined
     )
 
-    // Switch back to Mail, then click a nested vault file -> expands parent folder and opens it.
+    // Switch back to Mail, then click a nested project file -> expands parent folder and opens it.
     await act(async () => {
       mailRibbonBtn().click()
     })

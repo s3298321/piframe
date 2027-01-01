@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { cleanupChatMediaStagingDir, PiAuthManager, PiSdkService } from '../../src/main/pi'
-import { peekChatMediaStagingDir, VaultManager } from '../../src/main/vault'
+import { peekChatMediaStagingDir, ProjectManager } from '../../src/main/project'
 import type { PiStreamEvent } from '../../src/shared/types'
 
 const TINY_PNG = Buffer.from([
@@ -16,11 +16,11 @@ const TINY_PNG = Buffer.from([
 
 describe('PiSdkService general file attachments & cleanup lifecycle', () => {
   let tmpDir: string
-  let vaultDir: string
+  let projectDir: string
   let externalDir: string
   let agentDir: string
   let piframeHomeDir: string
-  let vaultManager: VaultManager
+  let projectManager: ProjectManager
   let authManager: PiAuthManager
   let extensionManager: PiframeExtensionManager
   let piService: PiSdkService
@@ -28,19 +28,19 @@ describe('PiSdkService general file attachments & cleanup lifecycle', () => {
   beforeEach(() => {
     cleanupChatMediaStagingDir()
     tmpDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-file-att-svc-'))
-    vaultDir = path.join(tmpDir, 'vault')
+    projectDir = path.join(tmpDir, 'project')
     externalDir = path.join(tmpDir, 'external')
     agentDir = path.join(tmpDir, 'agent')
     piframeHomeDir = path.join(tmpDir, 'piframe-home')
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     mkdirSync(externalDir, { recursive: true })
 
-    vaultManager = new VaultManager({ piframeHomeDir })
-    vaultManager.open(vaultDir)
+    projectManager = new ProjectManager({ piframeHomeDir })
+    projectManager.open(projectDir)
 
     authManager = new PiAuthManager({ agentDir })
     extensionManager = new PiframeExtensionManager()
-    piService = new PiSdkService(vaultManager, {
+    piService = new PiSdkService(projectManager, {
       authManager,
       extensionManager,
       agentDir,
@@ -53,7 +53,7 @@ describe('PiSdkService general file attachments & cleanup lifecycle', () => {
     await piService.dispose()
     await extensionManager.dispose()
     await authManager.dispose()
-    vaultManager.close()
+    projectManager.close()
     cleanupChatMediaStagingDir()
     rmSync(tmpDir, { recursive: true, force: true })
   })
@@ -81,8 +81,8 @@ describe('PiSdkService general file attachments & cleanup lifecycle', () => {
     ).sessions.get(sessionId)!
   }
 
-  it('commits mixed image + external file + vault file on send, cleans drafts on preflight, and preserves committed files', async () => {
-    writeFileSync(path.join(vaultDir, 'readme.md'), '# Vault Readme\n')
+  it('commits mixed image + external file + project file on send, cleans drafts on preflight, and preserves committed files', async () => {
+    writeFileSync(path.join(projectDir, 'readme.md'), '# Project Readme\n')
     const extCsv = path.join(externalDir, 'notes.csv')
     writeFileSync(extCsv, 'col1,col2\n1,2\n')
 
@@ -106,11 +106,11 @@ describe('PiSdkService general file attachments & cleanup lifecycle', () => {
       { name: 'shot.png', mimeType: 'image/png', bytes: TINY_PNG }
     ])
     const stagedExt = await piService.stageChatMedia([{ name: 'notes.csv', sourcePath: extCsv }])
-    const stagedVault = await piService.stageVaultChatMedia('readme.md')
+    const stagedProject = await piService.stageProjectChatMedia('readme.md')
 
     const imgAtt = stagedImg.attachments[0]!
     const extAtt = stagedExt.attachments[0]!
-    const vaultAtt = stagedVault.attachments[0]!
+    const projectAtt = stagedProject.attachments[0]!
 
     const stagingDir = peekChatMediaStagingDir()!
     const draftExtDir = path.join(stagingDir, 'files', extAtt.id)
@@ -119,7 +119,7 @@ describe('PiSdkService general file attachments & cleanup lifecycle', () => {
     await piService.sendMessage(session.id, 'Please inspect all three.', undefined, [
       imgAtt,
       extAtt,
-      vaultAtt
+      projectAtt
     ])
 
     expect(promptSpy).toHaveBeenCalledTimes(1)
@@ -135,7 +135,7 @@ describe('PiSdkService general file attachments & cleanup lifecycle', () => {
       'notes.csv'
     )
     expect(composed).toBe(
-      `[Attached files]\n- [attached] ${expectedCommittedPath}\n- [vault] readme.md\n\nPlease inspect all three.`
+      `[Attached files]\n- [attached] ${expectedCommittedPath}\n- [project] readme.md\n\nPlease inspect all three.`
     )
 
     // Draft dir deleted on preflight; committed copy exists with intact contents
@@ -143,7 +143,7 @@ describe('PiSdkService general file attachments & cleanup lifecycle', () => {
     expect(existsSync(expectedCommittedPath)).toBe(true)
     expect(readFileSync(expectedCommittedPath, 'utf8')).toBe('col1,col2\n1,2\n')
 
-    // Stats reflect only copied external file (not vault file)
+    // Stats reflect only copied external file (not project file)
     expect(piService.getSessionAttachmentStats(session.id)).toEqual({
       fileCount: 1,
       totalBytes: 14,
@@ -274,10 +274,10 @@ describe('PiSdkService general file attachments & cleanup lifecycle', () => {
     }
   })
 
-  it('rejects OS-dropped protected vault backing files and refuses out-of-root reveal paths', async () => {
-    const protectedDiskFile = path.join(vaultDir, 'secret.pdf.enc')
+  it('rejects OS-dropped protected project backing files and refuses out-of-root reveal paths', async () => {
+    const protectedDiskFile = path.join(projectDir, 'secret.pdf.enc')
     writeFileSync(protectedDiskFile, 'ciphertext')
-    vaultManager.setFileLayer({
+    projectManager.setFileLayer({
       id: 'mock-layer',
       extensionId: 'mock-ext',
       label: 'Mock',

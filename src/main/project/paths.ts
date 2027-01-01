@@ -1,5 +1,5 @@
 /**
- * Strict vault path validation, canonicalization, symlink escape checks,
+ * Strict project path validation, canonicalization, symlink escape checks,
  * hidden system entry rules, and piframe-asset URL helpers.
  */
 
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 export const PIFRAME_ASSET_SCHEME = 'piframe-asset'
-export const PIFRAME_ASSET_HOST = 'vault'
+export const PIFRAME_ASSET_HOST = 'project'
 export const PIFRAME_CHAT_MEDIA_HOST = 'chat-media'
 export const PIFRAME_CHAT_MEDIA_TEMP_SUBDIR = 'piframe-chat-media'
 
@@ -49,14 +49,14 @@ export function resetChatMediaStagingDir(): void {
   processChatMediaStagingDir = null
 }
 
-export type VaultPathErrorCode = 'EINVAL' | 'EACCES' | 'ENOENT'
+export type ProjectPathErrorCode = 'EINVAL' | 'EACCES' | 'ENOENT'
 
-export class VaultPathError extends Error {
-  readonly code: VaultPathErrorCode
+export class ProjectPathError extends Error {
+  readonly code: ProjectPathErrorCode
 
-  constructor(code: VaultPathErrorCode, message: string) {
+  constructor(code: ProjectPathErrorCode, message: string) {
     super(message)
-    this.name = 'VaultPathError'
+    this.name = 'ProjectPathError'
     this.code = code
   }
 }
@@ -65,21 +65,21 @@ export interface NormalizeRelPathOptions {
   allowEmpty?: boolean
 }
 
-export interface ResolveVaultPathOptions {
+export interface ResolveProjectPathOptions {
   allowEmpty?: boolean
   mustExist?: boolean
 }
 
 /**
- * Validates and canonicalizes a vault-relative POSIX path.
+ * Validates and canonicalizes a project-relative POSIX path.
  * Rejects NUL bytes, absolute paths, Windows drive prefixes, and `..` traversal.
  */
 export function normalizeRelPath(rawPath: string, options?: NormalizeRelPathOptions): string {
   if (typeof rawPath !== 'string') {
-    throw new VaultPathError('EINVAL', 'Path must be a string.')
+    throw new ProjectPathError('EINVAL', 'Path must be a string.')
   }
   if (rawPath.includes('\0')) {
-    throw new VaultPathError('EINVAL', 'Path must not contain NUL bytes.')
+    throw new ProjectPathError('EINVAL', 'Path must not contain NUL bytes.')
   }
 
   const trimmed = rawPath.trim()
@@ -87,11 +87,11 @@ export function normalizeRelPath(rawPath: string, options?: NormalizeRelPathOpti
     if (options?.allowEmpty) {
       return ''
     }
-    throw new VaultPathError('EINVAL', 'Path must not be empty.')
+    throw new ProjectPathError('EINVAL', 'Path must not be empty.')
   }
 
   if (trimmed.startsWith('/') || trimmed.startsWith('\\') || /^[a-zA-Z]:/.test(trimmed)) {
-    throw new VaultPathError('EINVAL', `Absolute paths are not allowed: ${rawPath}`)
+    throw new ProjectPathError('EINVAL', `Absolute paths are not allowed: ${rawPath}`)
   }
 
   const posixRaw = trimmed.replaceAll('\\', '/')
@@ -103,14 +103,14 @@ export function normalizeRelPath(rawPath: string, options?: NormalizeRelPathOpti
       continue
     }
     if (segment === '..') {
-      throw new VaultPathError('EINVAL', `Path traversal is not allowed: ${rawPath}`)
+      throw new ProjectPathError('EINVAL', `Path traversal is not allowed: ${rawPath}`)
     }
     segments.push(segment)
   }
 
   const normalized = segments.join('/')
   if (normalized.length === 0 && !options?.allowEmpty) {
-    throw new VaultPathError('EINVAL', `Path must not resolve to empty: ${rawPath}`)
+    throw new ProjectPathError('EINVAL', `Path must not resolve to empty: ${rawPath}`)
   }
 
   return normalized
@@ -121,18 +121,18 @@ export function normalizeRelPath(rawPath: string, options?: NormalizeRelPathOpti
  */
 export function validateEntryName(name: string): string {
   if (typeof name !== 'string') {
-    throw new VaultPathError('EINVAL', 'Name must be a string.')
+    throw new ProjectPathError('EINVAL', 'Name must be a string.')
   }
   if (name.includes('\0')) {
-    throw new VaultPathError('EINVAL', 'Name must not contain NUL bytes.')
+    throw new ProjectPathError('EINVAL', 'Name must not contain NUL bytes.')
   }
 
   const trimmed = name.trim()
   if (trimmed.length === 0 || trimmed === '.' || trimmed === '..') {
-    throw new VaultPathError('EINVAL', `Invalid entry name: ${name}`)
+    throw new ProjectPathError('EINVAL', `Invalid entry name: ${name}`)
   }
   if (trimmed.includes('/') || trimmed.includes('\\')) {
-    throw new VaultPathError('EINVAL', `Entry name must not contain path separators: ${name}`)
+    throw new ProjectPathError('EINVAL', `Entry name must not contain path separators: ${name}`)
   }
   return trimmed
 }
@@ -146,9 +146,9 @@ export function isPathInsideRoot(realRoot: string, candidate: string): boolean {
   return !relative.startsWith('..') && !path.isAbsolute(relative)
 }
 
-/** Resolves the canonical filesystem path of the vault root (resolving OS symlinks such as /var -> /private/var). */
-export function getRealVaultRoot(vaultPath: string): string {
-  return realpathSync(vaultPath)
+/** Resolves the canonical filesystem path of the project root (resolving OS symlinks such as /var -> /private/var). */
+export function getRealProjectRoot(projectPath: string): string {
+  return realpathSync(projectPath)
 }
 
 function getNodeErrorCode(err: unknown): string | undefined {
@@ -160,21 +160,21 @@ function getNodeErrorCode(err: unknown): string | undefined {
 }
 
 /**
- * Resolves a vault-relative path to a canonical absolute path inside `vaultPath`,
+ * Resolves a project-relative path to a canonical absolute path inside `projectPath`,
  * enforcing lexical containment and `fs.realpathSync` symlink checks.
  */
-export function resolveVaultPath(
-  vaultPath: string,
+export function resolveProjectPath(
+  projectPath: string,
   relPath: string,
-  options?: ResolveVaultPathOptions
+  options?: ResolveProjectPathOptions
 ): string {
   const normalized = normalizeRelPath(relPath, { allowEmpty: options?.allowEmpty })
 
-  const realRoot = getRealVaultRoot(vaultPath)
+  const realRoot = getRealProjectRoot(projectPath)
   const candidate = normalized.length > 0 ? path.resolve(realRoot, normalized) : realRoot
 
   if (!isPathInsideRoot(realRoot, candidate)) {
-    throw new VaultPathError('EACCES', `Path escapes vault root: ${relPath}`)
+    throw new ProjectPathError('EACCES', `Path escapes project root: ${relPath}`)
   }
 
   let existsOnDisk = false
@@ -192,29 +192,29 @@ export function resolveVaultPath(
     try {
       realCandidate = realpathSync(candidate)
     } catch {
-      throw new VaultPathError('EACCES', `Unresolvable or broken symlink: ${relPath}`)
+      throw new ProjectPathError('EACCES', `Unresolvable or broken symlink: ${relPath}`)
     }
     if (!isPathInsideRoot(realRoot, realCandidate)) {
-      throw new VaultPathError('EACCES', `Symlink escapes vault root: ${relPath}`)
+      throw new ProjectPathError('EACCES', `Symlink escapes project root: ${relPath}`)
     }
     return candidate
   }
 
   if (options?.mustExist) {
-    throw new VaultPathError('ENOENT', `Path does not exist in vault: ${relPath}`)
+    throw new ProjectPathError('ENOENT', `Path does not exist in project: ${relPath}`)
   }
 
-  // Verify the nearest existing ancestor does not symlink outside the vault.
+  // Verify the nearest existing ancestor does not symlink outside the project.
   let ancestor = path.dirname(candidate)
   while (isPathInsideRoot(realRoot, ancestor)) {
     try {
       const realAncestor = realpathSync(ancestor)
       if (!isPathInsideRoot(realRoot, realAncestor)) {
-        throw new VaultPathError('EACCES', `Ancestor symlink escapes vault root: ${relPath}`)
+        throw new ProjectPathError('EACCES', `Ancestor symlink escapes project root: ${relPath}`)
       }
       break
     } catch (err: unknown) {
-      if (err instanceof VaultPathError) {
+      if (err instanceof ProjectPathError) {
         throw err
       }
       if (getNodeErrorCode(err) !== 'ENOENT') {
@@ -235,34 +235,34 @@ export function resolveVaultPath(
 }
 
 /**
- * Returns true if `absPath` is a symlink that is broken or resolves outside `realVaultRoot`.
+ * Returns true if `absPath` is a symlink that is broken or resolves outside `realProjectRoot`.
  */
-export function isSymlinkEscapingVault(realVaultRoot: string, absPath: string): boolean {
+export function isSymlinkEscapingProject(realProjectRoot: string, absPath: string): boolean {
   try {
     const stat = lstatSync(absPath)
     if (!stat.isSymbolicLink()) {
       return false
     }
     const realTarget = realpathSync(absPath)
-    return !isPathInsideRoot(realVaultRoot, realTarget)
+    return !isPathInsideRoot(realProjectRoot, realTarget)
   } catch {
     return true
   }
 }
 
-/** Converts an absolute path inside `realVaultRoot` to a vault-relative POSIX path, or null if outside. */
-export function toVaultRelPath(realVaultRoot: string, absPath: string): string | null {
-  if (!isPathInsideRoot(realVaultRoot, absPath)) {
+/** Converts an absolute path inside `realProjectRoot` to a project-relative POSIX path, or null if outside. */
+export function toProjectRelPath(realProjectRoot: string, absPath: string): string | null {
+  if (!isPathInsideRoot(realProjectRoot, absPath)) {
     return null
   }
-  const rel = path.relative(realVaultRoot, absPath)
+  const rel = path.relative(realProjectRoot, absPath)
   if (rel === '') {
     return ''
   }
   return rel.split(path.sep).join('/')
 }
 
-/** Builds a `piframe-asset://vault/...` URL for a vault-relative POSIX path. */
+/** Builds a `piframe-asset://project/...` URL for a project-relative POSIX path. */
 export function toAssetUrl(relPath: string): string {
   const normalized = normalizeRelPath(relPath)
   const encoded = normalized
@@ -280,7 +280,7 @@ export function isValidChatMediaFileName(fileName: string): boolean {
 /** Builds a `piframe-asset://chat-media/<fileName>` URL for a staged chat attachment. */
 export function toChatMediaUrl(fileName: string): string {
   if (!isValidChatMediaFileName(fileName)) {
-    throw new VaultPathError('EINVAL', `Invalid chat media filename: ${fileName}`)
+    throw new ProjectPathError('EINVAL', `Invalid chat media filename: ${fileName}`)
   }
   return `${PIFRAME_ASSET_SCHEME}://${PIFRAME_CHAT_MEDIA_HOST}/${encodeURIComponent(fileName)}`
 }
@@ -336,7 +336,7 @@ export function fromChatMediaUrl(rawUrl: string): string | null {
 }
 
 /**
- * Parses a `piframe-asset://vault/...` URL back to a validated vault-relative POSIX path.
+ * Parses a `piframe-asset://project/...` URL back to a validated project-relative POSIX path.
  * Returns null if malformed, wrong scheme/host, or containing path traversal.
  */
 export function fromAssetUrl(rawUrl: string): string | null {

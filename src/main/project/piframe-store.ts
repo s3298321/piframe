@@ -1,17 +1,17 @@
 /**
- * Plain-JSON persistence for piframe global settings, recent folders, vault setting overrides,
- * and per-user vault UI state.
+ * Plain-JSON persistence for piframe global settings, recent folders, project setting overrides,
+ * and per-user project UI state.
  *
  * Storage layout:
  * - Global (`PIFRAME_HOME` env var, constructor override, or `~/.piframe/`):
  *   - `settings.json`       — global user preferences
- *   - `recent-vaults.json`  — recently opened folders
- * - Vault (`<vault>/.piframe/`):
- *   - `settings.json`       — partial vault overrides only (committable to git)
+ *   - `recent-projects.json`  — recently opened folders
+ * - Project (`<project>/.piframe/`):
+ *   - `settings.json`       — partial project overrides only (committable to git)
  *   - `state.json`          — per-user UI state, navigation history, unread session ids
  *   - `.gitignore`          — created once with `state.json\n`, never overwritten if edited
  *
- * Settings layering: defaults ← `~/.piframe/settings.json` ← `<vault>/.piframe/settings.json`.
+ * Settings layering: defaults ← `~/.piframe/settings.json` ← `<project>/.piframe/settings.json`.
  */
 
 import { randomBytes } from 'node:crypto'
@@ -27,7 +27,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import {
   DEFAULT_THREAD_TITLE_GENERATION_SETTINGS,
-  DEFAULT_VAULT_SETTINGS,
+  DEFAULT_PROJECT_SETTINGS,
   type NavigationEntry,
   type PiframeSettingKey,
   type PiframeSettingsScope,
@@ -37,20 +37,21 @@ import {
   PROVIDER_SETTING_KEYS,
   type ThemeId,
   type ThreadTitleGenerationSettings,
-  type VaultSettings
+  type ProjectSettings
 } from '../../shared/types'
 import { normalizeRelPath } from './paths'
 
 const MAX_NAVIGATION_HISTORY = 200
 export const PIFRAME_HOME_ENV = 'PIFRAME_HOME'
-export const PIFRAME_VAULT_DIR = '.piframe'
+export const PIFRAME_PROJECT_DIR = '.piframe'
 export const PIFRAME_GLOBAL_DIR_NAME = '.piframe'
 const GLOBAL_SETTINGS_FILENAME = 'settings.json'
-const RECENT_VAULTS_FILENAME = 'recent-vaults.json'
-const VAULT_SETTINGS_FILENAME = 'settings.json'
-const VAULT_STATE_FILENAME = 'state.json'
-const VAULT_GITIGNORE_FILENAME = '.gitignore'
-const DEFAULT_VAULT_GITIGNORE = 'state.json\n'
+const RECENT_PROJECTS_FILENAME = 'recent-projects.json'
+const LEGACY_RECENT_FILENAME = 'recent-vaults.json'
+const PROJECT_SETTINGS_FILENAME = 'settings.json'
+const PROJECT_STATE_FILENAME = 'state.json'
+const PROJECT_GITIGNORE_FILENAME = '.gitignore'
+const DEFAULT_PROJECT_GITIGNORE = 'state.json\n'
 
 const VALID_THEMES = new Set<ThemeId>(['bond', 'panda', 'system'])
 const VALID_THINKING_LEVELS = new Set<PiThinkingLevel>([
@@ -63,7 +64,7 @@ const VALID_THINKING_LEVELS = new Set<PiThinkingLevel>([
   'max'
 ])
 
-export type GlobalPiframeSettings = Pick<VaultSettings, PiframeSettingKey>
+export type GlobalPiframeSettings = Pick<ProjectSettings, PiframeSettingKey>
 
 export interface WorkspaceUiState {
   activeFilePath: string | null
@@ -112,56 +113,63 @@ export function getGlobalSettingsPath(piframeHomeDir?: string): string {
   return path.join(resolvePiframeHomeDir(piframeHomeDir), GLOBAL_SETTINGS_FILENAME)
 }
 
-export function getRecentVaultsPath(piframeHomeDir?: string): string {
-  return path.join(resolvePiframeHomeDir(piframeHomeDir), RECENT_VAULTS_FILENAME)
+export function getRecentProjectsPath(piframeHomeDir?: string): string {
+  return path.join(resolvePiframeHomeDir(piframeHomeDir), RECENT_PROJECTS_FILENAME)
 }
 
-export function getVaultPiframeDir(vaultPath: string): string {
-  return path.join(vaultPath, PIFRAME_VAULT_DIR)
+export function resolveRecentProjectsReadPath(piframeHomeDir?: string): string | null {
+  const current = getRecentProjectsPath(piframeHomeDir)
+  if (existsSync(current)) return current
+  const legacy = path.join(resolvePiframeHomeDir(piframeHomeDir), LEGACY_RECENT_FILENAME)
+  return existsSync(legacy) ? legacy : null
 }
 
-export function getVaultSettingsPath(vaultPath: string): string {
-  return path.join(getVaultPiframeDir(vaultPath), VAULT_SETTINGS_FILENAME)
+export function getProjectPiframeDir(projectPath: string): string {
+  return path.join(projectPath, PIFRAME_PROJECT_DIR)
 }
 
-export function getVaultStatePath(vaultPath: string): string {
-  return path.join(getVaultPiframeDir(vaultPath), VAULT_STATE_FILENAME)
+export function getProjectSettingsPath(projectPath: string): string {
+  return path.join(getProjectPiframeDir(projectPath), PROJECT_SETTINGS_FILENAME)
 }
 
-export function getVaultGitignorePath(vaultPath: string): string {
-  return path.join(getVaultPiframeDir(vaultPath), VAULT_GITIGNORE_FILENAME)
+export function getProjectStatePath(projectPath: string): string {
+  return path.join(getProjectPiframeDir(projectPath), PROJECT_STATE_FILENAME)
+}
+
+export function getProjectGitignorePath(projectPath: string): string {
+  return path.join(getProjectPiframeDir(projectPath), PROJECT_GITIGNORE_FILENAME)
 }
 
 export function defaultGlobalSettings(): GlobalPiframeSettings {
   return {
-    theme: DEFAULT_VAULT_SETTINGS.theme,
-    textScale: DEFAULT_VAULT_SETTINGS.textScale,
-    showHiddenFiles: DEFAULT_VAULT_SETTINGS.showHiddenFiles,
+    theme: DEFAULT_PROJECT_SETTINGS.theme,
+    textScale: DEFAULT_PROJECT_SETTINGS.textScale,
+    showHiddenFiles: DEFAULT_PROJECT_SETTINGS.showHiddenFiles,
     hiddenRibbonWorkspaces: [],
     ribbonWorkspaceOrder: [],
     fileHandlerOverrides: {},
     threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS },
-    voiceProvider: DEFAULT_VAULT_SETTINGS.voiceProvider,
-    voiceModel: DEFAULT_VAULT_SETTINGS.voiceModel,
-    voiceId: DEFAULT_VAULT_SETTINGS.voiceId,
-    dictationProvider: DEFAULT_VAULT_SETTINGS.dictationProvider,
-    dictationModel: DEFAULT_VAULT_SETTINGS.dictationModel,
-    onboardingCompleted: DEFAULT_VAULT_SETTINGS.onboardingCompleted,
-    spellcheckEnabled: DEFAULT_VAULT_SETTINGS.spellcheckEnabled
+    voiceProvider: DEFAULT_PROJECT_SETTINGS.voiceProvider,
+    voiceModel: DEFAULT_PROJECT_SETTINGS.voiceModel,
+    voiceId: DEFAULT_PROJECT_SETTINGS.voiceId,
+    dictationProvider: DEFAULT_PROJECT_SETTINGS.dictationProvider,
+    dictationModel: DEFAULT_PROJECT_SETTINGS.dictationModel,
+    onboardingCompleted: DEFAULT_PROJECT_SETTINGS.onboardingCompleted,
+    spellcheckEnabled: DEFAULT_PROJECT_SETTINGS.spellcheckEnabled
   }
 }
 
 export function defaultWorkspaceUiState(): WorkspaceUiState {
   return {
-    activeFilePath: DEFAULT_VAULT_SETTINGS.activeFilePath,
-    activeWorkspaceId: DEFAULT_VAULT_SETTINGS.activeWorkspaceId,
+    activeFilePath: DEFAULT_PROJECT_SETTINGS.activeFilePath,
+    activeWorkspaceId: DEFAULT_PROJECT_SETTINGS.activeWorkspaceId,
     expandedFolders: [],
-    chatOpen: DEFAULT_VAULT_SETTINGS.chatOpen,
-    chatWidth: DEFAULT_VAULT_SETTINGS.chatWidth,
-    sessionsWidth: DEFAULT_VAULT_SETTINGS.sessionsWidth,
-    sidebarWidth: DEFAULT_VAULT_SETTINGS.sidebarWidth,
-    terminalOpen: DEFAULT_VAULT_SETTINGS.terminalOpen,
-    terminalHeight: DEFAULT_VAULT_SETTINGS.terminalHeight,
+    chatOpen: DEFAULT_PROJECT_SETTINGS.chatOpen,
+    chatWidth: DEFAULT_PROJECT_SETTINGS.chatWidth,
+    sessionsWidth: DEFAULT_PROJECT_SETTINGS.sessionsWidth,
+    sidebarWidth: DEFAULT_PROJECT_SETTINGS.sidebarWidth,
+    terminalOpen: DEFAULT_PROJECT_SETTINGS.terminalOpen,
+    terminalHeight: DEFAULT_PROJECT_SETTINGS.terminalHeight,
     navigationHistory: [],
     unreadSessionIds: []
   }
@@ -205,9 +213,9 @@ function cloneOverrides(src: Partial<GlobalPiframeSettings>): Partial<GlobalPifr
   return out
 }
 
-export function mergeVaultSettings(
+export function mergeProjectSettings(
   globalSettings: GlobalPiframeSettings,
-  vaultOverrides?: Partial<GlobalPiframeSettings> | null,
+  projectOverrides?: Partial<GlobalPiframeSettings> | null,
   workspaceState?: WorkspaceUiState | null,
   trusted = false
 ): ResolvedPiframeSettings {
@@ -215,18 +223,18 @@ export function mergeVaultSettings(
   const effectiveGlobal = cloneGlobalSettings(globalSettings)
   const overriddenKeys: PiframeSettingKey[] = []
 
-  if (vaultOverrides) {
+  if (projectOverrides) {
     for (const key of PIFRAME_SETTING_KEYS) {
       if (GLOBAL_ONLY_SETTING_KEYS.has(key)) continue
       if (!trusted && TRUST_REQUIRED.has(key)) continue
-      if (Object.prototype.hasOwnProperty.call(vaultOverrides, key) && vaultOverrides[key] !== undefined) {
+      if (Object.prototype.hasOwnProperty.call(projectOverrides, key) && projectOverrides[key] !== undefined) {
         overriddenKeys.push(key)
-        applyGlobalSetting(effectiveGlobal, key, vaultOverrides[key])
+        applyGlobalSetting(effectiveGlobal, key, projectOverrides[key])
       }
     }
   }
 
-  const settings: VaultSettings = {
+  const settings: ProjectSettings = {
     theme: effectiveGlobal.theme,
     textScale: effectiveGlobal.textScale,
     chatOpen: ws.chatOpen,
@@ -361,7 +369,7 @@ function sanitizeUnreadSessionIds(raw: unknown): string[] {
   return [...seen]
 }
 
-/** Sanitizes a single global/vault setting value; returns `{ ok: true, value }` or `{ ok: false }`. */
+/** Sanitizes a single global/project setting value; returns `{ ok: true, value }` or `{ ok: false }`. */
 function sanitizeGlobalSettingValue<K extends PiframeSettingKey>(
   key: K,
   value: unknown
@@ -507,13 +515,13 @@ function atomicWriteJson(filePath: string, payload: unknown): void {
   }
 }
 
-/** Ensures `<vault>/.piframe/` and its `.gitignore` exist without overwriting user edits. */
-export function ensureVaultPiframeDir(vaultPath: string): void {
-  const dir = getVaultPiframeDir(vaultPath)
+/** Ensures `<project>/.piframe/` and its `.gitignore` exist without overwriting user edits. */
+export function ensureProjectPiframeDir(projectPath: string): void {
+  const dir = getProjectPiframeDir(projectPath)
   mkdirSync(dir, { recursive: true })
-  const gitignorePath = getVaultGitignorePath(vaultPath)
+  const gitignorePath = getProjectGitignorePath(projectPath)
   if (!existsSync(gitignorePath)) {
-    atomicWriteRaw(gitignorePath, DEFAULT_VAULT_GITIGNORE)
+    atomicWriteRaw(gitignorePath, DEFAULT_PROJECT_GITIGNORE)
   }
 }
 
@@ -539,21 +547,21 @@ function atomicWriteRaw(filePath: string, content: string): void {
 
 export class PiframeStateStore {
   private readonly piframeHomeDir?: string
-  private trustedVault: string | null = null
+  private trustedProject: string | null = null
   private readonly warnings = new Map<string, string>()
   private globalCache: GlobalPiframeSettings | null = null
-  private cachedVaultPath: string | null = null
-  private vaultOverridesCache: Partial<GlobalPiframeSettings> | null = null
-  private vaultStateCache: WorkspaceUiState | null = null
+  private cachedProjectPath: string | null = null
+  private projectOverridesCache: Partial<GlobalPiframeSettings> | null = null
+  private projectStateCache: WorkspaceUiState | null = null
 
   constructor(piframeHomeDir?: string) {
     this.piframeHomeDir = piframeHomeDir
   }
 
-  setProjectTrusted(vaultPath: string, trusted: boolean): boolean {
-    const next = trusted ? vaultPath : null
-    if (this.trustedVault === next) return false
-    this.trustedVault = next
+  setProjectTrusted(projectPath: string, trusted: boolean): boolean {
+    const next = trusted ? projectPath : null
+    if (this.trustedProject === next) return false
+    this.trustedProject = next
     return true
   }
 
@@ -576,12 +584,12 @@ export class PiframeStateStore {
     if (warning) throw new Error(warning)
   }
 
-  private resolved(vaultPath: string | null, global: GlobalPiframeSettings,
+  private resolved(projectPath: string | null, global: GlobalPiframeSettings,
     overrides: Partial<GlobalPiframeSettings> | null, state: WorkspaceUiState | null
   ): ResolvedPiframeSettings {
-    const result = mergeVaultSettings(global, overrides, state, !!vaultPath && this.trustedVault === vaultPath)
+    const result = mergeProjectSettings(global, overrides, state, !!projectPath && this.trustedProject === projectPath)
     const paths = [getGlobalSettingsPath(this.piframeHomeDir)]
-    if (vaultPath) paths.push(getVaultSettingsPath(vaultPath), getVaultStatePath(vaultPath))
+    if (projectPath) paths.push(getProjectSettingsPath(projectPath), getProjectStatePath(projectPath))
     result.settingsWarnings = paths.flatMap(file => this.warnings.get(file) ?? [])
     return result
   }
@@ -590,11 +598,11 @@ export class PiframeStateStore {
     return resolvePiframeHomeDir(this.piframeHomeDir)
   }
 
-  invalidateVaultCache(vaultPath?: string): void {
-    if (!vaultPath || this.cachedVaultPath === vaultPath) {
-      this.cachedVaultPath = null
-      this.vaultOverridesCache = null
-      this.vaultStateCache = null
+  invalidateProjectCache(projectPath?: string): void {
+    if (!projectPath || this.cachedProjectPath === projectPath) {
+      this.cachedProjectPath = null
+      this.projectOverridesCache = null
+      this.projectStateCache = null
     }
   }
 
@@ -602,11 +610,11 @@ export class PiframeStateStore {
     this.globalCache = null
   }
 
-  private ensureVaultCacheScope(vaultPath: string): void {
-    if (this.cachedVaultPath !== vaultPath) {
-      this.cachedVaultPath = vaultPath
-      this.vaultOverridesCache = null
-      this.vaultStateCache = null
+  private ensureProjectCacheScope(projectPath: string): void {
+    if (this.cachedProjectPath !== projectPath) {
+      this.cachedProjectPath = projectPath
+      this.projectOverridesCache = null
+      this.projectStateCache = null
     }
   }
 
@@ -646,13 +654,13 @@ export class PiframeStateStore {
     return current
   }
 
-  getVaultOverrides(vaultPath: string): Partial<GlobalPiframeSettings> {
-    this.ensureVaultCacheScope(vaultPath)
-    if (this.vaultOverridesCache !== null && !this.warnings.has(getVaultSettingsPath(vaultPath))) {
-      return cloneOverrides(this.vaultOverridesCache)
+  getProjectOverrides(projectPath: string): Partial<GlobalPiframeSettings> {
+    this.ensureProjectCacheScope(projectPath)
+    if (this.projectOverridesCache !== null && !this.warnings.has(getProjectSettingsPath(projectPath))) {
+      return cloneOverrides(this.projectOverridesCache)
     }
     const result: Partial<GlobalPiframeSettings> = {}
-    const raw = this.readRecord(getVaultSettingsPath(vaultPath))
+    const raw = this.readRecord(getProjectSettingsPath(projectPath))
     if (raw) {
       for (const key of PIFRAME_SETTING_KEYS) {
         if (GLOBAL_ONLY_SETTING_KEYS.has(key)) continue
@@ -663,34 +671,34 @@ export class PiframeStateStore {
         }
       }
     }
-    this.vaultOverridesCache = cloneOverrides(result)
+    this.projectOverridesCache = cloneOverrides(result)
     return result
   }
 
-  private saveVaultOverrides(vaultPath: string, overrides: Partial<GlobalPiframeSettings>): void {
-    this.ensureVaultCacheScope(vaultPath)
-    this.checkWritable(getVaultSettingsPath(vaultPath))
+  private saveProjectOverrides(projectPath: string, overrides: Partial<GlobalPiframeSettings>): void {
+    this.ensureProjectCacheScope(projectPath)
+    this.checkWritable(getProjectSettingsPath(projectPath))
     const keys = Object.keys(overrides)
-    const filePath = getVaultSettingsPath(vaultPath)
+    const filePath = getProjectSettingsPath(projectPath)
     if (keys.length === 0) {
       if (existsSync(filePath)) {
         rmSync(filePath, { force: true })
       }
-      this.vaultOverridesCache = {}
+      this.projectOverridesCache = {}
       return
     }
-    ensureVaultPiframeDir(vaultPath)
+    ensureProjectPiframeDir(projectPath)
     atomicWriteJson(filePath, overrides)
-    this.vaultOverridesCache = cloneOverrides(overrides)
+    this.projectOverridesCache = cloneOverrides(overrides)
   }
 
-  getWorkspaceState(vaultPath: string): WorkspaceUiState {
-    this.ensureVaultCacheScope(vaultPath)
-    if (this.vaultStateCache !== null && !this.warnings.has(getVaultStatePath(vaultPath))) {
-      return cloneWorkspaceState(this.vaultStateCache)
+  getWorkspaceState(projectPath: string): WorkspaceUiState {
+    this.ensureProjectCacheScope(projectPath)
+    if (this.projectStateCache !== null && !this.warnings.has(getProjectStatePath(projectPath))) {
+      return cloneWorkspaceState(this.projectStateCache)
     }
     const result = defaultWorkspaceUiState()
-    const raw = this.readRecord(getVaultStatePath(vaultPath))
+    const raw = this.readRecord(getProjectStatePath(projectPath))
     if (raw) {
       for (const key of WORKSPACE_STATE_SETTING_KEYS) {
         if (Object.prototype.hasOwnProperty.call(raw, key)) {
@@ -700,35 +708,35 @@ export class PiframeStateStore {
       result.navigationHistory = sanitizeNavigationHistory(raw.navigationHistory)
       result.unreadSessionIds = sanitizeUnreadSessionIds(raw.unreadSessionIds)
     }
-    this.vaultStateCache = cloneWorkspaceState(result)
+    this.projectStateCache = cloneWorkspaceState(result)
     return result
   }
 
-  private saveWorkspaceState(vaultPath: string, state: WorkspaceUiState): void {
-    this.ensureVaultCacheScope(vaultPath)
-    ensureVaultPiframeDir(vaultPath)
+  private saveWorkspaceState(projectPath: string, state: WorkspaceUiState): void {
+    this.ensureProjectCacheScope(projectPath)
+    ensureProjectPiframeDir(projectPath)
     // A broken state file must not interrupt a running agent or get overwritten.
-    const file = getVaultStatePath(vaultPath)
+    const file = getProjectStatePath(projectPath)
     if (this.warnings.has(file)) return
     this.readRecord(file)
     if (this.warnings.has(file)) return
     atomicWriteJson(file, state)
-    this.vaultStateCache = cloneWorkspaceState(state)
+    this.projectStateCache = cloneWorkspaceState(state)
   }
 
-  getMergedSettings(vaultPath: string | null): ResolvedPiframeSettings {
+  getMergedSettings(projectPath: string | null): ResolvedPiframeSettings {
     const globalSettings = this.getGlobalSettings()
-    if (!vaultPath) {
-      return this.resolved(vaultPath, globalSettings, null, null)
+    if (!projectPath) {
+      return this.resolved(projectPath, globalSettings, null, null)
     }
-    const overrides = this.getVaultOverrides(vaultPath)
-    const workspaceState = this.getWorkspaceState(vaultPath)
-    return this.resolved(vaultPath, globalSettings, overrides, workspaceState)
+    const overrides = this.getProjectOverrides(projectPath)
+    const workspaceState = this.getWorkspaceState(projectPath)
+    return this.resolved(projectPath, globalSettings, overrides, workspaceState)
   }
 
   updateSettings(
-    vaultPath: string | null,
-    patch: Partial<VaultSettings>,
+    projectPath: string | null,
+    patch: Partial<ProjectSettings>,
     scope: PiframeSettingsScope = 'global'
   ): ResolvedPiframeSettings {
     const settingEntries: Array<[PiframeSettingKey, unknown]> = []
@@ -743,22 +751,22 @@ export class PiframeStateStore {
       }
     }
 
-    if (scope === 'vault' && settingEntries.length > 0 && !vaultPath) {
-      throw new Error('Cannot write vault-scoped settings when no vault is open.')
+    if (scope === 'project' && settingEntries.length > 0 && !projectPath) {
+      throw new Error('Cannot write project-scoped settings when no project is open.')
     }
-    if (hasWorkspaceState && !vaultPath) {
-      throw new Error('Cannot write vault UI state when no vault is open.')
+    if (hasWorkspaceState && !projectPath) {
+      throw new Error('Cannot write project UI state when no project is open.')
     }
 
-    if (scope === 'vault' && settingEntries.length) {
-      if (this.trustedVault !== vaultPath && settingEntries.some(([key]) => TRUST_REQUIRED.has(key))) {
+    if (scope === 'project' && settingEntries.length) {
+      if (this.trustedProject !== projectPath && settingEntries.some(([key]) => TRUST_REQUIRED.has(key))) {
         throw new Error('Trust this folder before changing its provider settings.')
       }
-      this.vaultOverridesCache = null
+      this.projectOverridesCache = null
     }
     let globalSettings = this.getGlobalSettings()
-    let overrides: Partial<GlobalPiframeSettings> | null = vaultPath
-      ? this.getVaultOverrides(vaultPath)
+    let overrides: Partial<GlobalPiframeSettings> | null = projectPath
+      ? this.getProjectOverrides(projectPath)
       : null
 
     if (settingEntries.length > 0) {
@@ -768,7 +776,7 @@ export class PiframeStateStore {
           ;(globalPatch as Record<string, unknown>)[key] = val
         }
         globalSettings = this.updateGlobalSettings(globalPatch)
-      } else if (vaultPath) {
+      } else if (projectPath) {
         const nextOverrides = cloneOverrides(overrides ?? {})
         let changed = false
         for (const [key, val] of settingEntries) {
@@ -780,35 +788,35 @@ export class PiframeStateStore {
           }
         }
         if (changed) {
-          this.saveVaultOverrides(vaultPath, nextOverrides)
+          this.saveProjectOverrides(projectPath, nextOverrides)
           overrides = nextOverrides
         }
       }
     }
 
-    let workspaceState: WorkspaceUiState | null = vaultPath
-      ? this.getWorkspaceState(vaultPath)
+    let workspaceState: WorkspaceUiState | null = projectPath
+      ? this.getWorkspaceState(projectPath)
       : null
-    if (hasWorkspaceState && vaultPath && workspaceState) {
+    if (hasWorkspaceState && projectPath && workspaceState) {
       for (const key of WORKSPACE_STATE_SETTING_KEYS) {
         const val = (patch as Record<string, unknown>)[key]
         if (val !== undefined) {
           applyWorkspaceSetting(workspaceState, key, val)
         }
       }
-      this.saveWorkspaceState(vaultPath, workspaceState)
+      this.saveWorkspaceState(projectPath, workspaceState)
     }
 
-    return this.resolved(vaultPath, globalSettings, overrides, workspaceState)
+    return this.resolved(projectPath, globalSettings, overrides, workspaceState)
   }
 
-  resetVaultOverride(
-    vaultPath: string,
+  resetProjectOverride(
+    projectPath: string,
     keys: readonly PiframeSettingKey[]
   ): ResolvedPiframeSettings {
-    this.vaultOverridesCache = null
-    const current = this.getVaultOverrides(vaultPath)
-    this.checkWritable(getVaultSettingsPath(vaultPath))
+    this.projectOverridesCache = null
+    const current = this.getProjectOverrides(projectPath)
+    this.checkWritable(getProjectSettingsPath(projectPath))
     let changed = false
     for (const key of keys) {
       if (Object.prototype.hasOwnProperty.call(current, key)) {
@@ -817,16 +825,16 @@ export class PiframeStateStore {
       }
     }
     if (changed) {
-      this.saveVaultOverrides(vaultPath, current)
+      this.saveProjectOverrides(projectPath, current)
     }
-    return this.getMergedSettings(vaultPath)
+    return this.getMergedSettings(projectPath)
   }
 
   // --- Navigation History ---
 
-  recordNavigation(vaultPath: string, relPath: string, openedAt = Date.now()): void {
+  recordNavigation(projectPath: string, relPath: string, openedAt = Date.now()): void {
     const normalized = normalizeRelPath(relPath)
-    const state = this.getWorkspaceState(vaultPath)
+    const state = this.getWorkspaceState(projectPath)
     const latest = state.navigationHistory[0]
     if (latest && latest.path === normalized) {
       latest.openedAt = Math.trunc(openedAt)
@@ -836,19 +844,19 @@ export class PiframeStateStore {
         state.navigationHistory.length = MAX_NAVIGATION_HISTORY
       }
     }
-    this.saveWorkspaceState(vaultPath, state)
+    this.saveWorkspaceState(projectPath, state)
   }
 
-  getNavigationHistory(vaultPath: string, limit = 15): NavigationEntry[] {
+  getNavigationHistory(projectPath: string, limit = 15): NavigationEntry[] {
     const safeLimit = Math.max(1, Math.min(MAX_NAVIGATION_HISTORY, Math.trunc(limit)))
-    return this.getWorkspaceState(vaultPath).navigationHistory.slice(0, safeLimit)
+    return this.getWorkspaceState(projectPath).navigationHistory.slice(0, safeLimit)
   }
 
-  renameNavigationHistory(vaultPath: string, oldRelPath: string, newRelPath: string): void {
+  renameNavigationHistory(projectPath: string, oldRelPath: string, newRelPath: string): void {
     const oldNorm = normalizeRelPath(oldRelPath)
     const newNorm = normalizeRelPath(newRelPath)
     if (oldNorm === newNorm) return
-    const state = this.getWorkspaceState(vaultPath)
+    const state = this.getWorkspaceState(projectPath)
     const prefix = `${oldNorm}/`
     let changed = false
     for (const entry of state.navigationHistory) {
@@ -861,53 +869,53 @@ export class PiframeStateStore {
       }
     }
     if (changed) {
-      this.saveWorkspaceState(vaultPath, state)
+      this.saveWorkspaceState(projectPath, state)
     }
   }
 
-  deleteNavigationHistory(vaultPath: string, deletedRelPath: string): void {
+  deleteNavigationHistory(projectPath: string, deletedRelPath: string): void {
     const delNorm = normalizeRelPath(deletedRelPath)
-    const state = this.getWorkspaceState(vaultPath)
+    const state = this.getWorkspaceState(projectPath)
     const prefix = `${delNorm}/`
     const next = state.navigationHistory.filter(
       (entry) => entry.path !== delNorm && !entry.path.startsWith(prefix)
     )
     if (next.length !== state.navigationHistory.length) {
       state.navigationHistory = next
-      this.saveWorkspaceState(vaultPath, state)
+      this.saveWorkspaceState(projectPath, state)
     }
   }
 
   // --- Unread Session Tracking ---
 
-  getUnreadSessionIds(vaultPath: string): string[] {
-    return this.getWorkspaceState(vaultPath).unreadSessionIds
+  getUnreadSessionIds(projectPath: string): string[] {
+    return this.getWorkspaceState(projectPath).unreadSessionIds
   }
 
-  isSessionUnread(vaultPath: string, sessionId: string): boolean {
-    return this.getWorkspaceState(vaultPath).unreadSessionIds.includes(sessionId)
+  isSessionUnread(projectPath: string, sessionId: string): boolean {
+    return this.getWorkspaceState(projectPath).unreadSessionIds.includes(sessionId)
   }
 
-  setSessionUnread(vaultPath: string, sessionId: string, unread: boolean): void {
-    const state = this.getWorkspaceState(vaultPath)
+  setSessionUnread(projectPath: string, sessionId: string, unread: boolean): void {
+    const state = this.getWorkspaceState(projectPath)
     const has = state.unreadSessionIds.includes(sessionId)
     if (unread && !has) {
       state.unreadSessionIds.push(sessionId)
-      this.saveWorkspaceState(vaultPath, state)
+      this.saveWorkspaceState(projectPath, state)
     } else if (!unread && has) {
       state.unreadSessionIds = state.unreadSessionIds.filter((id) => id !== sessionId)
-      this.saveWorkspaceState(vaultPath, state)
+      this.saveWorkspaceState(projectPath, state)
     }
   }
 
-  pruneUnreadSessions(vaultPath: string, validSessionIds: ReadonlySet<string>): boolean {
-    const state = this.getWorkspaceState(vaultPath)
+  pruneUnreadSessions(projectPath: string, validSessionIds: ReadonlySet<string>): boolean {
+    const state = this.getWorkspaceState(projectPath)
     const filtered = state.unreadSessionIds.filter((id) => validSessionIds.has(id))
     if (filtered.length === state.unreadSessionIds.length) {
       return false
     }
     state.unreadSessionIds = filtered
-    this.saveWorkspaceState(vaultPath, state)
+    this.saveWorkspaceState(projectPath, state)
     return true
   }
 }

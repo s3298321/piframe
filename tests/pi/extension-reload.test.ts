@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 
 function writeMjsExtension(filePath: string, versionTag: string): void {
   mkdirSync(path.dirname(filePath), { recursive: true })
@@ -34,24 +34,24 @@ export default function register(pi) {
 
 describe('PiSdkService .mjs extension hot-reload after in-place update', () => {
   let rootDir: string
-  let vaultDir: string
+  let projectDir: string
   let agentDir: string
   let piframeHome: string
   let pkgDir: string
   let extEntry: string
   let piService: PiSdkService | null = null
   let extManager: PiframeExtensionManager | null = null
-  let vaultManager: VaultManager | null = null
+  let projectManager: ProjectManager | null = null
 
   beforeEach(() => {
     rootDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-pi-ext-reload-')))
-    vaultDir = path.join(rootDir, 'vault')
+    projectDir = path.join(rootDir, 'project')
     agentDir = path.join(rootDir, 'pi-agent')
     piframeHome = path.join(rootDir, 'piframe-home')
     pkgDir = path.join(agentDir, 'npm', 'node_modules', 'demo-mjs-ext')
     extEntry = path.join(pkgDir, 'dist', 'pi-extension.mjs')
 
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     mkdirSync(agentDir, { recursive: true })
     mkdirSync(piframeHome, { recursive: true })
     mkdirSync(pkgDir, { recursive: true })
@@ -89,9 +89,9 @@ describe('PiSdkService .mjs extension hot-reload after in-place update', () => {
       await extManager.dispose()
       extManager = null
     }
-    if (vaultManager) {
-      vaultManager.close()
-      vaultManager = null
+    if (projectManager) {
+      projectManager.close()
+      projectManager = null
     }
     rmSync(rootDir, { recursive: true, force: true })
   })
@@ -105,17 +105,17 @@ describe('PiSdkService .mjs extension hot-reload after in-place update', () => {
       .find(([name]) => name === 'demo_version')?.[1]
     expect(toolEntry).toBeDefined()
     const result = await toolEntry!.definition.execute('tc-1', {}, undefined, undefined, {
-      cwd: vaultDir
+      cwd: projectDir
     })
     return result.content[0]!.text
   }
 
   it('loads the updated .mjs Pi extension code after reloadResources() without restarting the process', async () => {
-    vaultManager = new VaultManager({ piframeHomeDir: piframeHome })
-    vaultManager.open(vaultDir)
+    projectManager = new ProjectManager({ piframeHomeDir: piframeHome })
+    projectManager.open(projectDir)
     extManager = new PiframeExtensionManager()
     const authManager = new PiAuthManager({ agentDir })
-    piService = new PiSdkService(vaultManager, {
+    piService = new PiSdkService(projectManager, {
       authManager,
       extensionManager: extManager,
       agentDir
@@ -144,11 +144,11 @@ describe('PiSdkService .mjs extension hot-reload after in-place update', () => {
     await piService.reloadResources()
     expect(await invokeLoadedDemoTool(piService)).toBe('v2')
 
-    // Also verify a subsequent update + close/reopen of the same vault reloads v3 cleanly.
-    vaultManager.close()
+    // Also verify a subsequent update + close/reopen of the same project reloads v3 cleanly.
+    projectManager.close()
     writeMjsExtension(extEntry, 'v3')
     await piService.reloadResources()
-    vaultManager.open(vaultDir)
+    projectManager.open(projectDir)
     await piService.ensureResourcesLoaded(true)
     expect(await invokeLoadedDemoTool(piService)).toBe('v3')
   })

@@ -14,7 +14,7 @@ import type {
   DictationTranscribeArgs,
   DictationTranscribeResult,
   DictationTransportKind,
-  VaultSettings
+  ProjectSettings
 } from '../../shared/types'
 import { holdMic } from '../voice/mic'
 import {
@@ -45,7 +45,7 @@ export interface DictationSender {
 export interface DictationServiceDeps {
   registry?: DictationProviderRegistry
   getAuth: () => Promise<DictationAuthResolver | null>
-  getSettings: () => VaultSettings | null
+  getSettings: () => ProjectSettings | null
   askMicPermission?: () => Promise<boolean>
   platform?: NodeJS.Platform
 }

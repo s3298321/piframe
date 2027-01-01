@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { IPC_CHANNELS } from '../src/shared/ipc'
 import {
   BUILTIN_SETTINGS_TAB_IDS,
-  DEFAULT_VAULT_SETTINGS,
+  DEFAULT_PROJECT_SETTINGS,
   PIFRAME_SETTING_KEYS,
-  SHARED_VAULT_SETTING_KEYS
+  SHARED_PROJECT_SETTING_KEYS
 } from '../src/shared/types'
 
 describe('shared contracts', () => {
@@ -15,8 +15,8 @@ describe('shared contracts', () => {
     expect(channels.length).toBeGreaterThan(30)
     expect(new Set(channels).size).toBe(channels.length)
 
-    expect(IPC_CHANNELS.vault.removeRecent).toBe('vault:removeRecent')
-    expect(IPC_CHANNELS.vault.onSettingsChanged).toBe('vault:settingsChanged')
+    expect(IPC_CHANNELS.project.removeRecent).toBe('project:removeRecent')
+    expect(IPC_CHANNELS.project.onSettingsChanged).toBe('project:settingsChanged')
     expect(IPC_CHANNELS.files.stat).toBe('files:stat')
     expect(IPC_CHANNELS.files.readText).toBe('files:readText')
     expect(IPC_CHANNELS.files.readBytes).toBe('files:readBytes')
@@ -25,7 +25,7 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.files.duplicate).toBe('files:duplicate')
     expect(IPC_CHANNELS.files.copy).toBe('files:copy')
     expect(IPC_CHANNELS.pi.getEnvironment).toBe('pi:getEnvironment')
-    expect(IPC_CHANNELS.pi.setVaultTrust).toBe('pi:setVaultTrust')
+    expect(IPC_CHANNELS.pi.setProjectTrust).toBe('pi:setProjectTrust')
     expect(IPC_CHANNELS.pi.listProviders).toBe('pi:listProviders')
     expect(IPC_CHANNELS.pi.installPackage).toBe('pi:installPackage')
     expect(IPC_CHANNELS.pi.respondChatBlockRequest).toBe('pi:respondChatBlockRequest')
@@ -74,20 +74,20 @@ describe('shared contracts', () => {
   })
 
   it('defaults to files workspace, bond theme, and hidden dotfiles', () => {
-    expect(DEFAULT_VAULT_SETTINGS.activeWorkspaceId).toBe('files')
-    expect(DEFAULT_VAULT_SETTINGS.hiddenRibbonWorkspaces).toEqual([])
-    expect(DEFAULT_VAULT_SETTINGS.ribbonWorkspaceOrder).toEqual([])
+    expect(DEFAULT_PROJECT_SETTINGS.activeWorkspaceId).toBe('files')
+    expect(DEFAULT_PROJECT_SETTINGS.hiddenRibbonWorkspaces).toEqual([])
+    expect(DEFAULT_PROJECT_SETTINGS.ribbonWorkspaceOrder).toEqual([])
     expect(PIFRAME_SETTING_KEYS).toContain('ribbonWorkspaceOrder')
-    expect(SHARED_VAULT_SETTING_KEYS).toContain('ribbonWorkspaceOrder')
-    expect(DEFAULT_VAULT_SETTINGS.theme).toBe('bond')
-    expect(DEFAULT_VAULT_SETTINGS.showHiddenFiles).toBe(false)
-    expect(DEFAULT_VAULT_SETTINGS.dictationProvider).toBeNull()
-    expect(DEFAULT_VAULT_SETTINGS.dictationModel).toBeNull()
-    expect(DEFAULT_VAULT_SETTINGS.terminalOpen).toBe(false)
-    expect(DEFAULT_VAULT_SETTINGS.terminalHeight).toBe(260)
-    expect(DEFAULT_VAULT_SETTINGS.spellcheckEnabled).toBe(true)
+    expect(SHARED_PROJECT_SETTING_KEYS).toContain('ribbonWorkspaceOrder')
+    expect(DEFAULT_PROJECT_SETTINGS.theme).toBe('bond')
+    expect(DEFAULT_PROJECT_SETTINGS.showHiddenFiles).toBe(false)
+    expect(DEFAULT_PROJECT_SETTINGS.dictationProvider).toBeNull()
+    expect(DEFAULT_PROJECT_SETTINGS.dictationModel).toBeNull()
+    expect(DEFAULT_PROJECT_SETTINGS.terminalOpen).toBe(false)
+    expect(DEFAULT_PROJECT_SETTINGS.terminalHeight).toBe(260)
+    expect(DEFAULT_PROJECT_SETTINGS.spellcheckEnabled).toBe(true)
     expect(PIFRAME_SETTING_KEYS).toContain('spellcheckEnabled')
-    expect(SHARED_VAULT_SETTING_KEYS).toContain('spellcheckEnabled')
+    expect(SHARED_PROJECT_SETTING_KEYS).toContain('spellcheckEnabled')
   })
 
   it('allows module/blob Web Workers and WASM codecs in renderer CSP without loosening eval', () => {
@@ -198,7 +198,7 @@ describe('shared contracts', () => {
     expect(stylesCss).not.toMatch(/:root\[data-appearance='light'\]\s+\.titlebar\b/)
   })
 
-  it('styles vault sidebar header, chat title header, and sessions search header as matching rounded glass bars', () => {
+  it('styles project sidebar header, chat title header, and sessions search header as matching rounded glass bars', () => {
     const css = readFileSync(
       path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
       'utf8'

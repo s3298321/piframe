@@ -4,36 +4,37 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_VAULT_SETTINGS, type ResolvedPiframeSettings, type VaultWatchEvent } from '../../src/shared/types'
+import { DEFAULT_PROJECT_SETTINGS, type ResolvedPiframeSettings, type ProjectWatchEvent } from '../../src/shared/types'
 import {
   getGlobalSettingsPath,
-  getRecentVaultsPath,
-  getVaultGitignorePath,
-  getVaultSettingsPath,
-  getVaultStatePath,
+  getRecentProjectsPath,
+  getProjectGitignorePath,
+  getProjectSettingsPath,
+  getProjectStatePath,
   PIFRAME_HOME_ENV,
   PiframeStateStore,
   resolvePiframeHomeDir,
-  VaultManager
-} from '../../src/main/vault'
+  ProjectManager
+} from '../../src/main/project'
 
-describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)', () => {
+describe('project/piframe-store (PiframeStateStore & ProjectManager — C1–C7, H1)', () => {
   let tmpDir: string
-  let vaultDir: string
-  let vaultDirB: string
+  let projectDir: string
+  let projectDirB: string
   let piframeHomeDir: string
   let store: PiframeStateStore
 
   beforeEach(() => {
     tmpDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-store-'))
-    vaultDir = mkdtempSync(path.join(tmpDir, 'vault-a-'))
-    vaultDirB = mkdtempSync(path.join(tmpDir, 'vault-b-'))
+    projectDir = mkdtempSync(path.join(tmpDir, 'project-a-'))
+    projectDirB = mkdtempSync(path.join(tmpDir, 'project-b-'))
     piframeHomeDir = path.join(tmpDir, 'piframe-home')
     store = new PiframeStateStore(piframeHomeDir)
   })
@@ -55,26 +56,26 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     }
   })
 
-  it('handles no-vault-open state: returns global settings + defaults and rejects vault-scoped writes', () => {
+  it('handles no-project-open state: returns global settings + defaults and rejects project-scoped writes', () => {
     const initial = store.getMergedSettings(null)
-    expect(initial.settings).toEqual(DEFAULT_VAULT_SETTINGS)
+    expect(initial.settings).toEqual(DEFAULT_PROJECT_SETTINGS)
     expect(initial.overriddenKeys).toEqual([])
 
-    // Global updates succeed without an open vault.
+    // Global updates succeed without an open project.
     const updated = store.updateSettings(null, { theme: 'panda', textScale: 1.15 }, 'global')
     expect(updated.settings.theme).toBe('panda')
     expect(updated.settings.textScale).toBe(1.15)
     expect(existsSync(getGlobalSettingsPath(piframeHomeDir))).toBe(true)
 
-    // Vault-scoped setting writes or UI state writes are rejected without an open vault.
-    expect(() => store.updateSettings(null, { theme: 'bond' }, 'vault')).toThrow(/no vault/i)
-    expect(() => store.updateSettings(null, { chatOpen: false }, 'global')).toThrow(/no vault/i)
+    // Project-scoped setting writes or UI state writes are rejected without an open project.
+    expect(() => store.updateSettings(null, { theme: 'bond' }, 'project')).toThrow(/no project/i)
+    expect(() => store.updateSettings(null, { chatOpen: false }, 'global')).toThrow(/no project/i)
   })
 
-  it('layers defaults <- ~/.piframe/settings.json <- <vault>/.piframe/settings.json with overriddenKeys and reset', () => {
+  it('layers defaults <- ~/.piframe/settings.json <- <project>/.piframe/settings.json with overriddenKeys and reset', () => {
     // 1. Write global preferences
     store.updateSettings(
-      vaultDir,
+      projectDir,
       {
         theme: 'panda',
         textScale: 1.25,
@@ -101,13 +102,13 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     )
 
     expect(existsSync(getGlobalSettingsPath(piframeHomeDir))).toBe(true)
-    expect(existsSync(getVaultSettingsPath(vaultDir))).toBe(false)
+    expect(existsSync(getProjectSettingsPath(projectDir))).toBe(false)
 
-    // 2. Write vault-scoped overrides only for theme + showHiddenFiles
+    // 2. Write project-scoped overrides only for theme + showHiddenFiles
     const overridden = store.updateSettings(
-      vaultDir,
+      projectDir,
       { theme: 'bond', showHiddenFiles: false },
-      'vault'
+      'project'
     )
     expect(overridden.settings.theme).toBe('bond')
     expect(overridden.settings.showHiddenFiles).toBe(false)
@@ -115,32 +116,32 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     expect(overridden.globalSettings.theme).toBe('panda')
     expect(overridden.overriddenKeys).toEqual(['theme', 'showHiddenFiles'])
 
-    // Vault settings.json contains ONLY overridden keys (partial, committable).
-    const rawVaultSettings = JSON.parse(readFileSync(getVaultSettingsPath(vaultDir), 'utf8'))
-    expect(rawVaultSettings).toEqual({ theme: 'bond', showHiddenFiles: false })
+    // Project settings.json contains ONLY overridden keys (partial, committable).
+    const rawProjectSettings = JSON.parse(readFileSync(getProjectSettingsPath(projectDir), 'utf8'))
+    expect(rawProjectSettings).toEqual({ theme: 'bond', showHiddenFiles: false })
 
-    // Vault B does NOT inherit Vault A's overrides.
-    const vaultB = new PiframeStateStore(piframeHomeDir).getMergedSettings(vaultDirB)
-    expect(vaultB.settings.theme).toBe('panda')
-    expect(vaultB.settings.showHiddenFiles).toBe(true)
-    expect(vaultB.overriddenKeys).toEqual([])
+    // Project B does NOT inherit Project A's overrides.
+    const projectB = new PiframeStateStore(piframeHomeDir).getMergedSettings(projectDirB)
+    expect(projectB.settings.theme).toBe('panda')
+    expect(projectB.settings.showHiddenFiles).toBe(true)
+    expect(projectB.overriddenKeys).toEqual([])
 
-    // 3. Reset a single vault override -> falls back to global
-    const afterSingleReset = store.resetVaultOverride(vaultDir, ['theme'])
+    // 3. Reset a single project override -> falls back to global
+    const afterSingleReset = store.resetProjectOverride(projectDir, ['theme'])
     expect(afterSingleReset.settings.theme).toBe('panda')
     expect(afterSingleReset.settings.showHiddenFiles).toBe(false)
     expect(afterSingleReset.overriddenKeys).toEqual(['showHiddenFiles'])
 
-    // 4. Reset remaining override -> removes <vault>/.piframe/settings.json cleanly
-    const afterAllReset = store.resetVaultOverride(vaultDir, ['showHiddenFiles'])
+    // 4. Reset remaining override -> removes <project>/.piframe/settings.json cleanly
+    const afterAllReset = store.resetProjectOverride(projectDir, ['showHiddenFiles'])
     expect(afterAllReset.settings.showHiddenFiles).toBe(true)
     expect(afterAllReset.overriddenKeys).toEqual([])
-    expect(existsSync(getVaultSettingsPath(vaultDir))).toBe(false)
+    expect(existsSync(getProjectSettingsPath(projectDir))).toBe(false)
   })
 
-  it('layers global and vault ribbonWorkspaceOrder with vault overwriting on conflict and sanitizes entries', () => {
+  it('layers global and project ribbonWorkspaceOrder with project overwriting on conflict and sanitizes entries', () => {
     store.updateSettings(
-      vaultDir,
+      projectDir,
       {
         ribbonWorkspaceOrder: [
           '  opencourse:courses ',
@@ -152,7 +153,7 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
       },
       'global'
     )
-    const fromGlobal = store.getMergedSettings(vaultDir)
+    const fromGlobal = store.getMergedSettings(projectDir)
     expect(fromGlobal.settings.ribbonWorkspaceOrder).toEqual([
       'opencourse:courses',
       'files',
@@ -161,9 +162,9 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     expect(fromGlobal.overriddenKeys).not.toContain('ribbonWorkspaceOrder')
 
     const overridden = store.updateSettings(
-      vaultDir,
+      projectDir,
       { ribbonWorkspaceOrder: ['notes-ext:graph', 'files'] },
-      'vault'
+      'project'
     )
     expect(overridden.settings.ribbonWorkspaceOrder).toEqual(['notes-ext:graph', 'files'])
     expect(overridden.globalSettings.ribbonWorkspaceOrder).toEqual([
@@ -173,14 +174,14 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     ])
     expect(overridden.overriddenKeys).toContain('ribbonWorkspaceOrder')
 
-    const vaultB = new PiframeStateStore(piframeHomeDir).getMergedSettings(vaultDirB)
-    expect(vaultB.settings.ribbonWorkspaceOrder).toEqual([
+    const projectB = new PiframeStateStore(piframeHomeDir).getMergedSettings(projectDirB)
+    expect(projectB.settings.ribbonWorkspaceOrder).toEqual([
       'opencourse:courses',
       'files',
       'notes-ext:graph'
     ])
 
-    const reset = store.resetVaultOverride(vaultDir, ['ribbonWorkspaceOrder'])
+    const reset = store.resetProjectOverride(projectDir, ['ribbonWorkspaceOrder'])
     expect(reset.settings.ribbonWorkspaceOrder).toEqual([
       'opencourse:courses',
       'files',
@@ -188,10 +189,10 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     ])
   })
 
-  it('creates <vault>/.piframe/.gitignore once with state.json, never overwrites user edits, and writes only .piframe/ in vault', () => {
+  it('creates <project>/.piframe/.gitignore once with state.json, never overwrites user edits, and writes only .piframe/ in project', () => {
     // Only state.json is written on layout changes (not settings.json).
     store.updateSettings(
-      vaultDir,
+      projectDir,
       {
         chatOpen: false,
         chatWidth: 510,
@@ -203,24 +204,24 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
       'global'
     )
 
-    expect(existsSync(getVaultStatePath(vaultDir))).toBe(true)
-    expect(existsSync(getVaultSettingsPath(vaultDir))).toBe(false)
-    const gitignorePath = getVaultGitignorePath(vaultDir)
+    expect(existsSync(getProjectStatePath(projectDir))).toBe(true)
+    expect(existsSync(getProjectSettingsPath(projectDir))).toBe(false)
+    const gitignorePath = getProjectGitignorePath(projectDir)
     expect(existsSync(gitignorePath)).toBe(true)
     expect(readFileSync(gitignorePath, 'utf8')).toBe('state.json\n')
 
-    // Only `.piframe` was created at vault root.
-    expect(readdirSync(vaultDir)).toEqual(['.piframe'])
+    // Only `.piframe` was created at project root.
+    expect(readdirSync(projectDir)).toEqual(['.piframe'])
 
     // User edits .gitignore -> subsequent writes MUST NOT overwrite it.
     writeFileSync(gitignorePath, 'state.json\n# custom user rule\n*.bak\n', 'utf8')
-    store.recordNavigation(vaultDir, 'notes/second.md', 500)
-    store.updateSettings(vaultDir, { theme: 'panda' }, 'vault')
+    store.recordNavigation(projectDir, 'notes/second.md', 500)
+    store.updateSettings(projectDir, { theme: 'panda' }, 'project')
     expect(readFileSync(gitignorePath, 'utf8')).toBe('state.json\n# custom user rule\n*.bak\n')
 
     // Reopening from a fresh store instance reads persisted state + overrides.
     const fresh = new PiframeStateStore(piframeHomeDir)
-    const reloaded = fresh.getMergedSettings(vaultDir)
+    const reloaded = fresh.getMergedSettings(projectDir)
     expect(reloaded.settings.chatOpen).toBe(false)
     expect(reloaded.settings.chatWidth).toBe(510)
     expect(reloaded.settings.activeFilePath).toBe('notes/welcome.md')
@@ -231,7 +232,7 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
 
   it('sanitizes whitespace-only voice/dictation strings to null and invalid activeFilePath to null (H1)', () => {
     store.updateSettings(
-      vaultDir,
+      projectDir,
       {
         voiceProvider: 'openai',
         voiceModel: 'gpt-4o-realtime',
@@ -244,7 +245,7 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     )
 
     const cleared = store.updateSettings(
-      vaultDir,
+      projectDir,
       {
         voiceProvider: '   ',
         voiceModel: '',
@@ -265,73 +266,73 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
 
     // Invalid absolute path on disk is also sanitized to null on load
     writeFileSync(
-      getVaultStatePath(vaultDir),
+      getProjectStatePath(projectDir),
       JSON.stringify({ activeFilePath: '/etc/passwd' }),
       'utf8'
     )
     const fresh = new PiframeStateStore(piframeHomeDir)
-    expect(fresh.getWorkspaceState(vaultDir).activeFilePath).toBeNull()
+    expect(fresh.getWorkspaceState(projectDir).activeFilePath).toBeNull()
   })
 
-  it('gates provider overrides on current vault trust without losing them', () => {
-    const vm = new VaultManager({ piframeHomeDir })
-    mkdirSync(path.join(vaultDir, '.piframe'))
-    writeFileSync(getVaultSettingsPath(vaultDir), JSON.stringify({
+  it('gates provider overrides on current project trust without losing them', () => {
+    const vm = new ProjectManager({ piframeHomeDir })
+    mkdirSync(path.join(projectDir, '.piframe'))
+    writeFileSync(getProjectSettingsPath(projectDir), JSON.stringify({
       theme: 'panda', voiceProvider: 'google', dictationModel: 'external',
       threadTitleGeneration: { enabled: true, modelId: 'test', provider: 'other' }
     }))
     try {
-      vm.open(vaultDir)
+      vm.open(projectDir)
       vm.updateSettings({ voiceProvider: 'openai' })
       expect(vm.getSettings()).toMatchObject({
         theme: 'panda', voiceProvider: 'openai', dictationModel: null,
         threadTitleGeneration: { enabled: false }
       })
-      vm.setProjectTrusted(vaultDir, true)
+      vm.setProjectTrusted(projectDir, true)
       expect(vm.getSettings().threadTitleGeneration.enabled).toBe(true)
       expect(vm.getSettings().voiceProvider).toBe('google')
-      vm.setProjectTrusted(vaultDir, false)
-      vm.updateSettings({ textScale: 1.1 }, 'vault')
+      vm.setProjectTrusted(projectDir, false)
+      vm.updateSettings({ textScale: 1.1 }, 'project')
       expect(vm.getSettings().voiceProvider).toBe('openai')
       expect(vm.getSettings().threadTitleGeneration.enabled).toBe(false)
-      expect(JSON.parse(readFileSync(getVaultSettingsPath(vaultDir), 'utf8')).voiceProvider).toBe('google')
+      expect(JSON.parse(readFileSync(getProjectSettingsPath(projectDir), 'utf8')).voiceProvider).toBe('google')
     } finally {
       vm.close()
     }
   })
 
   it('preserves invalid preference files and merges repaired values on retry', () => {
-    for (const scope of ['vault', 'global'] as const) {
-      const file = scope === 'vault' ? getVaultSettingsPath(vaultDir) : getGlobalSettingsPath(piframeHomeDir)
+    for (const scope of ['project', 'global'] as const) {
+      const file = scope === 'project' ? getProjectSettingsPath(projectDir) : getGlobalSettingsPath(piframeHomeDir)
       mkdirSync(path.dirname(file), { recursive: true })
       writeFileSync(file, '{broken')
-      expect(() => store.updateSettings(vaultDir, { theme: 'bond' }, scope)).toThrow(/settings.json/)
+      expect(() => store.updateSettings(projectDir, { theme: 'bond' }, scope)).toThrow(/settings.json/)
       expect(readFileSync(file, 'utf8')).toBe('{broken')
       writeFileSync(file, '{"textScale":1.3}')
-      store.updateSettings(vaultDir, { theme: 'panda' }, scope)
+      store.updateSettings(projectDir, { theme: 'panda' }, scope)
       expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ theme: 'panda', textScale: 1.3 })
     }
   })
 
   it('protects externally broken state after warming the cache and resumes after repair', () => {
-    store.updateSettings(vaultDir, { chatWidth: 480 })
-    const file = getVaultStatePath(vaultDir)
+    store.updateSettings(projectDir, { chatWidth: 480 })
+    const file = getProjectStatePath(projectDir)
     writeFileSync(file, '{broken')
-    store.setSessionUnread(vaultDir, 'chat', true)
+    store.setSessionUnread(projectDir, 'chat', true)
     expect(readFileSync(file, 'utf8')).toBe('{broken')
-    expect(store.getMergedSettings(vaultDir).settingsWarnings?.[0]).toContain('state.json')
+    expect(store.getMergedSettings(projectDir).settingsWarnings?.[0]).toContain('state.json')
     writeFileSync(file, '{"chatWidth":490}')
-    store.setSessionUnread(vaultDir, 'chat', true)
+    store.setSessionUnread(projectDir, 'chat', true)
     expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
       chatWidth: 490, unreadSessionIds: ['chat']
     })
   })
 
-  it('records recent vaults in ~/.piframe/recent-vaults.json and remaps expandedFolders on rename/move/delete', () => {
-    const vm = new VaultManager({ piframeHomeDir })
+  it('records recent projects in ~/.piframe/recent-projects.json and remaps expandedFolders on rename/move/delete', () => {
+    const vm = new ProjectManager({ piframeHomeDir })
     try {
-      vm.open(vaultDir)
-      expect(existsSync(getRecentVaultsPath(piframeHomeDir))).toBe(true)
+      vm.open(projectDir)
+      expect(existsSync(getRecentProjectsPath(piframeHomeDir))).toBe(true)
 
       vm.createFolder('', 'docs')
       vm.createFolder('docs', 'nested')
@@ -355,20 +356,20 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     }
   })
 
-  it('ignores .piframe/state.json in the VaultManager watcher and reloads settings when .piframe/settings.json changes externally', async () => {
-    mkdirSync(path.join(vaultDir, '.piframe'), { recursive: true })
-    writeFileSync(getVaultGitignorePath(vaultDir), 'state.json\n', 'utf8')
-    writeFileSync(getVaultStatePath(vaultDir), JSON.stringify({ activeFilePath: null }), 'utf8')
-    writeFileSync(path.join(vaultDir, 'note.md'), '# Note\n', 'utf8')
+  it('ignores .piframe/state.json in the ProjectManager watcher and reloads settings when .piframe/settings.json changes externally', async () => {
+    mkdirSync(path.join(projectDir, '.piframe'), { recursive: true })
+    writeFileSync(getProjectGitignorePath(projectDir), 'state.json\n', 'utf8')
+    writeFileSync(getProjectStatePath(projectDir), JSON.stringify({ activeFilePath: null }), 'utf8')
+    writeFileSync(path.join(projectDir, 'note.md'), '# Note\n', 'utf8')
 
-    const vm = new VaultManager({ piframeHomeDir, watchDebounceMs: 30 })
-    const watchEvents: VaultWatchEvent[] = []
+    const vm = new ProjectManager({ piframeHomeDir, watchDebounceMs: 30 })
+    const watchEvents: ProjectWatchEvent[] = []
     const settingsEvents: ResolvedPiframeSettings[] = []
     const unsubWatch = vm.onWatchEvent((e) => watchEvents.push(e))
     const unsubSettings = vm.onSettingsChanged((s) => settingsEvents.push(s))
 
     try {
-      vm.open(vaultDir)
+      vm.open(projectDir)
       await new Promise((resolve) => setTimeout(resolve, 100))
       watchEvents.length = 0
 
@@ -380,7 +381,7 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
 
       // External edit to .piframe/settings.json (e.g. git pull) triggers reload & onSettingsChanged.
       writeFileSync(
-        getVaultSettingsPath(vaultDir),
+        getProjectSettingsPath(projectDir),
         JSON.stringify({ theme: 'panda', textScale: 1.3 }),
         'utf8'
       )
@@ -409,93 +410,129 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
   })
 
   it('records navigation history, deduplicates consecutive repeats, prunes at 200, and tracks renames', () => {
-    store.recordNavigation(vaultDir, 'a.md', 100)
-    store.recordNavigation(vaultDir, 'a.md', 200)
-    store.recordNavigation(vaultDir, 'b.md', 300)
-    store.recordNavigation(vaultDir, 'a.md', 400)
+    store.recordNavigation(projectDir, 'a.md', 100)
+    store.recordNavigation(projectDir, 'a.md', 200)
+    store.recordNavigation(projectDir, 'b.md', 300)
+    store.recordNavigation(projectDir, 'a.md', 400)
 
-    expect(store.getNavigationHistory(vaultDir, 10)).toEqual([
+    expect(store.getNavigationHistory(projectDir, 10)).toEqual([
       { path: 'a.md', openedAt: 400 },
       { path: 'b.md', openedAt: 300 },
       { path: 'a.md', openedAt: 200 }
     ])
 
-    store.renameNavigationHistory(vaultDir, 'a.md', 'alpha.md')
-    expect(store.getNavigationHistory(vaultDir, 10).map((r) => r.path)).toEqual([
+    store.renameNavigationHistory(projectDir, 'a.md', 'alpha.md')
+    expect(store.getNavigationHistory(projectDir, 10).map((r) => r.path)).toEqual([
       'alpha.md',
       'b.md',
       'alpha.md'
     ])
 
-    store.deleteNavigationHistory(vaultDir, 'b.md')
-    expect(store.getNavigationHistory(vaultDir, 10).map((r) => r.path)).toEqual([
+    store.deleteNavigationHistory(projectDir, 'b.md')
+    expect(store.getNavigationHistory(projectDir, 10).map((r) => r.path)).toEqual([
       'alpha.md',
       'alpha.md'
     ])
 
     for (let i = 0; i < 250; i += 1) {
-      store.recordNavigation(vaultDir, `file-${i}.md`, 1000 + i)
+      store.recordNavigation(projectDir, `file-${i}.md`, 1000 + i)
     }
-    const all = store.getNavigationHistory(vaultDir, 200)
+    const all = store.getNavigationHistory(projectDir, 200)
     expect(all).toHaveLength(200)
     expect(all[0]!.path).toBe('file-249.md')
     expect(all[199]!.path).toBe('file-50.md')
   })
 
   it('persists and prunes unreadSessionIds per workspace across store reloads', () => {
-    expect(store.getUnreadSessionIds(vaultDir)).toEqual([])
-    store.setSessionUnread(vaultDir, 'sess-1', true)
-    store.setSessionUnread(vaultDir, 'sess-2', true)
-    store.setSessionUnread(vaultDir, 'sess-1', true)
-    expect(store.isSessionUnread(vaultDir, 'sess-1')).toBe(true)
-    expect(store.isSessionUnread(vaultDirB, 'sess-1')).toBe(false)
+    expect(store.getUnreadSessionIds(projectDir)).toEqual([])
+    store.setSessionUnread(projectDir, 'sess-1', true)
+    store.setSessionUnread(projectDir, 'sess-2', true)
+    store.setSessionUnread(projectDir, 'sess-1', true)
+    expect(store.isSessionUnread(projectDir, 'sess-1')).toBe(true)
+    expect(store.isSessionUnread(projectDirB, 'sess-1')).toBe(false)
 
     const reloaded = new PiframeStateStore(piframeHomeDir)
-    expect(reloaded.getUnreadSessionIds(vaultDir)).toEqual(['sess-1', 'sess-2'])
+    expect(reloaded.getUnreadSessionIds(projectDir)).toEqual(['sess-1', 'sess-2'])
 
     // Prune stale ids without touching valid ones
-    expect(reloaded.pruneUnreadSessions(vaultDir, new Set(['sess-1', 'sess-2']))).toBe(false)
-    expect(reloaded.pruneUnreadSessions(vaultDir, new Set(['sess-2']))).toBe(true)
-    expect(reloaded.getUnreadSessionIds(vaultDir)).toEqual(['sess-2'])
+    expect(reloaded.pruneUnreadSessions(projectDir, new Set(['sess-1', 'sess-2']))).toBe(false)
+    expect(reloaded.pruneUnreadSessions(projectDir, new Set(['sess-2']))).toBe(true)
+    expect(reloaded.getUnreadSessionIds(projectDir)).toEqual(['sess-2'])
   })
 
-  it('persists per-vault terminalOpen and terminalHeight in state.json and clamps invalid heights', () => {
-    const initial = store.getMergedSettings(vaultDir)
+  it('persists per-project terminalOpen and terminalHeight in state.json and clamps invalid heights', () => {
+    const initial = store.getMergedSettings(projectDir)
     expect(initial.settings.terminalOpen).toBe(false)
     expect(initial.settings.terminalHeight).toBe(260)
 
-    const updated = store.updateSettings(vaultDir, { terminalOpen: true, terminalHeight: 340 })
+    const updated = store.updateSettings(projectDir, { terminalOpen: true, terminalHeight: 340 })
     expect(updated.settings.terminalOpen).toBe(true)
     expect(updated.settings.terminalHeight).toBe(340)
-    expect(existsSync(getVaultSettingsPath(vaultDir))).toBe(false)
-    expect(existsSync(getVaultStatePath(vaultDir))).toBe(true)
+    expect(existsSync(getProjectSettingsPath(projectDir))).toBe(false)
+    expect(existsSync(getProjectStatePath(projectDir))).toBe(true)
 
     // Out-of-range heights are ignored rather than corrupting persisted state.
-    const ignored = store.updateSettings(vaultDir, { terminalHeight: 40 })
+    const ignored = store.updateSettings(projectDir, { terminalHeight: 40 })
     expect(ignored.settings.terminalHeight).toBe(340)
 
     const reloaded = new PiframeStateStore(piframeHomeDir)
-    expect(reloaded.getMergedSettings(vaultDir).settings.terminalOpen).toBe(true)
-    expect(reloaded.getMergedSettings(vaultDir).settings.terminalHeight).toBe(340)
-    expect(reloaded.getMergedSettings(vaultDirB).settings.terminalOpen).toBe(false)
+    expect(reloaded.getMergedSettings(projectDir).settings.terminalOpen).toBe(true)
+    expect(reloaded.getMergedSettings(projectDir).settings.terminalHeight).toBe(340)
+    expect(reloaded.getMergedSettings(projectDirB).settings.terminalOpen).toBe(false)
   })
 
-  it('persists sessionsWidth in per-vault state.json with range validation [220, 600]', () => {
+  it('persists sessionsWidth in per-project state.json with range validation [220, 600]', () => {
     const store = new PiframeStateStore(piframeHomeDir)
 
-    expect(store.getMergedSettings(vaultDir).settings.sessionsWidth).toBe(280)
+    expect(store.getMergedSettings(projectDir).settings.sessionsWidth).toBe(280)
 
-    const updated = store.updateSettings(vaultDir, { sessionsWidth: 340 })
+    const updated = store.updateSettings(projectDir, { sessionsWidth: 340 })
     expect(updated.settings.sessionsWidth).toBe(340)
-    expect(existsSync(getVaultSettingsPath(vaultDir))).toBe(false)
-    expect(existsSync(getVaultStatePath(vaultDir))).toBe(true)
+    expect(existsSync(getProjectSettingsPath(projectDir))).toBe(false)
+    expect(existsSync(getProjectStatePath(projectDir))).toBe(true)
 
     // Out-of-range or non-finite widths are ignored rather than corrupting state.
-    expect(store.updateSettings(vaultDir, { sessionsWidth: 100 }).settings.sessionsWidth).toBe(340)
-    expect(store.updateSettings(vaultDir, { sessionsWidth: 900 }).settings.sessionsWidth).toBe(340)
-    expect(store.updateSettings(vaultDir, { sessionsWidth: Number.NaN }).settings.sessionsWidth).toBe(340)
+    expect(store.updateSettings(projectDir, { sessionsWidth: 100 }).settings.sessionsWidth).toBe(340)
+    expect(store.updateSettings(projectDir, { sessionsWidth: 900 }).settings.sessionsWidth).toBe(340)
+    expect(store.updateSettings(projectDir, { sessionsWidth: Number.NaN }).settings.sessionsWidth).toBe(340)
 
     const reloaded = new PiframeStateStore(piframeHomeDir)
-    expect(reloaded.getMergedSettings(vaultDir).settings.sessionsWidth).toBe(340)
+    expect(reloaded.getMergedSettings(projectDir).settings.sessionsWidth).toBe(340)
+  })
+
+  it('falls back to legacy recent-vaults.json when recent-projects.json is absent and writes recent-projects.json on updates', () => {
+    mkdirSync(piframeHomeDir, { recursive: true })
+    const legacyPath = path.join(piframeHomeDir, 'recent-vaults.json')
+    const currentPath = path.join(piframeHomeDir, 'recent-projects.json')
+    writeFileSync(
+      legacyPath,
+      JSON.stringify([
+        { path: projectDir, name: path.basename(projectDir), lastOpenedAt: 200 },
+        { path: projectDirB, name: path.basename(projectDirB), lastOpenedAt: 100 }
+      ]),
+      'utf8'
+    )
+    expect(existsSync(currentPath)).toBe(false)
+
+    const vm = new ProjectManager({ piframeHomeDir })
+    try {
+      expect(vm.getRecent().map((r) => r.path)).toEqual([projectDir, projectDirB])
+      expect(existsSync(currentPath)).toBe(false)
+
+      const remaining = vm.removeRecent(projectDirB)
+      expect(remaining.map((r) => r.path)).toEqual([projectDir])
+      expect(existsSync(currentPath)).toBe(true)
+      expect(JSON.parse(readFileSync(currentPath, 'utf8')).map((r: { path: string }) => r.path)).toEqual([
+        projectDir
+      ])
+
+      vm.open(projectDirB)
+      expect(JSON.parse(readFileSync(currentPath, 'utf8')).map((r: { path: string }) => r.path)).toEqual([
+        realpathSync(projectDirB),
+        projectDir
+      ])
+    } finally {
+      vm.close()
+    }
   })
 })

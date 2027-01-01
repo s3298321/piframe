@@ -1,5 +1,5 @@
 /**
- * Vault Project Trust management backed directly by upstream `ProjectTrustStore`
+ * Project Trust management backed directly by upstream `ProjectTrustStore`
  * (`<agentDir>/trust.json`) and `hasTrustRequiringProjectResources`.
  *
  * Trust decisions saved in piframe are stored in standard `~/.pi/agent/trust.json`
@@ -12,10 +12,10 @@ import {
   hasTrustRequiringProjectResources,
   ProjectTrustStore
 } from '@earendil-works/pi-coding-agent'
-import { PROVIDER_SETTING_KEYS, type PiVaultTrustStatus } from '../../shared/types'
+import { PROVIDER_SETTING_KEYS, type PiProjectTrustStatus } from '../../shared/types'
 import { ensurePiAgentPaths } from './agent-dir'
 
-/** Relative paths inside a vault that require pi project trust. */
+/** Relative paths inside a project that require pi project trust. */
 const TRUST_GATED_REL_PATHS = [
   '.pi/settings.json',
   '.pi/mcp.json',
@@ -45,8 +45,8 @@ function hasJsonFilesInDir(dirPath: string): boolean {
   }
 }
 
-function hasTrustRequiringPiframeSettings(vaultPath: string): boolean {
-  const settingsPath = path.join(vaultPath, '.piframe', 'settings.json')
+function hasTrustRequiringPiframeSettings(projectPath: string): boolean {
+  const settingsPath = path.join(projectPath, '.piframe', 'settings.json')
   if (!existsSync(settingsPath)) return false
   try {
     const parsed: unknown = JSON.parse(readFileSync(settingsPath, 'utf8'))
@@ -61,42 +61,42 @@ function hasTrustRequiringPiframeSettings(vaultPath: string): boolean {
 }
 
 /**
- * Returns vault-relative paths of any trust-gated `.pi/`, `.agents/skills`, or `.piframe/`
+ * Returns project-relative paths of any trust-gated `.pi/`, `.agents/skills`, or `.piframe/`
  * resources present.
  */
-export function detectTrustGatedResources(vaultPath: string): string[] {
+export function detectTrustGatedResources(projectPath: string): string[] {
   const detected: string[] = []
   for (const rel of TRUST_GATED_REL_PATHS) {
-    if (existsSync(path.join(vaultPath, rel))) {
+    if (existsSync(path.join(projectPath, rel))) {
       detected.push(rel)
     }
   }
   for (const rel of TRUST_GATED_JSON_DIRS) {
-    if (hasJsonFilesInDir(path.join(vaultPath, rel))) {
+    if (hasJsonFilesInDir(path.join(projectPath, rel))) {
       detected.push(rel)
     }
   }
-  if (hasTrustRequiringPiframeSettings(vaultPath)) {
+  if (hasTrustRequiringPiframeSettings(projectPath)) {
     detected.push('.piframe/settings.json')
   }
   return detected
 }
 
-/** Evaluates trust status for `vaultPath` using Pi's standard `ProjectTrustStore`. */
-export function evaluateVaultTrust(
-  vaultPath: string | null,
+/** Evaluates trust status for `projectPath` using Pi's standard `ProjectTrustStore`. */
+export function evaluateProjectTrust(
+  projectPath: string | null,
   options?: { piAgentDir?: string }
-): PiVaultTrustStatus {
-  if (!vaultPath) {
+): PiProjectTrustStatus {
+  if (!projectPath) {
     return { state: 'not_needed', detectedPaths: [] }
   }
 
-  const detectedPaths = detectTrustGatedResources(vaultPath)
-  const needsTrust = detectedPaths.length > 0 || hasTrustRequiringProjectResources(vaultPath)
+  const detectedPaths = detectTrustGatedResources(projectPath)
+  const needsTrust = detectedPaths.length > 0 || hasTrustRequiringProjectResources(projectPath)
 
   const { agentDir } = ensurePiAgentPaths(options?.piAgentDir)
   const store = new ProjectTrustStore(agentDir)
-  const decision = store.get(vaultPath)
+  const decision = store.get(projectPath)
 
   if (decision === true) {
     return { state: 'approved', detectedPaths, source: 'pi-trust-store' }
@@ -110,15 +110,15 @@ export function evaluateVaultTrust(
   return { state: 'pending', detectedPaths }
 }
 
-/** Persists a vault project trust decision directly in Pi's standard `<agentDir>/trust.json`. */
-export function setVaultTrustDecision(
-  vaultPath: string,
+/** Persists a project trust decision directly in Pi's standard `<agentDir>/trust.json`. */
+export function setProjectTrustDecision(
+  projectPath: string,
   decision: 'approved' | 'denied' | null,
   options?: { piAgentDir?: string }
-): PiVaultTrustStatus {
+): PiProjectTrustStatus {
   const { agentDir } = ensurePiAgentPaths(options?.piAgentDir)
   const store = new ProjectTrustStore(agentDir)
   const value = decision === 'approved' ? true : decision === 'denied' ? false : null
-  store.set(vaultPath, value)
-  return evaluateVaultTrust(vaultPath, options)
+  store.set(projectPath, value)
+  return evaluateProjectTrust(projectPath, options)
 }

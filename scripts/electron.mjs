@@ -287,7 +287,7 @@ async function runDev() {
     devEnv = await ensureDevEnvironment({ repoRoot: rootDir, reset })
     const status = devEnv.created ? (reset ? 'reset & scaffolded' : 'scaffolded') : 'reused'
     console.log(`[piframe dev] Using isolated env (${status}): ${devEnv.devRoot}`)
-    console.log(`[piframe dev] Dev vault: ${devEnv.vaultDir}`)
+    console.log(`[piframe dev] Dev project: ${devEnv.projectDir}`)
     console.log(`[piframe dev] Reset anytime with: npm run dev:reset`)
   }
 

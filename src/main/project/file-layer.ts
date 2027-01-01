@@ -1,7 +1,7 @@
 /**
- * Generic virtual file-layer hook interface for `VaultManager` and `piframe-asset://`.
+ * Generic virtual file-layer hook interface for `ProjectManager` and `piframe-asset://`.
  *
- * Allows a `piframe.main` extension backend to transparently intercept vault tree
+ * Allows a `piframe.main` extension backend to transparently intercept project tree
  * building, file I/O, asset serving, and watcher path translation while keeping
  * file viewers/editors completely decoupled and Pi tools strictly isolated.
  */
@@ -15,8 +15,8 @@ import type {
   FileTreeContextAction,
   FileWriteContext,
   FileWriteResult,
-  VaultFileLayerStatus,
-  VaultTreeNode
+  ProjectFileLayerStatus,
+  ProjectTreeNode
 } from '../../shared/types'
 
 /**
@@ -25,7 +25,7 @@ import type {
  */
 export const PIFRAME_FILE_LAYER_LOCKED_PREFIX = 'PIFRAME_FILE_LAYER_LOCKED:'
 
-export class VaultFileLayerLockedError extends Error {
+export class ProjectFileLayerLockedError extends Error {
   readonly code = 'ELOCKED'
 
   constructor(message = 'This file requires unlocking by the active file layer.') {
@@ -34,12 +34,12 @@ export class VaultFileLayerLockedError extends Error {
         ? message
         : `${PIFRAME_FILE_LAYER_LOCKED_PREFIX} ${message}`
     )
-    this.name = 'VaultFileLayerLockedError'
+    this.name = 'ProjectFileLayerLockedError'
   }
 }
 
 export function isFileLayerLockedError(err: unknown): boolean {
-  if (err instanceof VaultFileLayerLockedError) return true
+  if (err instanceof ProjectFileLayerLockedError) return true
   if (err instanceof Error) {
     return err.message.includes(PIFRAME_FILE_LAYER_LOCKED_PREFIX)
   }
@@ -49,112 +49,112 @@ export function isFileLayerLockedError(err: unknown): boolean {
   return false
 }
 
-export type VaultFileLayerAssetResult =
+export type ProjectFileLayerAssetResult =
   | { status: 'ok'; bytes: Uint8Array; isProtected: boolean }
   | { status: 'locked' }
 
-export interface VaultFileLayerStatusSnapshot {
+export interface ProjectFileLayerStatusSnapshot {
   initialized: boolean
   locked: boolean
   protectedFileCount: number
 }
 
-export interface VaultFileLayer {
+export interface ProjectFileLayer {
   readonly id: string
   readonly extensionId: string
   readonly label: string
   readonly promptEntryUrl?: string | null
 
   /** Filters/maps raw scanned tree nodes into logical UI nodes (e.g. lock badges, suffix stripping). */
-  transformTree: (vaultPath: string, nodes: VaultTreeNode[]) => VaultTreeNode[]
+  transformTree: (projectPath: string, nodes: ProjectTreeNode[]) => ProjectTreeNode[]
 
   /** Returns true when `diskRelPath` is a hidden metadata file owned by this layer. */
   isMetadataPath: (diskRelPath: string) => boolean
 
-  /** Maps a disk-relative path (from fs.watch) to its logical vault path, or null to suppress file events. */
+  /** Maps a disk-relative path (from fs.watch) to its logical project path, or null to suppress file events. */
   toLogicalPath: (diskRelPath: string) => string | null
 
   /** Returns true when `logicalRelPath` refers to a protected file or protected folder. */
-  isProtectedPath: (vaultPath: string, logicalRelPath: string) => boolean
+  isProtectedPath: (projectPath: string, logicalRelPath: string) => boolean
 
-  /** Returns current lock/initialization state for the open vault. */
-  getStatus: (vaultPath: string) => VaultFileLayerStatusSnapshot
+  /** Returns current lock/initialization state for the open project. */
+  getStatus: (projectPath: string) => ProjectFileLayerStatusSnapshot
 
   /** Subscribes to status/tree changes initiated by the layer. */
   onChange?: (listener: () => void) => () => void
 
-  /** Invoked when the vault closes or switches so the layer can release vault-scoped state. */
-  onVaultClosed?: () => void
+  /** Invoked when the project closes or switches so the layer can release project-scoped state. */
+  onProjectClosed?: () => void
 
-  /** Releases unlocked keys/state immediately without closing the vault. */
+  /** Releases unlocked keys/state immediately without closing the project. */
   lock?: () => void
 
   // --- Intercepted file primitives (returning null falls through to default disk I/O) ---
 
-  statFile?: (vaultPath: string, logicalRelPath: string) => FileStatResult | null
-  readText?: (vaultPath: string, logicalRelPath: string) => FileTextResult | null
-  readBytes?: (vaultPath: string, logicalRelPath: string) => FileBytesResult | null
-  readAssetBytes?: (vaultPath: string, logicalRelPath: string) => VaultFileLayerAssetResult | null
+  statFile?: (projectPath: string, logicalRelPath: string) => FileStatResult | null
+  readText?: (projectPath: string, logicalRelPath: string) => FileTextResult | null
+  readBytes?: (projectPath: string, logicalRelPath: string) => FileBytesResult | null
+  readAssetBytes?: (projectPath: string, logicalRelPath: string) => ProjectFileLayerAssetResult | null
   writeText?: (
-    vaultPath: string,
+    projectPath: string,
     logicalRelPath: string,
     content: string,
     expectedHash?: string | null,
     context?: FileWriteContext
   ) => FileWriteResult | null
   writeBytes?: (
-    vaultPath: string,
+    projectPath: string,
     logicalRelPath: string,
     bytes: Uint8Array,
     expectedHash?: string | null,
     context?: FileWriteContext
   ) => FileBinaryWriteResult | null
   createFile?: (
-    vaultPath: string,
+    projectPath: string,
     parentRelPath: string,
     name: string,
     initialContent?: string
-  ) => VaultTreeNode | null
+  ) => ProjectTreeNode | null
   createFolder?: (
-    vaultPath: string,
+    projectPath: string,
     parentRelPath: string,
     name: string
-  ) => VaultTreeNode | null
+  ) => ProjectTreeNode | null
   rename?: (
-    vaultPath: string,
+    projectPath: string,
     logicalRelPath: string,
     newName: string
-  ) => { oldRelPath: string; newRelPath: string; node: VaultTreeNode } | null
-  duplicate?: (vaultPath: string, logicalRelPath: string) => VaultTreeNode | null
+  ) => { oldRelPath: string; newRelPath: string; node: ProjectTreeNode } | null
+  duplicate?: (projectPath: string, logicalRelPath: string) => ProjectTreeNode | null
   copy?: (
-    vaultPath: string,
+    projectPath: string,
     sourceLogicalRelPath: string,
     targetFolderRelPath: string
-  ) => VaultTreeNode | null
-  delete?: (vaultPath: string, logicalRelPath: string) => string | null
+  ) => ProjectTreeNode | null
+  delete?: (projectPath: string, logicalRelPath: string) => string | null
   move?: (
-    vaultPath: string,
+    projectPath: string,
     sourceLogicalRelPath: string,
     targetFolderRelPath: string
-  ) => { oldRelPath: string; newRelPath: string; node: VaultTreeNode } | null
-  resolveRevealPath?: (vaultPath: string, logicalRelPath: string) => string | null
+  ) => { oldRelPath: string; newRelPath: string; node: ProjectTreeNode } | null
+  resolveRevealPath?: (projectPath: string, logicalRelPath: string) => string | null
   importDropped?: (
-    vaultPath: string,
+    projectPath: string,
     targetFolderRelPath: string,
     sourcePaths: string[]
-  ) => VaultTreeNode[] | null
+  ) => ProjectTreeNode[] | null
 
   // --- Contributed sidebar context actions ---
 
-  getContextActions?: (vaultPath: string, node: VaultTreeNode) => FileTreeContextAction[]
+  getContextActions?: (projectPath: string, node: ProjectTreeNode) => FileTreeContextAction[]
   runContextAction?: (
-    vaultPath: string,
+    projectPath: string,
     actionId: string,
     logicalRelPath: string
   ) => Promise<FileLayerActionResult>
 }
 
-export const UNREGISTERED_FILE_LAYER_STATUS: VaultFileLayerStatus = {
+export const UNREGISTERED_FILE_LAYER_STATUS: ProjectFileLayerStatus = {
   registered: false,
   extensionId: null,
   label: null,

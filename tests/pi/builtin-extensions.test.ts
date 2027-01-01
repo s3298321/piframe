@@ -12,7 +12,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 
 /** Minimal newline-delimited JSON-RPC stdio MCP server for real end-to-end tests. */
 const MOCK_STDIO_MCP_SERVER = `
@@ -113,11 +113,11 @@ function readLifecycleLog(logFile: string): Array<{ tag: string; pid: number; ev
 describe('PiSdkService built-in Pi CLI extensions parity (mcp, codemode, tool-search)', () => {
   let tempDir: string
   let userDataDir: string
-  let vaultDir: string
+  let projectDir: string
   let agentDir: string
   let serverScript: string
   let lifecycleLog: string
-  let vm: VaultManager
+  let vm: ProjectManager
   let authManager: PiAuthManager
   let extManager: PiframeExtensionManager
   let service: PiSdkService
@@ -125,17 +125,17 @@ describe('PiSdkService built-in Pi CLI extensions parity (mcp, codemode, tool-se
   beforeEach(() => {
     tempDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-mcp-')))
     userDataDir = path.join(tempDir, 'user-data')
-    vaultDir = path.join(tempDir, 'vault')
+    projectDir = path.join(tempDir, 'project')
     agentDir = path.join(tempDir, 'pi-agent')
     serverScript = path.join(tempDir, 'mock-mcp-server.mjs')
     lifecycleLog = path.join(tempDir, 'mcp-lifecycle.jsonl')
     mkdirSync(userDataDir, { recursive: true })
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     mkdirSync(agentDir, { recursive: true })
     writeFileSync(serverScript, MOCK_STDIO_MCP_SERVER, 'utf8')
 
-    vm = new VaultManager({ piframeHomeDir: userDataDir })
-    vm.open(vaultDir)
+    vm = new ProjectManager({ piframeHomeDir: userDataDir })
+    vm.open(projectDir)
     authManager = new PiAuthManager({ agentDir })
     extManager = new PiframeExtensionManager()
     service = new PiSdkService(vm, {
@@ -269,20 +269,20 @@ describe('PiSdkService built-in Pi CLI extensions parity (mcp, codemode, tool-se
     )
   })
 
-  it('gates vault-local <vault>/.pi/mcp.json behind project trust just like pi CLI', async () => {
-    mkdirSync(path.join(vaultDir, '.pi'), { recursive: true })
+  it('gates project-local <project>/.pi/mcp.json behind project trust just like pi CLI', async () => {
+    mkdirSync(path.join(projectDir, '.pi'), { recursive: true })
     writeFileSync(
-      path.join(vaultDir, '.pi', 'mcp.json'),
+      path.join(projectDir, '.pi', 'mcp.json'),
       JSON.stringify(
         {
           mcpServers: {
-            vaultdemo: {
+            projectdemo: {
               command: process.execPath,
               args: [serverScript],
               exposure: 'direct',
               env: {
                 MCP_LIFECYCLE_LOG: lifecycleLog,
-                MCP_TAG: 'vault-demo'
+                MCP_TAG: 'project-demo'
               }
             }
           }
@@ -293,7 +293,7 @@ describe('PiSdkService built-in Pi CLI extensions parity (mcp, codemode, tool-se
       'utf8'
     )
 
-    // 1. Before trust approval: trust is pending and vault .pi/mcp.json must NOT spawn
+    // 1. Before trust approval: trust is pending and project .pi/mcp.json must NOT spawn
     const pendingEnv = await service.getEnvironment()
     expect(pendingEnv.trust.state).toBe('pending')
     expect(pendingEnv.trust.detectedPaths).toContain('.pi/mcp.json')
@@ -302,19 +302,19 @@ describe('PiSdkService built-in Pi CLI extensions parity (mcp, codemode, tool-se
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(readLifecycleLog(lifecycleLog)).toEqual([])
 
-    // 2. Approve trust -> vault .pi/mcp.json connects and registers its tools
-    const approvedEnv = await service.setVaultTrust('approved')
+    // 2. Approve trust -> project .pi/mcp.json connects and registers its tools
+    const approvedEnv = await service.setProjectTrust('approved')
     expect(approvedEnv.trust.state).toBe('approved')
 
     const trustedSession = await service.createSession('Trusted Session')
     await waitForCondition(() =>
-      readLifecycleLog(lifecycleLog).some((e) => e.tag === 'vault-demo' && e.event === 'start')
+      readLifecycleLog(lifecycleLog).some((e) => e.tag === 'project-demo' && e.event === 'start')
     )
 
     const managedMap = (service as unknown as { sessions: Map<string, { session: { getAllTools: () => Array<{ name: string }> } }> }).sessions
     await waitForCondition(() => {
       const managed = managedMap.get(trustedSession.id)
-      return Boolean(managed?.session.getAllTools().some((t) => t.name === 'mcp__vaultdemo__ping'))
+      return Boolean(managed?.session.getAllTools().some((t) => t.name === 'mcp__projectdemo__ping'))
     })
   })
 })

@@ -1,11 +1,11 @@
 /**
- * Extension-agnostic example vault scaffolder for onboarding.
+ * Extension-agnostic example project scaffolder for onboarding.
  *
- * Creates a temporary vault in a writable temp directory (e.g., `<os.tmpdir()>/piframe-example-vault`)
+ * Creates a temporary project in a writable temp directory (e.g., `<os.tmpdir()>/piframe-example-project`)
  * using the user's real global Pi environment (never creating an isolated Pi agent dir),
- * populates it from whichever installed extensions provide `dev-fixtures/vault/` or
+ * populates it from whichever installed extensions provide `dev-fixtures/project/` or
  * `dev-fixtures/seed.mjs`, writes a generic starter `Welcome.md` if none was seeded,
- * and pre-trusts the newly created example vault in Pi's `ProjectTrustStore`.
+ * and pre-trusts the newly created example project in Pi's `ProjectTrustStore`.
  */
 
 import {
@@ -20,27 +20,27 @@ import {
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { setVaultTrustDecision } from '../pi/trust'
+import { setProjectTrustDecision } from '../pi/trust'
 
-export const EXAMPLE_VAULT_DIR_NAME = 'piframe-example-vault'
-export const EXAMPLE_VAULT_SENTINEL_REL_PATH = path.join('.piframe', 'example-vault.json')
+export const EXAMPLE_PROJECT_DIR_NAME = 'piframe-example-project'
+export const EXAMPLE_PROJECT_SENTINEL_REL_PATH = path.join('.piframe', 'example-project.json')
 
-const EXAMPLE_VAULT_SCHEMA_VERSION = 1
+const EXAMPLE_PROJECT_SCHEMA_VERSION = 1
 
-export interface ExampleVaultExtensionSource {
+export interface ExampleProjectExtensionSource {
   id: string
   rootDir: string
 }
 
-export interface ScaffoldExampleVaultOptions {
-  extensions: ReadonlyArray<ExampleVaultExtensionSource>
+export interface ScaffoldExampleProjectOptions {
+  extensions: ReadonlyArray<ExampleProjectExtensionSource>
   baseDir?: string
   dirName?: string
   piAgentDir?: string
 }
 
-export interface ScaffoldExampleVaultResult {
-  vaultPath: string
+export interface ScaffoldExampleProjectResult {
+  projectPath: string
   seededExtensionIds: string[]
   warnings: string[]
 }
@@ -67,15 +67,15 @@ function isWithinDir(rootDir: string, candidatePath: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
-function isManagedExampleVault(dirPath: string): boolean {
-  return existsSync(path.join(dirPath, EXAMPLE_VAULT_SENTINEL_REL_PATH))
+function isManagedExampleProject(dirPath: string): boolean {
+  return existsSync(path.join(dirPath, EXAMPLE_PROJECT_SENTINEL_REL_PATH))
 }
 
 function isEmptyDir(dirPath: string): boolean {
   return readdirSync(dirPath).length === 0
 }
 
-function copyTreeSafely(srcDir: string, destDir: string, vaultRoot: string): boolean {
+function copyTreeSafely(srcDir: string, destDir: string, projectRoot: string): boolean {
   if (!existsSync(srcDir)) return false
   mkdirSync(destDir, { recursive: true })
   let copiedAny = false
@@ -83,9 +83,9 @@ function copyTreeSafely(srcDir: string, destDir: string, vaultRoot: string): boo
     if (entry.name === '.DS_Store' || entry.isSymbolicLink()) continue
     const srcPath = path.join(srcDir, entry.name)
     const destPath = path.resolve(destDir, entry.name)
-    if (!isWithinDir(vaultRoot, destPath)) continue
+    if (!isWithinDir(projectRoot, destPath)) continue
     if (entry.isDirectory()) {
-      if (copyTreeSafely(srcPath, destPath, vaultRoot)) {
+      if (copyTreeSafely(srcPath, destPath, projectRoot)) {
         copiedAny = true
       }
     } else if (entry.isFile()) {
@@ -97,13 +97,13 @@ function copyTreeSafely(srcDir: string, destDir: string, vaultRoot: string): boo
   return copiedAny
 }
 
-function resolveTargetVaultDir(baseDir: string, dirName: string): string {
+function resolveTargetProjectDir(baseDir: string, dirName: string): string {
   const canonicalBase = canonicalizePath(baseDir)
   const preferred = path.join(canonicalBase, dirName)
   if (!existsSync(preferred)) {
     return preferred
   }
-  if (isManagedExampleVault(preferred) || isEmptyDir(preferred)) {
+  if (isManagedExampleProject(preferred) || isEmptyDir(preferred)) {
     rmSync(preferred, { recursive: true, force: true })
     return preferred
   }
@@ -112,44 +112,44 @@ function resolveTargetVaultDir(baseDir: string, dirName: string): string {
     const candidate = path.join(canonicalBase, `${dirName}-${Date.now()}-${attempt}`)
     if (!existsSync(candidate)) return candidate
   }
-  throw new Error(`Could not allocate a clean example vault directory under ${canonicalBase}.`)
+  throw new Error(`Could not allocate a clean example project directory under ${canonicalBase}.`)
 }
 
 function buildFallbackWelcomeMarkdown(): string {
   return [
-    '# Welcome to the piframe Example Vault',
+    '# Welcome to the piframe Example Project',
     '',
-    'This temporary example vault was created so you can explore piframe right away using your main global Pi setup.',
+    'This temporary example project was created so you can explore piframe right away using your main global Pi setup.',
     '',
     '## Getting Started',
     '',
     '- Open **Settings → Extensions** anytime to install or manage file viewers, workspaces, and Pi tools.',
     '- Open **Settings → Providers** to connect an AI provider for Pi chat.',
-    '- When you are ready to work on your own files, use **File → Open Vault…** to open any folder on disk.',
+    '- When you are ready to work on your own files, use **File → Open Project…** to open any folder on disk.',
     ''
   ].join('\n')
 }
 
-export async function scaffoldExampleVault(
-  options: ScaffoldExampleVaultOptions
-): Promise<ScaffoldExampleVaultResult> {
+export async function scaffoldExampleProject(
+  options: ScaffoldExampleProjectOptions
+): Promise<ScaffoldExampleProjectResult> {
   const baseDir = options.baseDir ?? tmpdir()
-  const dirName = options.dirName ?? EXAMPLE_VAULT_DIR_NAME
+  const dirName = options.dirName ?? EXAMPLE_PROJECT_DIR_NAME
   mkdirSync(baseDir, { recursive: true })
 
-  const vaultDir = resolveTargetVaultDir(baseDir, dirName)
-  mkdirSync(vaultDir, { recursive: true })
+  const projectDir = resolveTargetProjectDir(baseDir, dirName)
+  mkdirSync(projectDir, { recursive: true })
 
   const sortedExtensions = [...options.extensions].sort((a, b) => a.id.localeCompare(b.id))
   const seededSet = new Set<string>()
   const warnings: string[] = []
 
-  // Pass 1: Copy static dev-fixtures/vault/ trees from installed extensions.
+  // Pass 1: Copy static dev-fixtures/project/ trees from installed extensions.
   for (const ext of sortedExtensions) {
-    const staticVaultFixtures = path.join(ext.rootDir, 'dev-fixtures', 'vault')
-    if (!existsSync(staticVaultFixtures)) continue
+    const staticProjectFixtures = path.join(ext.rootDir, 'dev-fixtures', 'project')
+    if (!existsSync(staticProjectFixtures)) continue
     try {
-      if (copyTreeSafely(staticVaultFixtures, vaultDir, vaultDir)) {
+      if (copyTreeSafely(staticProjectFixtures, projectDir, projectDir)) {
         seededSet.add(ext.id)
       }
     } catch (err) {
@@ -166,10 +166,10 @@ export async function scaffoldExampleVault(
     try {
       const moduleUrl = `${pathToFileURL(seedPath).href}?t=${Date.now()}`
       const mod = (await import(/* @vite-ignore */ moduleUrl)) as {
-        seed?: (ctx: { vaultDir: string; extensionDir: string }) => Promise<void> | void
+        seed?: (ctx: { projectDir: string; extensionDir: string }) => Promise<void> | void
       }
       if (typeof mod.seed === 'function') {
-        await mod.seed({ vaultDir, extensionDir: ext.rootDir })
+        await mod.seed({ projectDir, extensionDir: ext.rootDir })
         seededSet.add(ext.id)
       }
     } catch (err) {
@@ -179,19 +179,19 @@ export async function scaffoldExampleVault(
     }
   }
 
-  // Ensure the vault always has a starter file even if no installed extension ships fixtures.
-  const welcomePath = path.join(vaultDir, 'Welcome.md')
+  // Ensure the project always has a starter file even if no installed extension ships fixtures.
+  const welcomePath = path.join(projectDir, 'Welcome.md')
   if (!existsSync(welcomePath)) {
     writeFileSync(welcomePath, buildFallbackWelcomeMarkdown(), 'utf8')
   }
 
-  const sentinelPath = path.join(vaultDir, EXAMPLE_VAULT_SENTINEL_REL_PATH)
+  const sentinelPath = path.join(projectDir, EXAMPLE_PROJECT_SENTINEL_REL_PATH)
   mkdirSync(path.dirname(sentinelPath), { recursive: true })
   writeFileSync(
     sentinelPath,
     `${JSON.stringify(
       {
-        version: EXAMPLE_VAULT_SCHEMA_VERSION,
+        version: EXAMPLE_PROJECT_SCHEMA_VERSION,
         createdAt: new Date().toISOString(),
         seededExtensions: [...seededSet].sort()
       },
@@ -201,12 +201,12 @@ export async function scaffoldExampleVault(
     'utf8'
   )
 
-  // Pre-trust the newly created example vault in the user's global Pi ProjectTrustStore
-  // so vault-local `.pi/piframe-extension-data/` fixtures load cleanly on open.
-  setVaultTrustDecision(vaultDir, 'approved', { piAgentDir: options.piAgentDir })
+  // Pre-trust the newly created example project in the user's global Pi ProjectTrustStore
+  // so project-local `.pi/piframe-extension-data/` fixtures load cleanly on open.
+  setProjectTrustDecision(projectDir, 'approved', { piAgentDir: options.piAgentDir })
 
   return {
-    vaultPath: canonicalizePath(vaultDir),
+    projectPath: canonicalizePath(projectDir),
     seededExtensionIds: [...seededSet].sort(),
     warnings
   }

@@ -27,9 +27,9 @@ import {
   resolveRevealableAttachmentPath,
   sanitizeAttachmentFileName,
   stageChatMediaEntries,
-  stageVaultChatMedia
+  stageProjectChatMedia
 } from '../../src/main/pi/media-attachments'
-import { createPiframeAssetHandler, peekChatMediaStagingDir } from '../../src/main/vault'
+import { createPiframeAssetHandler, peekChatMediaStagingDir } from '../../src/main/project'
 
 const TINY_PNG = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -39,20 +39,20 @@ const TINY_PNG = Buffer.from([
 ])
 
 describe('pi/media-attachments (images + general file attachments)', () => {
-  let vaultDir: string
+  let projectDir: string
   let externalDir: string
   let piframeHomeDir: string
 
   beforeEach(() => {
     cleanupChatMediaStagingDir()
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-media-vault-'))
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-media-project-'))
     externalDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-media-ext-'))
     piframeHomeDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-media-home-'))
   })
 
   afterEach(() => {
     cleanupChatMediaStagingDir()
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
     rmSync(externalDir, { recursive: true, force: true })
     rmSync(piframeHomeDir, { recursive: true, force: true })
   })
@@ -79,10 +79,10 @@ describe('pi/media-attachments (images + general file attachments)', () => {
     expect(att.url).toBe(`piframe-asset://chat-media/${att.storageName}`)
     const diskPath = path.join(stagingDir, att.storageName)
     expect(existsSync(diskPath)).toBe(true)
-    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
+    expect(existsSync(path.join(projectDir, '.piframe'))).toBe(false)
 
     // Protocol handler shares the same per-process staging directory
-    const handler = createPiframeAssetHandler(() => vaultDir)
+    const handler = createPiframeAssetHandler(() => projectDir)
     const res = await handler(new Request(att.url))
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('image/png')
@@ -131,7 +131,7 @@ describe('pi/media-attachments (images + general file attachments)', () => {
     expect(res.attachments[2]?.size).toBe(0)
 
     // Staged non-image draft files must NEVER be served over piframe-asset://chat-media/
-    const handler = createPiframeAssetHandler(() => vaultDir)
+    const handler = createPiframeAssetHandler(() => projectDir)
     const blocked = await handler(
       new Request(`piframe-asset://chat-media/files/${encodeURIComponent(res.attachments[0]!.storageName)}`)
     )
@@ -165,56 +165,56 @@ describe('pi/media-attachments (images + general file attachments)', () => {
     expect(oversizedImg.rejected[0]?.reason).toContain('exceeds maximum size')
   })
 
-  it('references vault non-image files in place (without copying) while keeping vault images base64-staged, and rejects protected vault files', () => {
-    mkdirSync(path.join(vaultDir, 'imgs'), { recursive: true })
-    mkdirSync(path.join(vaultDir, 'docs'), { recursive: true })
-    writeFileSync(path.join(vaultDir, 'imgs/pic.png'), TINY_PNG)
-    writeFileSync(path.join(vaultDir, 'docs/spec.md'), '# Spec\n')
-    writeFileSync(path.join(vaultDir, 'docs/secret.pdf'), '%PDF-secret')
+  it('references project non-image files in place (without copying) while keeping project images base64-staged, and rejects protected project files', () => {
+    mkdirSync(path.join(projectDir, 'imgs'), { recursive: true })
+    mkdirSync(path.join(projectDir, 'docs'), { recursive: true })
+    writeFileSync(path.join(projectDir, 'imgs/pic.png'), TINY_PNG)
+    writeFileSync(path.join(projectDir, 'docs/spec.md'), '# Spec\n')
+    writeFileSync(path.join(projectDir, 'docs/secret.pdf'), '%PDF-secret')
 
     const isProtected = (rel: string) => rel === 'docs/secret.pdf'
 
-    // Vault image still goes through ephemeral image staging
-    const imgRes = stageVaultChatMedia(vaultDir, 'imgs/pic.png', { isProtectedVaultPath: isProtected })
+    // Project image still goes through ephemeral image staging
+    const imgRes = stageProjectChatMedia(projectDir, 'imgs/pic.png', { isProtectedProjectPath: isProtected })
     expect(imgRes.rejected).toEqual([])
     expect(imgRes.attachments).toHaveLength(1)
     expect(imgRes.attachments[0]?.kind).toBe('image')
 
-    // Vault non-image via stageVaultChatMedia: referenced in place, no copy
-    const docRes = stageVaultChatMedia(vaultDir, 'docs/spec.md', { isProtectedVaultPath: isProtected })
+    // Project non-image via stageProjectChatMedia: referenced in place, no copy
+    const docRes = stageProjectChatMedia(projectDir, 'docs/spec.md', { isProtectedProjectPath: isProtected })
     expect(docRes.rejected).toEqual([])
     expect(docRes.attachments).toHaveLength(1)
     expect(docRes.attachments[0]).toMatchObject({
       kind: 'file',
-      source: 'vault',
+      source: 'project',
       name: 'spec.md',
       filePath: 'docs/spec.md',
       storageName: '',
       url: ''
     })
 
-    // Vault non-image dropped/picked via OS sourcePath: also detected as vault file, no copy
-    const osDropVaultRes = stageChatMediaEntries(
-      [{ name: 'spec.md', sourcePath: path.join(vaultDir, 'docs/spec.md') }],
-      { vaultPath: vaultDir, isProtectedVaultPath: isProtected }
+    // Project non-image dropped/picked via OS sourcePath: also detected as project file, no copy
+    const osDropProjectRes = stageChatMediaEntries(
+      [{ name: 'spec.md', sourcePath: path.join(projectDir, 'docs/spec.md') }],
+      { projectPath: projectDir, isProtectedProjectPath: isProtected }
     )
-    expect(osDropVaultRes.rejected).toEqual([])
-    expect(osDropVaultRes.attachments[0]).toMatchObject({
+    expect(osDropProjectRes.rejected).toEqual([])
+    expect(osDropProjectRes.attachments[0]).toMatchObject({
       kind: 'file',
-      source: 'vault',
+      source: 'project',
       filePath: 'docs/spec.md',
       storageName: ''
     })
-    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
+    expect(existsSync(path.join(projectDir, '.piframe'))).toBe(false)
 
-    // Protected vault file rejected via both vault drag and OS drop
-    const protVault = stageVaultChatMedia(vaultDir, 'docs/secret.pdf', { isProtectedVaultPath: isProtected })
-    expect(protVault.attachments).toEqual([])
-    expect(protVault.rejected[0]?.reason).toBe('Protected files cannot be attached directly to chat.')
+    // Protected project file rejected via both project drag and OS drop
+    const protProject = stageProjectChatMedia(projectDir, 'docs/secret.pdf', { isProtectedProjectPath: isProtected })
+    expect(protProject.attachments).toEqual([])
+    expect(protProject.rejected[0]?.reason).toBe('Protected files cannot be attached directly to chat.')
 
     const protOs = stageChatMediaEntries(
-      [{ name: 'secret.pdf', sourcePath: path.join(vaultDir, 'docs/secret.pdf') }],
-      { vaultPath: vaultDir, isProtectedVaultPath: isProtected }
+      [{ name: 'secret.pdf', sourcePath: path.join(projectDir, 'docs/secret.pdf') }],
+      { projectPath: projectDir, isProtectedProjectPath: isProtected }
     )
     expect(protOs.attachments).toEqual([])
     expect(protOs.rejected[0]?.reason).toBe('Protected files cannot be attached directly to chat.')
@@ -340,11 +340,11 @@ describe('pi/media-attachments (images + general file attachments)', () => {
     expect(sanitizeAttachmentFileName('Q4 Report (final): v2.pdf')).toBe('Q4 Report (final): v2.pdf')
   })
 
-  it('commitFiles normalizes vault paths and re-checks protection against realpath-resolved symlinks', () => {
-    mkdirSync(path.join(vaultDir, 'docs'), { recursive: true })
-    const specPath = path.join(vaultDir, 'docs/spec.md')
-    const secretBacking = path.join(vaultDir, 'docs/secret.pdf.enc')
-    const aliasLink = path.join(vaultDir, 'docs/alias.pdf')
+  it('commitFiles normalizes project paths and re-checks protection against realpath-resolved symlinks', () => {
+    mkdirSync(path.join(projectDir, 'docs'), { recursive: true })
+    const specPath = path.join(projectDir, 'docs/spec.md')
+    const secretBacking = path.join(projectDir, 'docs/secret.pdf.enc')
+    const aliasLink = path.join(projectDir, 'docs/alias.pdf')
     writeFileSync(specPath, '# Spec\n')
     writeFileSync(secretBacking, 'ciphertext')
     symlinkSync(secretBacking, aliasLink)
@@ -352,14 +352,14 @@ describe('pi/media-attachments (images + general file attachments)', () => {
     const store = new ChatMediaStore(undefined, undefined, piframeHomeDir)
     const isProtected = (rel: string) => rel === 'docs/secret.pdf.enc'
 
-    // Unnormalized vault path is normalized in committed output
+    // Unnormalized project path is normalized in committed output
     const ok = store.commitFiles(
       'sess-norm',
       [
         {
           id: 'v1',
           kind: 'file',
-          source: 'vault',
+          source: 'project',
           name: 'spec.md',
           mimeType: '',
           size: 7,
@@ -368,11 +368,11 @@ describe('pi/media-attachments (images + general file attachments)', () => {
           url: ''
         }
       ],
-      { vaultPath: vaultDir, isProtectedVaultPath: isProtected }
+      { projectPath: projectDir, isProtectedProjectPath: isProtected }
     )
     expect(ok.files[0]?.path).toBe('docs/spec.md')
 
-    // In-vault symlink pointing to a protected backing file is rejected on commit
+    // In-project symlink pointing to a protected backing file is rejected on commit
     expect(() =>
       store.commitFiles(
         'sess-symlink',
@@ -380,7 +380,7 @@ describe('pi/media-attachments (images + general file attachments)', () => {
           {
             id: 'v2',
             kind: 'file',
-            source: 'vault',
+            source: 'project',
             name: 'alias.pdf',
             mimeType: '',
             size: 10,
@@ -389,7 +389,7 @@ describe('pi/media-attachments (images + general file attachments)', () => {
             url: ''
           }
         ],
-        { vaultPath: vaultDir, isProtectedVaultPath: isProtected }
+        { projectPath: projectDir, isProtectedProjectPath: isProtected }
       )
     ).toThrow('Protected files cannot be attached directly to chat.')
   })

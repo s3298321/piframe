@@ -2,14 +2,14 @@ import { existsSync, lstatSync, readdirSync, watch, type FSWatcher, unlinkSync }
 import path from 'node:path'
 import { SessionManager, type SettingsManager } from '@earendil-works/pi-coding-agent'
 import type { PiSessionSummary } from '../../shared/types'
-import { ensureSessionsDir, resolveVaultSessionsDir } from './session-dir'
+import { ensureSessionsDir, resolveProjectSessionsDir } from './session-dir'
 import {
   cwdMatches, readDiskSession, readSessionHeader, scanSessionsDir, type UnifiedDiskSessionEntry
 } from './session-store'
 
-/** One repository per service. A directory name is never proof of vault membership. */
+/** One repository per service. A directory name is never proof of project membership. */
 export class SessionRepository {
-  private vault = ''
+  private project = ''
   private directory = ''
   private readonly cache = new Map<string, UnifiedDiskSessionEntry>()
   private watcher?: FSWatcher
@@ -26,13 +26,13 @@ export class SessionRepository {
     private readonly debounceMs = 150
   ) {}
 
-  configure(vault: string, create = false): string {
-    const { dir } = resolveVaultSessionsDir(vault, {
+  configure(project: string, create = false): string {
+    const { dir } = resolveProjectSessionsDir(project, {
       agentDir: this.agentDir, settingsManager: this.settings()
     })
-    if (this.vault !== vault || this.directory !== dir) {
+    if (this.project !== project || this.directory !== dir) {
       this.stop()
-      this.vault = vault
+      this.project = project
       this.directory = dir
     }
     if (create) ensureSessionsDir(dir)
@@ -100,7 +100,7 @@ export class SessionRepository {
     const before = new Map(this.cache)
     let incomplete = false
     const summaries = scanSessionsDir(this.directory, {
-      filterCwd: this.vault, cache: this.cache, unreadSessionIds,
+      filterCwd: this.project, cache: this.cache, unreadSessionIds,
       onReadError: () => { incomplete = true }
     })
     if (incomplete) this.retry()
@@ -114,11 +114,11 @@ export class SessionRepository {
 
   /** Recheck even a warm lookup before handing a file to Pi or deleting it. */
   inspect(id: string, file: string): 'valid' | 'missing' | 'invalid' | 'unavailable' {
-    if (!this.vault || path.dirname(file) !== this.directory || !file.endsWith('.jsonl')) return 'invalid'
+    if (!this.project || path.dirname(file) !== this.directory || !file.endsWith('.jsonl')) return 'invalid'
     try {
       if (!lstatSync(file).isFile()) return 'invalid'
       const header = readSessionHeader(file)
-      return header?.id === id && cwdMatches(header.cwd, this.vault) ? 'valid' : 'invalid'
+      return header?.id === id && cwdMatches(header.cwd, this.project) ? 'valid' : 'invalid'
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
       this.retry()
@@ -144,7 +144,7 @@ export class SessionRepository {
 
   open(id: string, file: string): SessionManager {
     const manager = SessionManager.open(file, this.directory)
-    if (manager.getSessionId() !== id || !cwdMatches(manager.getCwd(), this.vault)) {
+    if (manager.getSessionId() !== id || !cwdMatches(manager.getCwd(), this.project)) {
       throw new Error('Session changed while opening.')
     }
     return manager
@@ -152,7 +152,7 @@ export class SessionRepository {
 
   summary(id: string, file: string): PiSessionSummary | null {
     try {
-      const entry = readDiskSession(file, this.vault, this.cache.get(id))
+      const entry = readDiskSession(file, this.project, this.cache.get(id))
       if (entry?.sessionId !== id) return null
       this.cache.set(id, entry)
       return entry.diskSummary
@@ -166,7 +166,7 @@ export class SessionRepository {
   }
 
   delete(id: string, file: string): void {
-    if (this.inspect(id, file) !== 'valid') throw new Error('Session no longer belongs to this vault.')
+    if (this.inspect(id, file) !== 'valid') throw new Error('Session no longer belongs to this project.')
     unlinkSync(file)
     this.forget(id)
   }

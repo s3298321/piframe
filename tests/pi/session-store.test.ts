@@ -22,16 +22,16 @@ import {
 
 describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
   let tmpDir: string
-  let vaultDir: string
+  let projectDir: string
   let agentDir: string
   let sessionsDir: string
 
   beforeEach(() => {
     tmpDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-sessions-'))
-    vaultDir = path.join(tmpDir, 'vault')
+    projectDir = path.join(tmpDir, 'project')
     agentDir = path.join(tmpDir, 'agent')
-    mkdirSync(vaultDir, { recursive: true })
-    sessionsDir = ensureSessionsDir(getPiDefaultSessionDir(vaultDir, agentDir))
+    mkdirSync(projectDir, { recursive: true })
+    sessionsDir = ensureSessionsDir(getPiDefaultSessionDir(projectDir, agentDir))
   })
 
   afterEach(() => {
@@ -45,7 +45,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
         version: 3,
         id: 'sess-tree-1',
         timestamp: '2026-10-01T10:00:00.000Z',
-        cwd: vaultDir
+        cwd: projectDir
       }),
       JSON.stringify({
         type: 'model_change',
@@ -188,7 +188,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     expect(diskMessages).toHaveLength(3)
   })
 
-  it('scans vault sessions and searches both titles and contents with snippets', async () => {
+  it('scans project sessions and searches both titles and contents with snippets', async () => {
     const f1 = path.join(sessionsDir, 's1.jsonl')
     writeFileSync(
       f1,
@@ -256,7 +256,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
         version: 3,
         id: 'sess-legacy-media',
         timestamp: '2026-10-01T10:00:00.000Z',
-        cwd: vaultDir
+        cwd: projectDir
       }),
       JSON.stringify({
         type: 'custom',
@@ -316,7 +316,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
         version: 3,
         id: 'sess-long-tool',
         timestamp: '2026-10-01T10:00:00.000Z',
-        cwd: vaultDir
+        cwd: projectDir
       }),
       JSON.stringify({
         type: 'message',
@@ -390,10 +390,10 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     expect(findToolResultOutputInBranch(parsed.branch, 'tc-long')).toBe(longOutput)
     expect(findToolResultOutputInBranch(parsed.branch, 'missing')).toBeNull()
     expect(
-      readToolResultOutputFromDisk(sessionFile, 'tc-long', { id: 'sess-long-tool', vault: vaultDir })
+      readToolResultOutputFromDisk(sessionFile, 'tc-long', { id: 'sess-long-tool', project: projectDir })
     ).toBe(longOutput)
     expect(
-      readToolResultOutputFromDisk(sessionFile, 'tc-long', { id: 'wrong-id', vault: vaultDir })
+      readToolResultOutputFromDisk(sessionFile, 'tc-long', { id: 'wrong-id', project: projectDir })
     ).toBeNull()
   })
 
@@ -409,16 +409,16 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     mkdirSync(path.dirname(stagedPath), { recursive: true })
     writeFileSync(stagedPath, Buffer.from('%PDF-1.4-hello'))
 
-    const vaultDoc = path.join(vaultDir, 'docs', '日本語 file.csv')
-    mkdirSync(path.dirname(vaultDoc), { recursive: true })
-    writeFileSync(vaultDoc, 'a,b\n1,2\n')
+    const projectDoc = path.join(projectDir, 'docs', '日本語 file.csv')
+    mkdirSync(path.dirname(projectDoc), { recursive: true })
+    writeFileSync(projectDoc, 'a,b\n1,2\n')
 
     const prefix = formatAttachmentsPrefix([
       { source: 'staged', path: stagedPath },
-      { source: 'vault', path: 'docs/日本語 file.csv' }
+      { source: 'project', path: 'docs/日本語 file.csv' }
     ])
     expect(prefix).toBe(
-      `[Attached files]\n- [attached] ${stagedPath}\n- [vault] docs/日本語 file.csv`
+      `[Attached files]\n- [attached] ${stagedPath}\n- [project] docs/日本語 file.csv`
     )
 
     // Compose with quote and user text
@@ -432,7 +432,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     const composed = `${prefix}\n\n${quotePrefix}Summarize both.`
 
     const parsed = extractInlineAttachmentsFromPrompt(composed, 'u1', {
-      vaultPath: vaultDir,
+      projectPath: projectDir,
       piframeHomeDir: piframeHome,
       checkDisk: true
     })
@@ -447,7 +447,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     })
     expect(parsed.attachments[1]).toMatchObject({
       kind: 'file',
-      source: 'vault',
+      source: 'project',
       name: '日本語 file.csv',
       filePath: 'docs/日本語 file.csv',
       size: 8,
@@ -471,7 +471,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
       },
       'u-mixed',
       2000,
-      { vaultPath: vaultDir, piframeHomeDir: piframeHome, checkDisk: true }
+      { projectPath: projectDir, piframeHomeDir: piframeHome, checkDisk: true }
     )
     expect(mixed?.text).toBe('Summarize both.')
     expect(mixed?.quote?.filePath).toBe('docs/日本語 file.csv')
@@ -484,7 +484,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     const afterCleanup = extractInlineAttachmentsFromPrompt(
       `[Attached files]\n- [attached] ${stagedPath}\n- [attached] ${outsideFile}`,
       'u2',
-      { vaultPath: vaultDir, piframeHomeDir: piframeHome, checkDisk: true }
+      { projectPath: projectDir, piframeHomeDir: piframeHome, checkDisk: true }
     )
     expect(afterCleanup.text).toBe('')
     expect(afterCleanup.attachments[0]).toMatchObject({ missing: true, size: 0 })
@@ -496,7 +496,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     ).toBe('Q4 Report (final): v2.pdf')
     expect(
       deriveFallbackTitleFromText(
-        `[Attached files]\n- [attached] ${stagedPath}\n- [vault] docs/日本語 file.csv`
+        `[Attached files]\n- [attached] ${stagedPath}\n- [project] docs/日本語 file.csv`
       )
     ).toBe('[Attached 2 files]')
     expect(deriveFallbackTitleFromText(`${prefix}\n\nAnalyze this report`)).toBe(
@@ -513,7 +513,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
         version: 3,
         id: 'sess-search-att',
         timestamp: '2026-10-01T10:00:00.000Z',
-        cwd: vaultDir
+        cwd: projectDir
       }),
       JSON.stringify({
         type: 'message',
@@ -533,14 +533,49 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     const searchIndex = new SessionSearchIndex()
 
     // Internal header boilerplate & disk path must NOT match search
-    expect(await searchIndex.search('chat-attachments', [summary], vaultDir)).toEqual([])
-    expect(await searchIndex.search('[attached]', [summary], vaultDir)).toEqual([])
+    expect(await searchIndex.search('chat-attachments', [summary], projectDir)).toEqual([])
+    expect(await searchIndex.search('[attached]', [summary], projectDir)).toEqual([])
 
     // Real user message matches and snippet excludes [Attached files] boilerplate
-    const hits = await searchIndex.search('quarterly revenue', [summary], vaultDir)
+    const hits = await searchIndex.search('quarterly revenue', [summary], projectDir)
     expect(hits).toHaveLength(1)
     expect(hits[0]?.snippet).toContain('Reconcile quarterly revenue totals.')
     expect(hits[0]?.snippet).not.toContain('chat-attachments')
     expect(hits[0]?.snippet).not.toContain('[Attached files]')
+  })
+
+  it('parses historical [vault] attachment tags as source project while writing [project]', () => {
+    const docPath = path.join(projectDir, 'docs', 'spec.md')
+    mkdirSync(path.dirname(docPath), { recursive: true })
+    writeFileSync(docPath, '# Spec\n')
+
+    const serialized = formatAttachmentsPrefix([
+      { source: 'project', path: 'docs/spec.md' }
+    ])
+    expect(serialized).toBe('[Attached files]\n- [project] docs/spec.md')
+
+    const fromLegacy = extractInlineAttachmentsFromPrompt(
+      '[Attached files]\n- [vault] docs/spec.md\n\nSummarize this.',
+      'legacy-1',
+      { projectPath: projectDir, checkDisk: true }
+    )
+    expect(fromLegacy.text).toBe('Summarize this.')
+    expect(fromLegacy.attachments[0]).toMatchObject({
+      kind: 'file',
+      source: 'project',
+      filePath: 'docs/spec.md',
+      missing: false
+    })
+
+    const fromCurrent = extractInlineAttachmentsFromPrompt(`${serialized}\n\nCheck it.`, 'curr-1', {
+      projectPath: projectDir,
+      checkDisk: true
+    })
+    expect(fromCurrent.attachments[0]).toMatchObject({
+      kind: 'file',
+      source: 'project',
+      filePath: 'docs/spec.md',
+      missing: false
+    })
   })
 })

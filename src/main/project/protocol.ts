@@ -1,26 +1,26 @@
 /**
- * Custom Electron protocol `piframe-asset://vault/<relPath>` for safely serving
- * PDFs, images, videos, and inline sketch SVGs from the currently open vault.
+ * Custom Electron protocol `piframe-asset://project/<relPath>` for safely serving
+ * PDFs, images, videos, and inline sketch SVGs from the currently open project.
  */
 
 import { createReadStream, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import * as electron from 'electron'
-import type { VaultFileLayerAssetResult } from './file-layer'
+import type { ProjectFileLayerAssetResult } from './file-layer'
 import { getFileExtension, getMediaMimeType } from './files'
 import {
   fromAssetUrl,
   fromChatMediaUrl,
-  getRealVaultRoot,
+  getRealProjectRoot,
   isPathInsideRoot,
   normalizeRelPath,
   peekChatMediaStagingDir,
   PIFRAME_ASSET_HOST,
   PIFRAME_ASSET_SCHEME,
-  resolveVaultPath,
-  toVaultRelPath,
-  VaultPathError
+  resolveProjectPath,
+  toProjectRelPath,
+  ProjectPathError
 } from './paths'
 
 export const PIFRAME_ASSET_SCHEME_PRIVILEGE = {
@@ -41,46 +41,46 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges'
 }
 
-const VAULT_ORIGIN_PREFIX = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_ASSET_HOST}`
+const PROJECT_ORIGIN_PREFIX = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_ASSET_HOST}`
 
 /**
  * Strict offline CSP for extension-data HTML (under `.pi/` or `.piframe/`)
- * served over `piframe-asset://vault/...`.
+ * served over `piframe-asset://project/...`.
  */
 export const EXTENSION_DATA_HTML_CSP = [
-  "default-src 'self' piframe-asset://vault",
-  "script-src 'self' 'unsafe-inline' piframe-asset://vault",
-  "style-src 'self' 'unsafe-inline' piframe-asset://vault",
-  "img-src 'self' data: blob: piframe-asset://vault",
-  "media-src 'self' blob: piframe-asset://vault",
-  "font-src 'self' data: piframe-asset://vault",
+  "default-src 'self' piframe-asset://project",
+  "script-src 'self' 'unsafe-inline' piframe-asset://project",
+  "style-src 'self' 'unsafe-inline' piframe-asset://project",
+  "img-src 'self' data: blob: piframe-asset://project",
+  "media-src 'self' blob: piframe-asset://project",
+  "font-src 'self' data: piframe-asset://project",
   "connect-src 'none'",
   "object-src 'none'",
-  "base-uri 'self' piframe-asset://vault",
+  "base-uri 'self' piframe-asset://project",
   "form-action 'none'"
 ].join('; ')
 
 /**
- * Vault-only browser-parity CSP for standard vault HTML (outside `.pi/` and `.piframe/`)
- * served over `piframe-asset://vault/...`.
+ * Project-only browser-parity CSP for standard project HTML (outside `.pi/` and `.piframe/`)
+ * served over `piframe-asset://project/...`.
  */
-export const VAULT_HTML_CSP = [
-  "default-src 'self' piframe-asset://vault",
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: piframe-asset://vault",
-  "style-src 'self' 'unsafe-inline' blob: piframe-asset://vault",
-  "img-src 'self' data: blob: piframe-asset://vault",
-  "media-src 'self' data: blob: piframe-asset://vault",
-  "font-src 'self' data: blob: piframe-asset://vault",
-  "connect-src 'self' data: blob: piframe-asset://vault",
-  "worker-src 'self' blob: piframe-asset://vault",
-  "frame-src 'self' blob: piframe-asset://vault",
+export const PROJECT_HTML_CSP = [
+  "default-src 'self' piframe-asset://project",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: piframe-asset://project",
+  "style-src 'self' 'unsafe-inline' blob: piframe-asset://project",
+  "img-src 'self' data: blob: piframe-asset://project",
+  "media-src 'self' data: blob: piframe-asset://project",
+  "font-src 'self' data: blob: piframe-asset://project",
+  "connect-src 'self' data: blob: piframe-asset://project",
+  "worker-src 'self' blob: piframe-asset://project",
+  "frame-src 'self' blob: piframe-asset://project",
   "object-src 'none'",
-  "base-uri 'self' piframe-asset://vault",
-  "form-action 'self' piframe-asset://vault"
+  "base-uri 'self' piframe-asset://project",
+  "form-action 'self' piframe-asset://project"
 ].join('; ')
 
 /** Returns true iff normalized `relPath` targets `.pi`, `.piframe`, or a descendant of either. */
-export function isVaultInternalRelPath(relPath: string): boolean {
+export function isProjectInternalRelPath(relPath: string): boolean {
   let normalized: string
   try {
     normalized = normalizeRelPath(relPath)
@@ -97,39 +97,39 @@ export function isVaultInternalRelPath(relPath: string): boolean {
 }
 
 function getHtmlCsp(relPath: string): string {
-  return isVaultInternalRelPath(relPath) ? EXTENSION_DATA_HTML_CSP : VAULT_HTML_CSP
+  return isProjectInternalRelPath(relPath) ? EXTENSION_DATA_HTML_CSP : PROJECT_HTML_CSP
 }
 
-function isVaultOriginHeader(value: string | null): boolean {
+function isProjectOriginHeader(value: string | null): boolean {
   if (!value) {
     return false
   }
   const lower = value.trim().toLowerCase()
   return (
-    lower === VAULT_ORIGIN_PREFIX ||
-    lower.startsWith(`${VAULT_ORIGIN_PREFIX}/`) ||
-    lower.startsWith(`${VAULT_ORIGIN_PREFIX}?`) ||
-    lower.startsWith(`${VAULT_ORIGIN_PREFIX}#`)
+    lower === PROJECT_ORIGIN_PREFIX ||
+    lower.startsWith(`${PROJECT_ORIGIN_PREFIX}/`) ||
+    lower.startsWith(`${PROJECT_ORIGIN_PREFIX}?`) ||
+    lower.startsWith(`${PROJECT_ORIGIN_PREFIX}#`)
   )
 }
 
-function isFromVaultContext(request: Request): boolean {
+function isFromProjectContext(request: Request): boolean {
   return (
-    isVaultOriginHeader(request.headers.get('referer')) ||
-    isVaultOriginHeader(request.headers.get('origin'))
+    isProjectOriginHeader(request.headers.get('referer')) ||
+    isProjectOriginHeader(request.headers.get('origin'))
   )
 }
 
-function parseVaultRefererRelPath(request: Request): string | null {
+function parseProjectRefererRelPath(request: Request): string | null {
   const referer = request.headers.get('referer')
   if (!referer) {
     return null
   }
   const trimmed = referer.trim()
-  if (!isVaultOriginHeader(trimmed)) {
+  if (!isProjectOriginHeader(trimmed)) {
     return null
   }
-  const normalized = `${VAULT_ORIGIN_PREFIX}${trimmed.slice(VAULT_ORIGIN_PREFIX.length)}`
+  const normalized = `${PROJECT_ORIGIN_PREFIX}${trimmed.slice(PROJECT_ORIGIN_PREFIX.length)}`
   return fromAssetUrl(normalized)
 }
 
@@ -179,7 +179,7 @@ function parseByteRange(
   return { start, end }
 }
 
-export type ProtectedAssetReader = (relPath: string) => VaultFileLayerAssetResult | null
+export type ProtectedAssetReader = (relPath: string) => ProjectFileLayerAssetResult | null
 
 export interface PiframeAssetHandlerOptions {
   readProtectedAsset?: ProtectedAssetReader
@@ -240,12 +240,12 @@ function buildBufferAssetResponse(
 }
 
 /**
- * Creates the Fetch-API request handler for `piframe-asset://vault/...`.
+ * Creates the Fetch-API request handler for `piframe-asset://project/...`.
  * Supports full responses and HTTP byte-range requests (for PDF and video streaming),
- * as well as in-memory decrypted responses for protected vault files (`Cache-Control: no-store`).
+ * as well as in-memory decrypted responses for protected project files (`Cache-Control: no-store`).
  */
 export function createPiframeAssetHandler(
-  getVaultPath: () => string | null,
+  getProjectPath: () => string | null,
   options?: PiframeAssetHandlerOptions
 ): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
@@ -255,7 +255,7 @@ export function createPiframeAssetHandler(
 
     const chatMediaFileName = fromChatMediaUrl(request.url)
     if (chatMediaFileName !== null) {
-      if (isFromVaultContext(request)) {
+      if (isFromProjectContext(request)) {
         return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
       }
       const stagingDir = peekChatMediaStagingDir(options?.chatMediaDir)
@@ -308,9 +308,9 @@ export function createPiframeAssetHandler(
       return new Response(webStream, { status: 200, headers: baseHeaders })
     }
 
-    const vaultPath = getVaultPath()
-    if (vaultPath === null) {
-      return new Response('No active vault', { status: 404, headers: CORS_HEADERS })
+    const projectPath = getProjectPath()
+    if (projectPath === null) {
+      return new Response('No active project', { status: 404, headers: CORS_HEADERS })
     }
 
     const relPath = fromAssetUrl(request.url)
@@ -318,22 +318,22 @@ export function createPiframeAssetHandler(
       return new Response('Forbidden asset URL', { status: 403, headers: CORS_HEADERS })
     }
 
-    // Standard vault HTML must not read internal .pi/ or .piframe/ files. Fail closed if
-    // a vault Referer/Origin cannot be resolved to a verified internal vault path.
-    if (isVaultInternalRelPath(relPath) && isFromVaultContext(request)) {
-      const refRel = parseVaultRefererRelPath(request)
-      if (refRel === null || !isVaultInternalRelPath(refRel)) {
+    // Standard project HTML must not read internal .pi/ or .piframe/ files. Fail closed if
+    // a project Referer/Origin cannot be resolved to a verified internal project path.
+    if (isProjectInternalRelPath(relPath) && isFromProjectContext(request)) {
+      const refRel = parseProjectRefererRelPath(request)
+      if (refRel === null || !isProjectInternalRelPath(refRel)) {
         return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
       }
     }
 
-    // Intercept protected vault files before disk lookup.
+    // Intercept protected project files before disk lookup.
     if (options?.readProtectedAsset) {
-      let protectedResult: VaultFileLayerAssetResult | null = null
+      let protectedResult: ProjectFileLayerAssetResult | null = null
       try {
         protectedResult = options.readProtectedAsset(relPath)
       } catch (err: unknown) {
-        if (err instanceof VaultPathError && err.code === 'ENOENT') {
+        if (err instanceof ProjectPathError && err.code === 'ENOENT') {
           return new Response('Not found', { status: 404, headers: CORS_HEADERS })
         }
         return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
@@ -341,8 +341,8 @@ export function createPiframeAssetHandler(
       if (protectedResult !== null) {
         const isProtectedResult =
           protectedResult.status === 'locked' || protectedResult.isProtected
-        if (isProtectedResult && options.isProtectedPath && isFromVaultContext(request)) {
-          const refRel = parseVaultRefererRelPath(request)
+        if (isProtectedResult && options.isProtectedPath && isFromProjectContext(request)) {
+          const refRel = parseProjectRefererRelPath(request)
           if (refRel === null || !options.isProtectedPath(refRel)) {
             return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
           }
@@ -367,11 +367,11 @@ export function createPiframeAssetHandler(
 
     let absPath: string
     try {
-      absPath = resolveVaultPath(vaultPath, relPath, {
+      absPath = resolveProjectPath(projectPath, relPath, {
         mustExist: true
       })
     } catch (err: unknown) {
-      if (err instanceof VaultPathError && err.code === 'ENOENT') {
+      if (err instanceof ProjectPathError && err.code === 'ENOENT') {
         return new Response('Not found', { status: 404, headers: CORS_HEADERS })
       }
       return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
@@ -384,12 +384,12 @@ export function createPiframeAssetHandler(
       return new Response('Not found', { status: 404, headers: CORS_HEADERS })
     }
 
-    const realRel = toVaultRelPath(getRealVaultRoot(vaultPath), realAbs)
+    const realRel = toProjectRelPath(getRealProjectRoot(projectPath), realAbs)
     const isInternalTarget =
-      isVaultInternalRelPath(relPath) || (realRel !== null && isVaultInternalRelPath(realRel))
-    if (isInternalTarget && isFromVaultContext(request)) {
-      const refRel = parseVaultRefererRelPath(request)
-      if (refRel === null || !isVaultInternalRelPath(refRel)) {
+      isProjectInternalRelPath(relPath) || (realRel !== null && isProjectInternalRelPath(realRel))
+    if (isInternalTarget && isFromProjectContext(request)) {
+      const refRel = parseProjectRefererRelPath(request)
+      if (refRel === null || !isProjectInternalRelPath(refRel)) {
         return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
       }
     }
@@ -418,7 +418,7 @@ export function createPiframeAssetHandler(
         ? {
             'Content-Security-Policy': isInternalTarget
               ? EXTENSION_DATA_HTML_CSP
-              : VAULT_HTML_CSP
+              : PROJECT_HTML_CSP
           }
         : {})
     })
@@ -460,7 +460,7 @@ export function createPiframeAssetHandler(
  * `protocol.registerSchemesAsPrivileged` prior to `app.whenReady()`).
  */
 export function registerPiframeAssetProtocol(
-  getVaultPath: () => string | null,
+  getProjectPath: () => string | null,
   protocolOverride?: ProtocolLike,
   options?: PiframeAssetHandlerOptions
 ): void {
@@ -471,5 +471,5 @@ export function registerPiframeAssetProtocol(
     throw new Error('Electron protocol module is unavailable in this runtime.')
   }
 
-  targetProtocol.handle(PIFRAME_ASSET_SCHEME, createPiframeAssetHandler(getVaultPath, options))
+  targetProtocol.handle(PIFRAME_ASSET_SCHEME, createPiframeAssetHandler(getProjectPath, options))
 }

@@ -1,6 +1,6 @@
 /**
- * Format-agnostic vault file primitives: stat, text/byte reads, atomic writes with
- * SHA-256 conflict detection, CRUD, drag-and-drop import, and recursive VaultTreeNode building.
+ * Format-agnostic project file primitives: stat, text/byte reads, atomic writes with
+ * SHA-256 conflict detection, CRUD, drag-and-drop import, and recursive ProjectTreeNode building.
  */
 
 import { createHash, randomUUID } from 'node:crypto'
@@ -25,15 +25,15 @@ import type {
   FileStatResult,
   FileTextResult,
   FileWriteResult,
-  VaultTreeNode
+  ProjectTreeNode
 } from '../../shared/types'
 import {
-  getRealVaultRoot,
-  isSymlinkEscapingVault,
+  getRealProjectRoot,
+  isSymlinkEscapingProject,
   normalizeRelPath,
-  resolveVaultPath,
+  resolveProjectPath,
   validateEntryName,
-  VaultPathError
+  ProjectPathError
 } from './paths'
 
 export const TEMP_FILE_SUFFIX = '.piframe.tmp'
@@ -117,13 +117,13 @@ export function atomicWriteBytes(absPath: string, data: Uint8Array | string): vo
   }
 }
 
-/** Returns metadata + SHA-256 hash for an existing vault file. */
-export function statVaultFile(vaultPath: string, relPath: string): FileStatResult {
+/** Returns metadata + SHA-256 hash for an existing project file. */
+export function statProjectFile(projectPath: string, relPath: string): FileStatResult {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+  const absPath = resolveProjectPath(projectPath, normalized, { mustExist: true })
   const stat = statSync(absPath)
   if (!stat.isFile()) {
-    throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    throw new ProjectPathError('EINVAL', `Not a file: ${normalized}`)
   }
   const bytes = readFileSync(absPath)
   const name = path.posix.basename(normalized)
@@ -137,13 +137,13 @@ export function statVaultFile(vaultPath: string, relPath: string): FileStatResul
   }
 }
 
-/** Reads an existing vault file as UTF-8 text along with metadata and SHA-256 hash. */
-export function readVaultText(vaultPath: string, relPath: string): FileTextResult {
+/** Reads an existing project file as UTF-8 text along with metadata and SHA-256 hash. */
+export function readProjectText(projectPath: string, relPath: string): FileTextResult {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+  const absPath = resolveProjectPath(projectPath, normalized, { mustExist: true })
   const stat = statSync(absPath)
   if (!stat.isFile()) {
-    throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    throw new ProjectPathError('EINVAL', `Not a file: ${normalized}`)
   }
   const buf = readFileSync(absPath)
   const name = path.posix.basename(normalized)
@@ -158,13 +158,13 @@ export function readVaultText(vaultPath: string, relPath: string): FileTextResul
   }
 }
 
-/** Reads an existing vault file as raw bytes along with metadata and SHA-256 hash. */
-export function readVaultBytes(vaultPath: string, relPath: string): FileBytesResult {
+/** Reads an existing project file as raw bytes along with metadata and SHA-256 hash. */
+export function readProjectBytes(projectPath: string, relPath: string): FileBytesResult {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+  const absPath = resolveProjectPath(projectPath, normalized, { mustExist: true })
   const stat = statSync(absPath)
   if (!stat.isFile()) {
-    throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    throw new ProjectPathError('EINVAL', `Not a file: ${normalized}`)
   }
   const buf = readFileSync(absPath)
   const name = path.posix.basename(normalized)
@@ -179,20 +179,20 @@ export function readVaultBytes(vaultPath: string, relPath: string): FileBytesRes
   }
 }
 
-/** Writes UTF-8 text atomically to a vault file with optional SHA-256 conflict detection. */
-export function writeVaultText(
-  vaultPath: string,
+/** Writes UTF-8 text atomically to a project file with optional SHA-256 conflict detection. */
+export function writeProjectText(
+  projectPath: string,
   relPath: string,
   content: string,
   expectedHash?: string | null
 ): FileWriteResult {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized)
+  const absPath = resolveProjectPath(projectPath, normalized)
 
   if (expectedHash && existsSync(absPath)) {
     const diskStat = statSync(absPath)
     if (!diskStat.isFile()) {
-      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+      throw new ProjectPathError('EINVAL', `Not a file: ${normalized}`)
     }
     const diskBuf = readFileSync(absPath)
     const diskHash = computeSha256(diskBuf)
@@ -218,20 +218,20 @@ export function writeVaultText(
   }
 }
 
-/** Writes raw bytes atomically to a vault file with optional SHA-256 conflict detection. */
-export function writeVaultBytes(
-  vaultPath: string,
+/** Writes raw bytes atomically to a project file with optional SHA-256 conflict detection. */
+export function writeProjectBytes(
+  projectPath: string,
   relPath: string,
   bytes: Uint8Array,
   expectedHash?: string | null
 ): FileBinaryWriteResult {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized)
+  const absPath = resolveProjectPath(projectPath, normalized)
 
   if (expectedHash && existsSync(absPath)) {
     const diskStat = statSync(absPath)
     if (!diskStat.isFile()) {
-      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+      throw new ProjectPathError('EINVAL', `Not a file: ${normalized}`)
     }
     const diskBuf = readFileSync(absPath)
     const diskHash = computeSha256(diskBuf)
@@ -255,79 +255,79 @@ export function writeVaultBytes(
   }
 }
 
-/** Creates a new file inside `parentRelPath` (empty string for vault root). */
-export function createVaultFile(
-  vaultPath: string,
+/** Creates a new file inside `parentRelPath` (empty string for project root). */
+export function createProjectFile(
+  projectPath: string,
   parentRelPath: string,
   name: string,
   initialContent?: string
-): VaultTreeNode {
+): ProjectTreeNode {
   const safeParent = normalizeRelPath(parentRelPath, { allowEmpty: true })
   const safeName = validateEntryName(name)
   const targetRel = safeParent.length > 0 ? `${safeParent}/${safeName}` : safeName
 
-  const parentAbs = resolveVaultPath(vaultPath, safeParent, { allowEmpty: true, mustExist: true })
+  const parentAbs = resolveProjectPath(projectPath, safeParent, { allowEmpty: true, mustExist: true })
   if (!statSync(parentAbs).isDirectory()) {
-    throw new VaultPathError('EINVAL', `Parent is not a folder: ${safeParent}`)
+    throw new ProjectPathError('EINVAL', `Parent is not a folder: ${safeParent}`)
   }
 
-  const targetAbs = resolveVaultPath(vaultPath, targetRel)
+  const targetAbs = resolveProjectPath(projectPath, targetRel)
   if (existsSync(targetAbs)) {
-    throw new VaultPathError('EINVAL', `File already exists: ${targetRel}`)
+    throw new ProjectPathError('EINVAL', `File already exists: ${targetRel}`)
   }
 
   atomicWriteBytes(targetAbs, Buffer.from(initialContent ?? '', 'utf8'))
-  return buildSingleNode(vaultPath, targetRel)
+  return buildSingleNode(projectPath, targetRel)
 }
 
-/** Creates a new folder inside `parentRelPath` (empty string for vault root). */
-export function createVaultFolder(
-  vaultPath: string,
+/** Creates a new folder inside `parentRelPath` (empty string for project root). */
+export function createProjectFolder(
+  projectPath: string,
   parentRelPath: string,
   name: string
-): VaultTreeNode {
+): ProjectTreeNode {
   const safeParent = normalizeRelPath(parentRelPath, { allowEmpty: true })
   const safeName = validateEntryName(name)
   const targetRel = safeParent.length > 0 ? `${safeParent}/${safeName}` : safeName
 
-  const parentAbs = resolveVaultPath(vaultPath, safeParent, { allowEmpty: true, mustExist: true })
+  const parentAbs = resolveProjectPath(projectPath, safeParent, { allowEmpty: true, mustExist: true })
   if (!statSync(parentAbs).isDirectory()) {
-    throw new VaultPathError('EINVAL', `Parent is not a folder: ${safeParent}`)
+    throw new ProjectPathError('EINVAL', `Parent is not a folder: ${safeParent}`)
   }
 
-  const targetAbs = resolveVaultPath(vaultPath, targetRel)
+  const targetAbs = resolveProjectPath(projectPath, targetRel)
   if (existsSync(targetAbs)) {
-    throw new VaultPathError('EINVAL', `Folder already exists: ${targetRel}`)
+    throw new ProjectPathError('EINVAL', `Folder already exists: ${targetRel}`)
   }
 
   mkdirSync(targetAbs)
-  return buildSingleNode(vaultPath, targetRel)
+  return buildSingleNode(projectPath, targetRel)
 }
 
 /** Renames a file or folder in place. */
-export function renameVaultEntry(
-  vaultPath: string,
+export function renameProjectEntry(
+  projectPath: string,
   relPath: string,
   newName: string
-): { oldRelPath: string; newRelPath: string; node: VaultTreeNode } {
+): { oldRelPath: string; newRelPath: string; node: ProjectTreeNode } {
   const oldRel = normalizeRelPath(relPath)
   const safeNewName = validateEntryName(newName)
   const parentDir = path.posix.dirname(oldRel)
   const newRel = parentDir === '.' ? safeNewName : `${parentDir}/${safeNewName}`
 
-  const oldAbs = resolveVaultPath(vaultPath, oldRel, { mustExist: true })
+  const oldAbs = resolveProjectPath(projectPath, oldRel, { mustExist: true })
   if (oldRel === newRel) {
     return {
       oldRelPath: oldRel,
       newRelPath: newRel,
-      node: buildSingleNode(vaultPath, newRel)
+      node: buildSingleNode(projectPath, newRel)
     }
   }
 
-  const newAbs = resolveVaultPath(vaultPath, newRel)
+  const newAbs = resolveProjectPath(projectPath, newRel)
   const isCaseOnlyRename = oldRel.toLowerCase() === newRel.toLowerCase()
   if (!isCaseOnlyRename && existsSync(newAbs)) {
-    throw new VaultPathError('EINVAL', `Target already exists: ${newRel}`)
+    throw new ProjectPathError('EINVAL', `Target already exists: ${newRel}`)
   }
 
   renameSync(oldAbs, newAbs)
@@ -335,7 +335,7 @@ export function renameVaultEntry(
   return {
     oldRelPath: oldRel,
     newRelPath: newRel,
-    node: buildSingleNode(vaultPath, newRel)
+    node: buildSingleNode(projectPath, newRel)
   }
 }
 
@@ -391,12 +391,12 @@ export function uniqueDuplicateName(
 }
 
 /** Duplicates a file or folder into the same parent folder using `" - Copy"` / `" - Copy N"`. */
-export function duplicateVaultEntry(vaultPath: string, relPath: string): VaultTreeNode {
+export function duplicateProjectEntry(projectPath: string, relPath: string): ProjectTreeNode {
   const sourceRel = normalizeRelPath(relPath)
-  const sourceAbs = resolveVaultPath(vaultPath, sourceRel, { mustExist: true })
+  const sourceAbs = resolveProjectPath(projectPath, sourceRel, { mustExist: true })
   const sourceStat = statSync(sourceAbs)
   if (!sourceStat.isFile() && !sourceStat.isDirectory()) {
-    throw new VaultPathError('EINVAL', `Cannot duplicate entry: ${sourceRel}`)
+    throw new ProjectPathError('EINVAL', `Cannot duplicate entry: ${sourceRel}`)
   }
 
   const isFolder = sourceStat.isDirectory()
@@ -409,45 +409,45 @@ export function duplicateVaultEntry(vaultPath: string, relPath: string): VaultTr
     { isFolder }
   )
   const destRel = parentRel === '.' ? destName : `${parentRel}/${destName}`
-  const destAbs = resolveVaultPath(vaultPath, destRel)
+  const destAbs = resolveProjectPath(projectPath, destRel)
 
   if (isFolder) {
     copyDirectoryRecursiveSafe(sourceAbs, destAbs)
   } else {
     copyFileSync(sourceAbs, destAbs, fsConstants.COPYFILE_EXCL)
   }
-  return buildSingleNode(vaultPath, destRel)
+  return buildSingleNode(projectPath, destRel)
 }
 
-/** Alias kept for callers importing `duplicateVaultFile`. */
-export const duplicateVaultFile = duplicateVaultEntry
+/** Alias kept for callers importing `duplicateProjectFile`. */
+export const duplicateProjectFile = duplicateProjectEntry
 
-/** Copies a file or folder into `targetFolderRelPath` (empty string for vault root), keeping the original. */
-export function copyVaultEntry(
-  vaultPath: string,
+/** Copies a file or folder into `targetFolderRelPath` (empty string for project root), keeping the original. */
+export function copyProjectEntry(
+  projectPath: string,
   sourceRelPath: string,
   targetFolderRelPath: string
-): VaultTreeNode {
+): ProjectTreeNode {
   const sourceRel = normalizeRelPath(sourceRelPath)
   const targetFolderRel = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
 
-  const sourceAbs = resolveVaultPath(vaultPath, sourceRel, { mustExist: true })
+  const sourceAbs = resolveProjectPath(projectPath, sourceRel, { mustExist: true })
   const sourceStat = statSync(sourceAbs)
   if (!sourceStat.isFile() && !sourceStat.isDirectory()) {
-    throw new VaultPathError('EINVAL', `Cannot copy entry: ${sourceRel}`)
+    throw new ProjectPathError('EINVAL', `Cannot copy entry: ${sourceRel}`)
   }
 
   const isFolder = sourceStat.isDirectory()
   if (isFolder && (targetFolderRel === sourceRel || targetFolderRel.startsWith(`${sourceRel}/`))) {
-    throw new VaultPathError('EINVAL', `Cannot copy folder into itself: ${sourceRel}`)
+    throw new ProjectPathError('EINVAL', `Cannot copy folder into itself: ${sourceRel}`)
   }
 
-  const targetFolderAbs = resolveVaultPath(vaultPath, targetFolderRel, {
+  const targetFolderAbs = resolveProjectPath(projectPath, targetFolderRel, {
     allowEmpty: true,
     mustExist: true
   })
   if (!statSync(targetFolderAbs).isDirectory()) {
-    throw new VaultPathError('EINVAL', `Copy target is not a folder: ${targetFolderRel}`)
+    throw new ProjectPathError('EINVAL', `Copy target is not a folder: ${targetFolderRel}`)
   }
 
   const baseName = path.posix.basename(sourceRel)
@@ -459,44 +459,44 @@ export function copyVaultEntry(
       )
     : baseName
   const destRel = targetFolderRel.length > 0 ? `${targetFolderRel}/${destName}` : destName
-  const destAbs = resolveVaultPath(vaultPath, destRel)
+  const destAbs = resolveProjectPath(projectPath, destRel)
 
   if (isFolder) {
     copyDirectoryRecursiveSafe(sourceAbs, destAbs)
   } else {
     copyFileSync(sourceAbs, destAbs, fsConstants.COPYFILE_EXCL)
   }
-  return buildSingleNode(vaultPath, destRel)
+  return buildSingleNode(projectPath, destRel)
 }
 
 /** Deletes a file or folder recursively. */
-export function deleteVaultEntry(vaultPath: string, relPath: string): string {
+export function deleteProjectEntry(projectPath: string, relPath: string): string {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+  const absPath = resolveProjectPath(projectPath, normalized, { mustExist: true })
   rmSync(absPath, { recursive: true, force: false })
   return normalized
 }
 
-/** Moves a file or folder into `targetFolderRelPath` (empty string for vault root). */
-export function moveVaultEntry(
-  vaultPath: string,
+/** Moves a file or folder into `targetFolderRelPath` (empty string for project root). */
+export function moveProjectEntry(
+  projectPath: string,
   sourceRelPath: string,
   targetFolderRelPath: string
-): { oldRelPath: string; newRelPath: string; node: VaultTreeNode } {
+): { oldRelPath: string; newRelPath: string; node: ProjectTreeNode } {
   const sourceRel = normalizeRelPath(sourceRelPath)
   const targetFolderRel = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
 
   if (targetFolderRel === sourceRel || targetFolderRel.startsWith(`${sourceRel}/`)) {
-    throw new VaultPathError('EINVAL', `Cannot move folder into itself: ${sourceRel}`)
+    throw new ProjectPathError('EINVAL', `Cannot move folder into itself: ${sourceRel}`)
   }
 
-  const sourceAbs = resolveVaultPath(vaultPath, sourceRel, { mustExist: true })
-  const targetFolderAbs = resolveVaultPath(vaultPath, targetFolderRel, {
+  const sourceAbs = resolveProjectPath(projectPath, sourceRel, { mustExist: true })
+  const targetFolderAbs = resolveProjectPath(projectPath, targetFolderRel, {
     allowEmpty: true,
     mustExist: true
   })
   if (!statSync(targetFolderAbs).isDirectory()) {
-    throw new VaultPathError('EINVAL', `Move target is not a folder: ${targetFolderRel}`)
+    throw new ProjectPathError('EINVAL', `Move target is not a folder: ${targetFolderRel}`)
   }
 
   const baseName = path.posix.basename(sourceRel)
@@ -505,13 +505,13 @@ export function moveVaultEntry(
     return {
       oldRelPath: sourceRel,
       newRelPath: destRel,
-      node: buildSingleNode(vaultPath, destRel)
+      node: buildSingleNode(projectPath, destRel)
     }
   }
 
-  const destAbs = resolveVaultPath(vaultPath, destRel)
+  const destAbs = resolveProjectPath(projectPath, destRel)
   if (existsSync(destAbs)) {
-    throw new VaultPathError('EINVAL', `Target already exists: ${destRel}`)
+    throw new ProjectPathError('EINVAL', `Target already exists: ${destRel}`)
   }
 
   renameSync(sourceAbs, destAbs)
@@ -519,7 +519,7 @@ export function moveVaultEntry(
   return {
     oldRelPath: sourceRel,
     newRelPath: destRel,
-    node: buildSingleNode(vaultPath, destRel)
+    node: buildSingleNode(projectPath, destRel)
   }
 }
 
@@ -563,22 +563,22 @@ function copyDirectoryRecursiveSafe(srcDir: string, destDir: string): void {
   }
 }
 
-/** Imports external files/folders dropped into `targetFolderRelPath` by copying them into the vault. */
+/** Imports external files/folders dropped into `targetFolderRelPath` by copying them into the project. */
 export function importDroppedEntries(
-  vaultPath: string,
+  projectPath: string,
   targetFolderRelPath: string,
   sourcePaths: string[]
-): VaultTreeNode[] {
+): ProjectTreeNode[] {
   const targetFolderRel = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
-  const targetFolderAbs = resolveVaultPath(vaultPath, targetFolderRel, {
+  const targetFolderAbs = resolveProjectPath(projectPath, targetFolderRel, {
     allowEmpty: true,
     mustExist: true
   })
   if (!statSync(targetFolderAbs).isDirectory()) {
-    throw new VaultPathError('EINVAL', `Import target is not a folder: ${targetFolderRel}`)
+    throw new ProjectPathError('EINVAL', `Import target is not a folder: ${targetFolderRel}`)
   }
 
-  const imported: VaultTreeNode[] = []
+  const imported: ProjectTreeNode[] = []
 
   for (const rawSource of sourcePaths) {
     if (typeof rawSource !== 'string' || rawSource.trim().length === 0) {
@@ -598,7 +598,7 @@ export function importDroppedEntries(
     const baseName = path.basename(srcAbs)
     const destName = uniqueImportName(targetFolderAbs, baseName)
     const destRel = targetFolderRel.length > 0 ? `${targetFolderRel}/${destName}` : destName
-    const destAbs = resolveVaultPath(vaultPath, destRel)
+    const destAbs = resolveProjectPath(projectPath, destRel)
 
     if (srcStat.isDirectory()) {
       copyDirectoryRecursiveSafe(srcAbs, destAbs)
@@ -608,13 +608,13 @@ export function importDroppedEntries(
       continue
     }
 
-    imported.push(buildSingleNode(vaultPath, destRel))
+    imported.push(buildSingleNode(projectPath, destRel))
   }
 
   return imported
 }
 
-function compareTreeNodes(a: VaultTreeNode, b: VaultTreeNode): number {
+function compareTreeNodes(a: ProjectTreeNode, b: ProjectTreeNode): number {
   if (a.kind !== b.kind) {
     return a.kind === 'folder' ? -1 : 1
   }
@@ -629,7 +629,7 @@ function compareTreeNodes(a: VaultTreeNode, b: VaultTreeNode): number {
   return a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
 }
 
-function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): VaultTreeNode[] {
+function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): ProjectTreeNode[] {
   let entries
   try {
     entries = readdirSync(dirAbs, { withFileTypes: true })
@@ -637,7 +637,7 @@ function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): Vau
     return []
   }
 
-  const nodes: VaultTreeNode[] = []
+  const nodes: ProjectTreeNode[] = []
 
   for (const entry of entries) {
     if (entry.name.endsWith(TEMP_FILE_SUFFIX)) {
@@ -646,7 +646,7 @@ function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): Vau
     const relPath = parentRel.length > 0 ? `${parentRel}/${entry.name}` : entry.name
 
     const absPath = path.join(dirAbs, entry.name)
-    if (isSymlinkEscapingVault(realRoot, absPath)) {
+    if (isSymlinkEscapingProject(realRoot, absPath)) {
       continue
     }
 
@@ -684,17 +684,17 @@ function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): Vau
 }
 
 /**
- * Recursively scans the vault directory and returns a sorted `VaultTreeNode[]`
+ * Recursively scans the project directory and returns a sorted `ProjectTreeNode[]`
  * (folders first, then alphabetical), skipping hidden system entries and escaping symlinks.
  */
-export function buildVaultTree(vaultPath: string): VaultTreeNode[] {
-  const realRoot = getRealVaultRoot(vaultPath)
+export function buildProjectTree(projectPath: string): ProjectTreeNode[] {
+  const realRoot = getRealProjectRoot(projectPath)
   return scanDirectory(realRoot, '', realRoot)
 }
 
-/** Builds a single VaultTreeNode for a file or folder at `relPath`. */
-export function buildSingleNode(vaultPath: string, relPath: string): VaultTreeNode {
-  const realRoot = getRealVaultRoot(vaultPath)
+/** Builds a single ProjectTreeNode for a file or folder at `relPath`. */
+export function buildSingleNode(projectPath: string, relPath: string): ProjectTreeNode {
+  const realRoot = getRealProjectRoot(projectPath)
   const absPath = path.resolve(realRoot, relPath)
   const stat = statSync(absPath)
   const name = path.posix.basename(relPath)

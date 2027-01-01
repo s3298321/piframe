@@ -18,7 +18,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { PiAuthManager, PiMcpAuthStore, PiMcpService, PiSdkService } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 
 const MOCK_STDIO_MCP_SERVER = `
 import { appendFileSync } from 'node:fs'
@@ -92,11 +92,11 @@ rl.on('close', () => {
 describe('PiMcpService & mcp.json configuration parity', () => {
   let tempDir: string
   let userDataDir: string
-  let vaultDir: string
+  let projectDir: string
   let agentDir: string
   let serverScript: string
   let probeLog: string
-  let vm: VaultManager
+  let vm: ProjectManager
   let authManager: PiAuthManager
   let extManager: PiframeExtensionManager
   let service: PiSdkService
@@ -104,17 +104,17 @@ describe('PiMcpService & mcp.json configuration parity', () => {
   beforeEach(() => {
     tempDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-mcp-svc-')))
     userDataDir = path.join(tempDir, 'user-data')
-    vaultDir = path.join(tempDir, 'vault')
+    projectDir = path.join(tempDir, 'project')
     agentDir = path.join(tempDir, 'pi-agent')
     serverScript = path.join(tempDir, 'mock-probe-server.mjs')
     probeLog = path.join(tempDir, 'probe.log')
     mkdirSync(userDataDir, { recursive: true })
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     mkdirSync(agentDir, { recursive: true })
     writeFileSync(serverScript, MOCK_STDIO_MCP_SERVER, 'utf8')
 
-    vm = new VaultManager({ piframeHomeDir: userDataDir })
-    vm.open(vaultDir)
+    vm = new ProjectManager({ piframeHomeDir: userDataDir })
+    vm.open(projectDir)
     authManager = new PiAuthManager({ agentDir })
     extManager = new PiframeExtensionManager()
     service = new PiSdkService(vm, {
@@ -179,7 +179,7 @@ describe('PiMcpService & mcp.json configuration parity', () => {
     expect(logLines[0]).toBe('spawned')
   })
 
-  it('supports vault override-only entries without duplicating global credentials, preserves $schema, and validates Pi rules', async () => {
+  it('supports project override-only entries without duplicating global credentials, preserves $schema, and validates Pi rules', async () => {
     writeFileSync(
       path.join(agentDir, 'mcp.json'),
       JSON.stringify(
@@ -198,14 +198,14 @@ describe('PiMcpService & mcp.json configuration parity', () => {
       'utf8'
     )
 
-    // Disable global server only in this vault -> writes minimal override in <vault>/.pi/mcp.json
+    // Disable global server only in this project -> writes minimal override in <project>/.pi/mcp.json
     const afterOverride = await service.updateMcpServerPatch('remote', { enabled: false }, true)
     const remote = afterOverride.servers.find((s) => s.name === 'remote')!
     expect(remote.enabled).toBe(false)
-    expect(remote.overridePath).toBe(path.join(vaultDir, '.pi', 'mcp.json'))
+    expect(remote.overridePath).toBe(path.join(projectDir, '.pi', 'mcp.json'))
 
     const projectMcpRaw = JSON.parse(
-      readFileSync(path.join(vaultDir, '.pi', 'mcp.json'), 'utf8')
+      readFileSync(path.join(projectDir, '.pi', 'mcp.json'), 'utf8')
     )
     expect(projectMcpRaw.mcpServers.remote).toEqual({ enabled: false })
 
@@ -294,7 +294,7 @@ describe('PiMcpService & mcp.json configuration parity', () => {
     const mcpSvc = new PiMcpService({ agentDir, authManager })
     try {
       const configured = mcpSvc.listConfiguredServers({
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: true
       })
       expect(configured).toEqual([
@@ -335,7 +335,7 @@ describe('PiMcpService & mcp.json configuration parity', () => {
       authManager,
       runtimePoolIdleMs: 120
     })
-    const ctx = { vaultPath: vaultDir, projectTrusted: true }
+    const ctx = { projectPath: projectDir, projectTrusted: true }
     try {
       const tools = await mcpSvc.listToolsForServer(ctx, 'docs')
       expect(tools).toHaveLength(2)
@@ -403,7 +403,7 @@ describe('PiMcpService & mcp.json configuration parity', () => {
     })
 
     const mcpSvc = new PiMcpService({ agentDir, authManager })
-    const ctx = { vaultPath: vaultDir, projectTrusted: true }
+    const ctx = { projectPath: projectDir, projectTrusted: true }
     try {
       await expect(mcpSvc.callToolOnServer(ctx, 'missing', 'search_docs')).rejects.toMatchObject({
         code: 'MCP_SERVER_NOT_FOUND'

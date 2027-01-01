@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions/manager'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
 import { parseSessionJsonl, summarizeSessionFile } from '../../src/main/pi/session-store'
-import { PiframeStateStore } from '../../src/main/vault/piframe-store'
-import type { VaultAccessPort } from '../../src/main/pi/types'
+import { PiframeStateStore } from '../../src/main/project/piframe-store'
+import type { ProjectAccessPort } from '../../src/main/pi/types'
 
 describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
   let tmpDir: string
-  let vaultDir: string
+  let projectDir: string
   let agentDir: string
   let store: PiframeStateStore
   let authManager: PiAuthManager
@@ -19,26 +19,26 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
 
   beforeEach(() => {
     tmpDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-voice-pi-'))
-    vaultDir = path.join(tmpDir, 'vault')
+    projectDir = path.join(tmpDir, 'project')
     agentDir = path.join(tmpDir, 'agent')
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     store = new PiframeStateStore(agentDir)
-    store.updateSettings(vaultDir, { activeFilePath: 'notes/roadmap.md' })
+    store.updateSettings(projectDir, { activeFilePath: 'notes/roadmap.md' })
 
-    const vaultPort: VaultAccessPort = {
-      getVaultPath: () => vaultDir,
-      getSettings: () => store.getMergedSettings(vaultDir).settings,
-      getUnreadSessionIds: () => store.getUnreadSessionIds(vaultDir),
-      isSessionUnread: (id) => store.isSessionUnread(vaultDir, id),
-      setSessionUnread: (id, unread) => store.setSessionUnread(vaultDir, id, unread),
+    const projectPort: ProjectAccessPort = {
+      getProjectPath: () => projectDir,
+      getSettings: () => store.getMergedSettings(projectDir).settings,
+      getUnreadSessionIds: () => store.getUnreadSessionIds(projectDir),
+      isSessionUnread: (id) => store.isSessionUnread(projectDir, id),
+      setSessionUnread: (id, unread) => store.setSessionUnread(projectDir, id, unread),
       pruneUnreadSessions: (validIds) => {
-        store.pruneUnreadSessions(vaultDir, validIds)
+        store.pruneUnreadSessions(projectDir, validIds)
       }
     }
 
     authManager = new PiAuthManager({ agentDir })
     extensionManager = new PiframeExtensionManager()
-    service = new PiSdkService(vaultPort, { authManager, extensionManager, agentDir })
+    service = new PiSdkService(projectPort, { authManager, extensionManager, agentDir })
   })
 
   afterEach(async () => {
@@ -51,7 +51,7 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
   it('commits voice turns with pi-CLI-safe entries (zero undeclared toolCalls, preserves chat model, hydrates childTools)', async () => {
     const created = await service.createSession()
     const initialContext = await service.getVoiceContext(created.id)
-    expect(initialContext.vaultName).toBe('vault')
+    expect(initialContext.projectName).toBe('project')
     expect('activeFilePath' in initialContext).toBe(false)
     expect(initialContext.recentTurns).toEqual([])
 

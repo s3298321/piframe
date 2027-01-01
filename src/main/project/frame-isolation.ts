@@ -1,13 +1,13 @@
 /**
- * Subframe isolation predicates preventing vault HTML documents served over
- * `piframe-asset://vault/...` from reaching external origins, Electron protocols,
- * chat media, internal `.pi/`/`.piframe/` paths, or protected vault paths.
+ * Subframe isolation predicates preventing project HTML documents served over
+ * `piframe-asset://project/...` from reaching external origins, Electron protocols,
+ * chat media, internal `.pi/`/`.piframe/` paths, or protected project paths.
  */
 
 import { fromAssetUrl, PIFRAME_ASSET_HOST, PIFRAME_ASSET_SCHEME } from './paths'
-import { isVaultInternalRelPath } from './protocol'
+import { isProjectInternalRelPath } from './protocol'
 
-export const VAULT_ASSET_ORIGIN = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_ASSET_HOST}`
+export const PROJECT_ASSET_ORIGIN = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_ASSET_HOST}`
 
 export interface FrameLike {
   readonly url?: string | null
@@ -16,7 +16,7 @@ export interface FrameLike {
   readonly routingId?: number
 }
 
-export interface VaultFrameTrustRecord {
+export interface ProjectFrameTrustRecord {
   url: string
   relPath: string
   isInternal: boolean
@@ -40,11 +40,11 @@ function makeFrameKey(processId: unknown, routingId: unknown): string | null {
 }
 
 /**
- * Main-side immutable tracker of committed subframe vault navigations, immune to
+ * Main-side immutable tracker of committed subframe project navigations, immune to
  * in-page `history.replaceState` / `history.pushState` URL and `Referer` spoofing.
  */
-export class VaultFrameTrustTracker {
-  private readonly records = new Map<string, VaultFrameTrustRecord>()
+export class ProjectFrameTrustTracker {
+  private readonly records = new Map<string, ProjectFrameTrustRecord>()
   private readonly pendingHostNavigations = new Map<string, string>()
 
   recordCommittedNavigation(
@@ -57,12 +57,12 @@ export class VaultFrameTrustTracker {
     if (key === null) {
       return
     }
-    const relPath = parseVaultAssetRelPath(url)
+    const relPath = parseProjectAssetRelPath(url)
     if (relPath !== null) {
       this.records.set(key, {
         url: url.trim(),
         relPath,
-        isInternal: isVaultInternalRelPath(relPath),
+        isInternal: isProjectInternalRelPath(relPath),
         isProtected: Boolean(options?.isProtectedPath?.(relPath))
       })
     } else {
@@ -70,7 +70,7 @@ export class VaultFrameTrustTracker {
     }
   }
 
-  getTrustedFrame(frame: FrameLike | null | undefined): VaultFrameTrustRecord | null {
+  getTrustedFrame(frame: FrameLike | null | undefined): ProjectFrameTrustRecord | null {
     let curr: FrameLike | null | undefined = frame
     while (curr && curr.parent) {
       const key = makeFrameKey(curr.processId, curr.routingId)
@@ -126,14 +126,14 @@ export class VaultFrameTrustTracker {
   }
 }
 
-export interface VaultFrameIsolationOptions {
+export interface ProjectFrameIsolationOptions {
   /** Returns true when `relPath` refers to a protected file or folder. */
   isProtectedPath?: (relPath: string) => boolean
   /** Optional Main-side committed navigation tracker immune to `history.replaceState` spoofing. */
-  trustTracker?: VaultFrameTrustTracker
+  trustTracker?: ProjectFrameTrustTracker
 }
 
-export interface VaultFrameRequestDetails {
+export interface ProjectFrameRequestDetails {
   url: string
   frame?: FrameLike | null
   referrer?: string | null
@@ -141,44 +141,44 @@ export interface VaultFrameRequestDetails {
   resourceType?: string | null
 }
 
-export interface VaultFrameNavigationDetails {
+export interface ProjectFrameNavigationDetails {
   url: string
   isMainFrame: boolean
   frame?: FrameLike | null
   initiator?: string | FrameLike | null
 }
 
-function isVaultOriginUrl(value: string | null | undefined): boolean {
+function isProjectOriginUrl(value: string | null | undefined): boolean {
   if (typeof value !== 'string') {
     return false
   }
   const lower = value.trim().toLowerCase()
   return (
-    lower === VAULT_ASSET_ORIGIN ||
-    lower.startsWith(`${VAULT_ASSET_ORIGIN}/`) ||
-    lower.startsWith(`${VAULT_ASSET_ORIGIN}?`) ||
-    lower.startsWith(`${VAULT_ASSET_ORIGIN}#`)
+    lower === PROJECT_ASSET_ORIGIN ||
+    lower.startsWith(`${PROJECT_ASSET_ORIGIN}/`) ||
+    lower.startsWith(`${PROJECT_ASSET_ORIGIN}?`) ||
+    lower.startsWith(`${PROJECT_ASSET_ORIGIN}#`)
   )
 }
 
-function parseVaultAssetRelPath(rawUrl: string): string | null {
+function parseProjectAssetRelPath(rawUrl: string): string | null {
   const trimmed = rawUrl.trim()
-  if (!isVaultOriginUrl(trimmed)) {
+  if (!isProjectOriginUrl(trimmed)) {
     return null
   }
-  const normalized = `${VAULT_ASSET_ORIGIN}${trimmed.slice(VAULT_ASSET_ORIGIN.length)}`
+  const normalized = `${PROJECT_ASSET_ORIGIN}${trimmed.slice(PROJECT_ASSET_ORIGIN.length)}`
   return fromAssetUrl(normalized)
 }
 
 /**
  * Walks up the frame chain (stopping before the top-level main frame, where `parent` is null)
- * and returns the nearest `piframe-asset://vault/...` document URL, or `null`.
+ * and returns the nearest `piframe-asset://project/...` document URL, or `null`.
  */
-export function getVaultSubframeOriginUrl(frame: FrameLike | null | undefined): string | null {
+export function getProjectSubframeOriginUrl(frame: FrameLike | null | undefined): string | null {
   let curr: FrameLike | null | undefined = frame
   while (curr && curr.parent) {
     const url = curr.url
-    if (typeof url === 'string' && isVaultOriginUrl(url)) {
+    if (typeof url === 'string' && isProjectOriginUrl(url)) {
       return url.trim()
     }
     curr = curr.parent
@@ -186,25 +186,25 @@ export function getVaultSubframeOriginUrl(frame: FrameLike | null | undefined): 
   return null
 }
 
-/** Returns true if `frame` is a vault subframe or a nested descendant of one. */
-export function isVaultSubframe(frame: FrameLike | null | undefined): boolean {
-  return getVaultSubframeOriginUrl(frame) !== null
+/** Returns true if `frame` is a project subframe or a nested descendant of one. */
+export function isProjectSubframe(frame: FrameLike | null | undefined): boolean {
+  return getProjectSubframeOriginUrl(frame) !== null
 }
 
 /**
- * Returns true if `rawUrl` is permitted inside a `piframe-asset://vault/...` subframe.
+ * Returns true if `rawUrl` is permitted inside a `piframe-asset://project/...` subframe.
  */
-export function isAllowedVaultFrameUrl(rawUrl: string): boolean {
+export function isAllowedProjectFrameUrl(rawUrl: string): boolean {
   if (typeof rawUrl !== 'string') {
     return false
   }
   const lower = rawUrl.trim().toLowerCase()
   return (
-    lower.startsWith(`${VAULT_ASSET_ORIGIN}/`) ||
+    lower.startsWith(`${PROJECT_ASSET_ORIGIN}/`) ||
     lower.startsWith('data:') ||
     lower === 'about:blank' ||
     lower === 'about:srcdoc' ||
-    lower.startsWith(`blob:${VAULT_ASSET_ORIGIN}/`) ||
+    lower.startsWith(`blob:${PROJECT_ASSET_ORIGIN}/`) ||
     lower.startsWith('blob:null/')
   )
 }
@@ -217,29 +217,29 @@ function isHostMainFrame(initiator: string | FrameLike | null | undefined): bool
     initiator.parent == null &&
     typeof initiator.url === 'string' &&
     initiator.url.trim().length > 0 &&
-    !isVaultOriginUrl(initiator.url)
+    !isProjectOriginUrl(initiator.url)
   )
 }
 
-function isDisallowedVaultTargetForTrust(
+function isDisallowedProjectTargetForTrust(
   targetUrl: string,
-  trusted: VaultFrameTrustRecord | null,
-  options?: VaultFrameIsolationOptions
+  trusted: ProjectFrameTrustRecord | null,
+  options?: ProjectFrameIsolationOptions
 ): boolean {
-  if (!isAllowedVaultFrameUrl(targetUrl)) {
+  if (!isAllowedProjectFrameUrl(targetUrl)) {
     return true
   }
 
-  if (!isVaultOriginUrl(targetUrl)) {
+  if (!isProjectOriginUrl(targetUrl)) {
     return false
   }
 
-  const targetRel = parseVaultAssetRelPath(targetUrl)
+  const targetRel = parseProjectAssetRelPath(targetUrl)
   if (targetRel === null) {
     return true
   }
 
-  if (isVaultInternalRelPath(targetRel)) {
+  if (isProjectInternalRelPath(targetRel)) {
     if (trusted === null || !trusted.isInternal) {
       return true
     }
@@ -254,36 +254,36 @@ function isDisallowedVaultTargetForTrust(
   return false
 }
 
-function isDisallowedVaultTarget(
+function isDisallowedProjectTarget(
   targetUrl: string,
   originUrl: string,
-  options?: VaultFrameIsolationOptions
+  options?: ProjectFrameIsolationOptions
 ): boolean {
-  if (!isAllowedVaultFrameUrl(targetUrl)) {
+  if (!isAllowedProjectFrameUrl(targetUrl)) {
     return true
   }
 
-  if (!isVaultOriginUrl(targetUrl)) {
+  if (!isProjectOriginUrl(targetUrl)) {
     return false
   }
 
-  const targetRel = parseVaultAssetRelPath(targetUrl)
+  const targetRel = parseProjectAssetRelPath(targetUrl)
   if (targetRel === null) {
     return true
   }
 
-  const originRel = parseVaultAssetRelPath(originUrl)
+  const originRel = parseProjectAssetRelPath(originUrl)
 
-  // Standard vault HTML must not access `.pi/` or `.piframe/` files. Fail closed when
-  // the originating vault URL does not resolve to an internal vault path.
-  if (isVaultInternalRelPath(targetRel)) {
-    if (originRel === null || !isVaultInternalRelPath(originRel)) {
+  // Standard project HTML must not access `.pi/` or `.piframe/` files. Fail closed when
+  // the originating project URL does not resolve to an internal project path.
+  if (isProjectInternalRelPath(targetRel)) {
+    if (originRel === null || !isProjectInternalRelPath(originRel)) {
       return true
     }
   }
 
-  // Unprotected vault HTML must not access protected vault files. Fail closed when
-  // the originating vault URL does not resolve to a protected vault path.
+  // Unprotected project HTML must not access protected project files. Fail closed when
+  // the originating project URL does not resolve to a protected project path.
   if (options?.isProtectedPath?.(targetRel)) {
     if (originRel === null || !options.isProtectedPath(originRel)) {
       return true
@@ -294,42 +294,42 @@ function isDisallowedVaultTarget(
 }
 
 /**
- * Electron `session.webRequest.onBeforeRequest` predicate for isolating vault subframes.
+ * Electron `session.webRequest.onBeforeRequest` predicate for isolating project subframes.
  */
-export function shouldBlockVaultFrameRequest(
-  details: VaultFrameRequestDetails,
-  options?: VaultFrameIsolationOptions
+export function shouldBlockProjectFrameRequest(
+  details: ProjectFrameRequestDetails,
+  options?: ProjectFrameIsolationOptions
 ): boolean {
   if (
     details.resourceType === 'subFrame' &&
     options?.trustTracker?.consumeHostNavigation(details.frame, details.url)
   ) {
-    if (!isAllowedVaultFrameUrl(details.url)) {
+    if (!isAllowedProjectFrameUrl(details.url)) {
       return true
     }
-    return isVaultOriginUrl(details.url) && parseVaultAssetRelPath(details.url) === null
+    return isProjectOriginUrl(details.url) && parseProjectAssetRelPath(details.url) === null
   }
 
   if (options?.trustTracker) {
     const trusted = options.trustTracker.getTrustedFrame(details.frame)
-    const fromVaultContext =
+    const fromProjectContext =
       trusted !== null ||
-      isVaultSubframe(details.frame) ||
+      isProjectSubframe(details.frame) ||
       (details.resourceType !== 'mainFrame' &&
-        (isVaultOriginUrl(details.referrer) || isVaultOriginUrl(details.initiatorOrigin)))
+        (isProjectOriginUrl(details.referrer) || isProjectOriginUrl(details.initiatorOrigin)))
 
-    if (!fromVaultContext) {
+    if (!fromProjectContext) {
       return false
     }
 
-    return isDisallowedVaultTargetForTrust(details.url, trusted, options)
+    return isDisallowedProjectTargetForTrust(details.url, trusted, options)
   }
 
-  let originUrl = getVaultSubframeOriginUrl(details.frame)
+  let originUrl = getProjectSubframeOriginUrl(details.frame)
   if (originUrl === null && details.resourceType !== 'mainFrame') {
-    if (isVaultOriginUrl(details.referrer)) {
+    if (isProjectOriginUrl(details.referrer)) {
       originUrl = details.referrer!.trim()
-    } else if (isVaultOriginUrl(details.initiatorOrigin)) {
+    } else if (isProjectOriginUrl(details.initiatorOrigin)) {
       originUrl = details.initiatorOrigin!.trim()
     }
   }
@@ -338,26 +338,26 @@ export function shouldBlockVaultFrameRequest(
     return false
   }
 
-  return isDisallowedVaultTarget(details.url, originUrl, options)
+  return isDisallowedProjectTarget(details.url, originUrl, options)
 }
 
 /**
- * Electron `webContents.on('will-frame-navigate', ...)` predicate for isolating vault subframes.
+ * Electron `webContents.on('will-frame-navigate', ...)` predicate for isolating project subframes.
  */
-export function shouldBlockVaultFrameNavigation(
-  details: VaultFrameNavigationDetails,
-  options?: VaultFrameIsolationOptions
+export function shouldBlockProjectFrameNavigation(
+  details: ProjectFrameNavigationDetails,
+  options?: ProjectFrameIsolationOptions
 ): boolean {
   if (details.isMainFrame) {
     return false
   }
 
   if (isHostMainFrame(details.initiator)) {
-    if (!isAllowedVaultFrameUrl(details.url)) {
+    if (!isAllowedProjectFrameUrl(details.url)) {
       return true
     }
-    if (isVaultOriginUrl(details.url)) {
-      if (parseVaultAssetRelPath(details.url) === null) {
+    if (isProjectOriginUrl(details.url)) {
+      if (parseProjectAssetRelPath(details.url) === null) {
         return true
       }
       options?.trustTracker?.allowHostNavigation(details.frame, details.url)
@@ -371,28 +371,28 @@ export function shouldBlockVaultFrameNavigation(
     const trusted =
       options.trustTracker.getTrustedFrame(details.frame) ??
       options.trustTracker.getTrustedFrame(initiatorFrame)
-    const fromVaultContext =
+    const fromProjectContext =
       trusted !== null ||
-      isVaultSubframe(details.frame) ||
+      isProjectSubframe(details.frame) ||
       (typeof details.initiator === 'string'
-        ? isVaultOriginUrl(details.initiator)
-        : isVaultSubframe(initiatorFrame))
+        ? isProjectOriginUrl(details.initiator)
+        : isProjectSubframe(initiatorFrame))
 
-    if (!fromVaultContext) {
+    if (!fromProjectContext) {
       return false
     }
 
-    return isDisallowedVaultTargetForTrust(details.url, trusted, options)
+    return isDisallowedProjectTargetForTrust(details.url, trusted, options)
   }
 
-  let originUrl = getVaultSubframeOriginUrl(details.frame)
+  let originUrl = getProjectSubframeOriginUrl(details.frame)
   if (originUrl === null && details.initiator) {
     if (typeof details.initiator === 'string') {
-      if (isVaultOriginUrl(details.initiator)) {
+      if (isProjectOriginUrl(details.initiator)) {
         originUrl = details.initiator.trim()
       }
     } else {
-      originUrl = getVaultSubframeOriginUrl(details.initiator)
+      originUrl = getProjectSubframeOriginUrl(details.initiator)
     }
   }
 
@@ -400,5 +400,5 @@ export function shouldBlockVaultFrameNavigation(
     return false
   }
 
-  return isDisallowedVaultTarget(details.url, originUrl, options)
+  return isDisallowedProjectTarget(details.url, originUrl, options)
 }

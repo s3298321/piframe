@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { IPC_CHANNELS } from '../../src/shared/ipc'
-import { PiframeStateStore, getVaultSettingsPath } from '../../src/main/vault/piframe-store'
+import { PiframeStateStore, getProjectSettingsPath } from '../../src/main/project/piframe-store'
 import { PiAuthManager } from '../../src/main/pi/auth'
 import { PiSdkService } from '../../src/main/pi/service'
 import { PiframeExtensionManager } from '../../src/main/extensions/manager'
@@ -24,26 +24,26 @@ afterEach(() => {
 })
 
 describe('onboardingCompleted global-only persistence', () => {
-  it('defaults to false, persists globally, and ignores vault-level overrides', () => {
+  it('defaults to false, persists globally, and ignores project-level overrides', () => {
     const homeDir = makeTempDir('piframe-home-')
-    const vaultDir = makeTempDir('piframe-vault-')
+    const projectDir = makeTempDir('piframe-project-')
     const store = new PiframeStateStore(homeDir)
 
     expect(store.getGlobalSettings().onboardingCompleted).toBe(false)
     expect(store.getMergedSettings(null).settings.onboardingCompleted).toBe(false)
 
-    // Even if a vault writes onboardingCompleted: true in <vault>/.piframe/settings.json,
+    // Even if a project writes onboardingCompleted: true in <project>/.piframe/settings.json,
     // it must be ignored because onboardingCompleted is global-only.
-    const vaultSettingsPath = getVaultSettingsPath(vaultDir)
-    mkdirSync(path.dirname(vaultSettingsPath), { recursive: true })
-    writeFileSync(vaultSettingsPath, JSON.stringify({ onboardingCompleted: true }), 'utf8')
+    const projectSettingsPath = getProjectSettingsPath(projectDir)
+    mkdirSync(path.dirname(projectSettingsPath), { recursive: true })
+    writeFileSync(projectSettingsPath, JSON.stringify({ onboardingCompleted: true }), 'utf8')
 
-    expect(store.getVaultOverrides(vaultDir)).toEqual({})
-    expect(store.getMergedSettings(vaultDir).settings.onboardingCompleted).toBe(false)
+    expect(store.getProjectOverrides(projectDir)).toEqual({})
+    expect(store.getMergedSettings(projectDir).settings.onboardingCompleted).toBe(false)
 
-    // Vault-scoped update must not write onboardingCompleted into vault overrides.
-    store.updateSettings(vaultDir, { onboardingCompleted: true }, 'vault')
-    expect(store.getVaultOverrides(vaultDir)).toEqual({})
+    // Project-scoped update must not write onboardingCompleted into project overrides.
+    store.updateSettings(projectDir, { onboardingCompleted: true }, 'project')
+    expect(store.getProjectOverrides(projectDir)).toEqual({})
     expect(store.getGlobalSettings().onboardingCompleted).toBe(false)
 
     // Global update persists across fresh store instances.
@@ -63,7 +63,7 @@ describe('PiSdkService package mutation serialization', () => {
     const agentDir = makeTempDir('pi-agent-')
     const service = new PiSdkService(
       {
-        getVaultPath: () => null,
+        getProjectPath: () => null,
         getSettings: () => ({}) as never
       } as never,
       {
@@ -112,7 +112,7 @@ describe('PiSdkService package mutation serialization', () => {
     const agentDir = makeTempDir('pi-agent-')
     const service = new PiSdkService(
       {
-        getVaultPath: () => null,
+        getProjectPath: () => null,
         getSettings: () => ({}) as never
       } as never,
       {
@@ -192,6 +192,6 @@ describe('PiSdkService package mutation serialization', () => {
     expect(onboardingBlock).not.toContain('.onboarding-ext-surfaces')
     expect(IPC_CHANNELS.app.resizeWelcomeWindow).toBe('app:resizeWelcomeWindow')
     expect(IPC_CHANNELS.app.fitOnboardingWindow).toBe('app:fitOnboardingWindow')
-    expect(IPC_CHANNELS.vault.createExampleVault).toBe('vault:createExampleVault')
+    expect(IPC_CHANNELS.project.createExampleProject).toBe('project:createExampleProject')
   })
 })

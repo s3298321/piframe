@@ -123,7 +123,7 @@ export const OPEN_FILE_PARAMETERS: Record<string, unknown> = {
       type: 'string',
       minLength: 1,
       description:
-        'Vault-relative path of the file or folder to open or reveal in the Files workspace.'
+        'Project-relative path of the file or folder to open or reveal in the Files workspace.'
     }
   },
   required: ['path'],
@@ -192,26 +192,26 @@ function resolveCwd(ctx?: NavigationToolContext): string | null {
 
 function getMatchingAwarenessBridge(
   ctx?: NavigationToolContext
-): { bridge: HostNavigationBridge; vaultPath: string } | null {
+): { bridge: HostNavigationBridge; projectPath: string } | null {
   const navHost = getHostNavigationBridge(ctx)
   if (navHost) {
     return navHost
   }
 
   const bridge = globalThis.__PIFRAME__
-  if (!bridge || typeof bridge.getVaultPath !== 'function') return null
-  const hostVault = bridge.getVaultPath()
-  if (typeof hostVault !== 'string' || !hostVault.trim()) return null
+  if (!bridge || typeof bridge.getProjectPath !== 'function') return null
+  const hostProject = bridge.getProjectPath()
+  if (typeof hostProject !== 'string' || !hostProject.trim()) return null
 
   const cwd = resolveCwd(ctx)
-  if (cwd !== null && safeRealpath(cwd) !== safeRealpath(hostVault)) {
+  if (cwd !== null && safeRealpath(cwd) !== safeRealpath(hostProject)) {
     return null
   }
-  return { bridge, vaultPath: hostVault }
+  return { bridge, projectPath: hostProject }
 }
 
-export function resolveWorkspaceStatePath(vaultPath: string): string {
-  return path.join(path.resolve(vaultPath), '.piframe', 'state.json')
+export function resolveWorkspaceStatePath(projectPath: string): string {
+  return path.join(path.resolve(projectPath), '.piframe', 'state.json')
 }
 
 interface PersistedWorkspaceState {
@@ -219,8 +219,8 @@ interface PersistedWorkspaceState {
   navigationHistory?: unknown
 }
 
-function readWorkspaceStateJson(vaultPath: string): PersistedWorkspaceState | null {
-  const statePath = resolveWorkspaceStatePath(vaultPath)
+function readWorkspaceStateJson(projectPath: string): PersistedWorkspaceState | null {
+  const statePath = resolveWorkspaceStatePath(projectPath)
   if (!existsSync(statePath)) return null
   try {
     const parsed: unknown = JSON.parse(readFileSync(statePath, 'utf8'))
@@ -264,7 +264,7 @@ export async function readActiveFileState(
     const active = host.bridge.getActiveFile(sessionId !== undefined ? { sessionId } : undefined)
     const activeFilePath = normalizeActivePath(active?.path)
     const exists = activeFilePath
-      ? existsSync(path.resolve(host.vaultPath, activeFilePath))
+      ? existsSync(path.resolve(host.projectPath, activeFilePath))
       : undefined
     return {
       activeFilePath,
@@ -273,15 +273,15 @@ export async function readActiveFileState(
     }
   }
 
-  const fallbackVaultPath = resolveCwd(ctx) ?? process.cwd()
-  const state = readWorkspaceStateJson(fallbackVaultPath)
+  const fallbackProjectPath = resolveCwd(ctx) ?? process.cwd()
+  const state = readWorkspaceStateJson(fallbackProjectPath)
   if (!state) {
     return { activeFilePath: null, source: 'unavailable' }
   }
 
   const activeFilePath = normalizeActivePath(state.activeFilePath)
   const exists = activeFilePath
-    ? existsSync(path.resolve(fallbackVaultPath, activeFilePath))
+    ? existsSync(path.resolve(fallbackProjectPath, activeFilePath))
     : undefined
   return {
     activeFilePath,
@@ -307,8 +307,8 @@ export async function readNavigationHistoryState(
     }
   }
 
-  const fallbackVaultPath = resolveCwd(ctx) ?? process.cwd()
-  const state = readWorkspaceStateJson(fallbackVaultPath)
+  const fallbackProjectPath = resolveCwd(ctx) ?? process.cwd()
+  const state = readWorkspaceStateJson(fallbackProjectPath)
   if (!state) {
     return {
       entries: [],
@@ -393,7 +393,7 @@ function createGetActiveFileTool(): ToolDefinition<ToolParameters, ActiveFileToo
     name: GET_ACTIVE_FILE_TOOL_NAME,
     label: 'Active File',
     description:
-      'Check which file the user currently has open in the piframe workspace. Returns the vault-relative path of the active file, or states that no file is currently open.',
+      'Check which file the user currently has open in the piframe workspace. Returns the project-relative path of the active file, or states that no file is currently open.',
     promptSnippet: "Check which file is currently open in the user's piframe workspace",
     promptGuidelines: [
       'Call get_active_file when the user refers to "this file", "the current file", "what I have open", or asks about the document they are viewing without naming it.',
@@ -621,7 +621,7 @@ function createOpenFileTool(): ToolDefinition<ToolParameters, Record<string, unk
       'Open a file (or reveal a folder) in the piframe Files workspace for the user to view.',
     promptSnippet: 'Open a file or reveal a folder in the piframe workspace',
     promptGuidelines: [
-      'Call open_file when the user asks to open, show, view, or navigate to a specific file or folder in the vault.'
+      'Call open_file when the user asks to open, show, view, or navigate to a specific file or folder in the project.'
     ],
     parameters: OPEN_FILE_PARAMETERS as unknown as ToolParameters,
     annotations: {
@@ -641,7 +641,7 @@ function createOpenFileTool(): ToolDefinition<ToolParameters, Record<string, unk
       const rawPath = (params as OpenFileParams | undefined)?.path
       const targetPath = typeof rawPath === 'string' ? rawPath.trim() : ''
       if (!targetPath) {
-        const error = 'A non-empty vault-relative file path is required.'
+        const error = 'A non-empty project-relative file path is required.'
         return {
           content: [{ type: 'text', text: error }],
           details: { error },

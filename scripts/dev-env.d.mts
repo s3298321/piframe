@@ -1,7 +1,7 @@
 export const DEV_ENV_READY_FILE: '.piframe-dev-ready.json'
 export const DEV_ENV_IN_PROGRESS_FILE: '.piframe-dev-in-progress'
-export const DEV_VAULT_NAME: 'piframe-dev-vault'
-export const DEV_VAULT_TIMESTAMP: number
+export const DEV_PROJECT_NAME: 'piframe-dev-project'
+export const DEV_PROJECT_TIMESTAMP: number
 
 export interface RepoExtensionInfo {
   id: string
@@ -27,7 +27,7 @@ export interface EnsureDevEnvironmentOptions {
 
 export interface EnsureDevEnvironmentResult {
   devRoot: string
-  vaultDir: string
+  projectDir: string
   piframeHomeDir: string
   piAgentDir: string
   userDataDir: string

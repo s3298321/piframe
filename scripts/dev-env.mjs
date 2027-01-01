@@ -3,11 +3,11 @@
  * Deterministic, isolated local dev test environment orchestrator for `npm run dev`.
  *
  * Scaffolds an isolated temp directory (once, when it does not exist yet) containing:
- *   - `piframe-home/` (`PIFRAME_HOME`) with 1 pre-registered recent vault
+ *   - `piframe-home/` (`PIFRAME_HOME`) with 1 pre-registered recent project
  *   - `pi-agent/` (`PI_CODING_AGENT_DIR`) with all `extensions/*` registered,
- *     the test vault pre-trusted, blank auth/models, and seeded isolated Pi sessions
+ *     the test project pre-trusted, blank auth/models, and seeded isolated Pi sessions
  *   - `user-data/` (`PIFRAME_USER_DATA_DIR`) for Electron Chromium profile/localStorage
- *   - `vault/` populated from optional `extensions/<ext>/dev-fixtures/`
+ *   - `project/` populated from optional `extensions/<ext>/dev-fixtures/`
  *
  * Usage:
  *   node scripts/dev-env.mjs [--reset]
@@ -35,8 +35,8 @@ import { chooseInstallArgs } from './publish-packages.mjs'
 
 export const DEV_ENV_READY_FILE = '.piframe-dev-ready.json'
 export const DEV_ENV_IN_PROGRESS_FILE = '.piframe-dev-in-progress'
-export const DEV_VAULT_NAME = 'piframe-dev-vault'
-export const DEV_VAULT_TIMESTAMP = 1766707200000
+export const DEV_PROJECT_NAME = 'piframe-dev-project'
+export const DEV_PROJECT_TIMESTAMP = 1766707200000
 
 const DEV_ENV_SCHEMA_VERSION = 1
 
@@ -242,7 +242,7 @@ function makeAssistantMessage(text, timestamp) {
   }
 }
 
-function seedIsolatedPiSessions(vaultDir, piAgentDir) {
+function seedIsolatedPiSessions(projectDir, piAgentDir) {
   const prevAgentDir = process.env.PI_CODING_AGENT_DIR
   const prevSessionDir = process.env.PI_CODING_AGENT_SESSION_DIR
   process.env.PI_CODING_AGENT_DIR = piAgentDir
@@ -252,23 +252,23 @@ function seedIsolatedPiSessions(vaultDir, piAgentDir) {
   try {
     const seeds = [
       {
-        title: 'Welcome to the dev vault',
-        userText: 'Give me a quick tour of what is in this local dev test vault.',
+        title: 'Welcome to the dev project',
+        userText: 'Give me a quick tour of what is in this local dev test project.',
         assistantText:
-          'This isolated dev vault (`piframe-dev-vault`) comes pre-loaded with all local repo extensions and sample content: Markdown notes (`Welcome.md`, `notes/architecture-notes.md`), source code (`code/`), an SVG diagram (`diagrams/system-overview.svg`), a Jupyter notebook (`notebooks/data-exploration.ipynb`), Office and PDF documents (`documents/`, `spreadsheets/`), an encrypted `private/` folder (passphrase: `piframe-dev`), plus Organizer and OpenCourse data.\n\nEdits you make here persist across `npm run dev` restarts. Run `npm run dev:reset` whenever you want a fresh baseline.',
-        baseTs: DEV_VAULT_TIMESTAMP
+          'This isolated dev project (`piframe-dev-project`) comes pre-loaded with all local repo extensions and sample content: Markdown notes (`Welcome.md`, `notes/architecture-notes.md`), source code (`code/`), an SVG diagram (`diagrams/system-overview.svg`), a Jupyter notebook (`notebooks/data-exploration.ipynb`), Office and PDF documents (`documents/`, `spreadsheets/`), an encrypted `private/` folder (passphrase: `piframe-dev`), plus Organizer and OpenCourse data.\n\nEdits you make here persist across `npm run dev` restarts. Run `npm run dev:reset` whenever you want a fresh baseline.',
+        baseTs: DEV_PROJECT_TIMESTAMP
       },
       {
         title: 'Architecture notes review',
         userText: 'Summarize the core architecture principles in `notes/architecture-notes.md`.',
         assistantText:
-          'Key takeaways:\n- Core embeds `@earendil-works/pi-coding-agent` directly in Electron Main with 100% `~/.pi/agent` and `<vault>/.pi/` compatibility.\n- Core stays strictly extension-agnostic and exposes generic interfaces (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`, `fileLayer`).\n- Pi-shared extension data lives under `.pi/piframe-extension-data/<id>/`, while piframe-only UI state stays under `.piframe/`.',
-        baseTs: DEV_VAULT_TIMESTAMP + 60_000
+          'Key takeaways:\n- Core embeds `@earendil-works/pi-coding-agent` directly in Electron Main with 100% `~/.pi/agent` and `<project>/.pi/` compatibility.\n- Core stays strictly extension-agnostic and exposes generic interfaces (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`, `fileLayer`).\n- Pi-shared extension data lives under `.pi/piframe-extension-data/<id>/`, while piframe-only UI state stays under `.piframe/`.',
+        baseTs: DEV_PROJECT_TIMESTAMP + 60_000
       }
     ]
 
     for (const seed of seeds) {
-      const sm = SessionManager.create(vaultDir)
+      const sm = SessionManager.create(projectDir)
       sm.appendMessage({
         role: 'user',
         content: seed.userText,
@@ -319,7 +319,7 @@ export async function ensureDevEnvironment(options) {
   const piframeHomeDir = path.join(devRoot, 'piframe-home')
   const piAgentDir = path.join(devRoot, 'pi-agent')
   const userDataDir = path.join(devRoot, 'user-data')
-  const vaultDir = path.join(devRoot, 'vault')
+  const projectDir = path.join(devRoot, 'project')
   const readyPath = path.join(devRoot, DEV_ENV_READY_FILE)
   const inProgressPath = path.join(devRoot, DEV_ENV_IN_PROGRESS_FILE)
 
@@ -364,7 +364,7 @@ export async function ensureDevEnvironment(options) {
     }
     return {
       devRoot,
-      vaultDir,
+      projectDir,
       piframeHomeDir,
       piAgentDir,
       userDataDir,
@@ -391,7 +391,7 @@ export async function ensureDevEnvironment(options) {
     mkdirSync(piframeHomeDir, { recursive: true })
     mkdirSync(piAgentDir, { recursive: true })
     mkdirSync(userDataDir, { recursive: true })
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
 
     // Register all local repo extensions in isolated Pi settings.json (auth.json & models.json stay blank).
     const piSettings = {
@@ -403,34 +403,34 @@ export async function ensureDevEnvironment(options) {
       'utf8'
     )
 
-    // Pre-approve the dev vault in Pi's ProjectTrustStore so vault-local `.pi/` resources load immediately.
+    // Pre-approve the dev project in Pi's ProjectTrustStore so project-local `.pi/` resources load immediately.
     const trustStore = new ProjectTrustStore(piAgentDir)
-    trustStore.set(vaultDir, true)
+    trustStore.set(projectDir, true)
 
-    // Register the single recent vault and mark onboarding complete in isolated PIFRAME_HOME.
+    // Register the single recent project and mark onboarding complete in isolated PIFRAME_HOME.
     writeFileSync(
       path.join(piframeHomeDir, 'settings.json'),
       `${JSON.stringify({ onboardingCompleted: true }, null, 2)}\n`,
       'utf8'
     )
-    const recentVaults = [
+    const recentProjects = [
       {
-        path: vaultDir,
-        name: DEV_VAULT_NAME,
-        lastOpenedAt: DEV_VAULT_TIMESTAMP
+        path: projectDir,
+        name: DEV_PROJECT_NAME,
+        lastOpenedAt: DEV_PROJECT_TIMESTAMP
       }
     ]
     writeFileSync(
-      path.join(piframeHomeDir, 'recent-vaults.json'),
-      `${JSON.stringify(recentVaults, null, 2)}\n`,
+      path.join(piframeHomeDir, 'recent-projects.json'),
+      `${JSON.stringify(recentProjects, null, 2)}\n`,
       'utf8'
     )
 
-    // Pass 1: Copy static dev-fixtures/{vault,pi-agent,piframe-home} from each extension.
+    // Pass 1: Copy static dev-fixtures/{project,pi-agent,piframe-home} from each extension.
     for (const ext of extensions) {
       const fixturesRoot = path.join(ext.dir, 'dev-fixtures')
       if (!existsSync(fixturesRoot)) continue
-      copyTreeSkippingDsStore(path.join(fixturesRoot, 'vault'), vaultDir)
+      copyTreeSkippingDsStore(path.join(fixturesRoot, 'project'), projectDir)
       copyTreeSkippingDsStore(path.join(fixturesRoot, 'pi-agent'), piAgentDir)
       copyTreeSkippingDsStore(path.join(fixturesRoot, 'piframe-home'), piframeHomeDir)
     }
@@ -444,7 +444,7 @@ export async function ensureDevEnvironment(options) {
         throw new Error(`Extension dev fixture ${seedPath} must export an async seed(ctx) function.`)
       }
       await mod.seed({
-        vaultDir,
+        projectDir,
         piAgentDir,
         piframeHomeDir,
         userDataDir,
@@ -454,8 +454,8 @@ export async function ensureDevEnvironment(options) {
       })
     }
 
-    // Seed isolated Pi JSONL session(s) for this vault.
-    const seededSessions = seedIsolatedPiSessions(vaultDir, piAgentDir)
+    // Seed isolated Pi JSONL session(s) for this project.
+    const seededSessions = seedIsolatedPiSessions(projectDir, piAgentDir)
 
     const readyTmpPath = path.join(devRoot, `${DEV_ENV_READY_FILE}.tmp-${process.pid}`)
     writeFileSync(
@@ -476,7 +476,7 @@ export async function ensureDevEnvironment(options) {
 
     return {
       devRoot,
-      vaultDir,
+      projectDir,
       piframeHomeDir,
       piAgentDir,
       userDataDir,
@@ -498,7 +498,7 @@ async function runCli() {
   const result = await ensureDevEnvironment({ repoRoot, reset })
   const status = result.created ? (reset ? 'reset and scaffolded' : 'scaffolded') : 'already ready'
   console.log(`[piframe dev] Dev environment ${status}: ${result.devRoot}`)
-  console.log(`[piframe dev] Vault: ${result.vaultDir}`)
+  console.log(`[piframe dev] Project: ${result.projectDir}`)
   console.log(`[piframe dev] Registered extensions (${result.extensions.length}): ${result.extensions.join(', ')}`)
 }
 

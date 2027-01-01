@@ -4,13 +4,13 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { getPiDefaultSessionDir, PiAuthManager, PiSdkService } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 import type { PiStreamEvent } from '../../src/shared/types'
 
 describe('PiSdkService window session ownership', () => {
-  let vaultDir: string
+  let projectDir: string
   let agentDir: string
-  let vaultManager: VaultManager
+  let projectManager: ProjectManager
   let authManager: PiAuthManager
   let extensionManager: PiframeExtensionManager
   let piService: PiSdkService
@@ -18,15 +18,15 @@ describe('PiSdkService window session ownership', () => {
   let unsub: () => void
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-owner-vault-'))
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-owner-project-'))
     agentDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-owner-agent-'))
 
-    vaultManager = new VaultManager({ piframeHomeDir: path.join(agentDir, 'piframe-home') })
-    vaultManager.open(vaultDir)
+    projectManager = new ProjectManager({ piframeHomeDir: path.join(agentDir, 'piframe-home') })
+    projectManager.open(projectDir)
 
     authManager = new PiAuthManager({ agentDir })
     extensionManager = new PiframeExtensionManager()
-    piService = new PiSdkService(vaultManager, {
+    piService = new PiSdkService(projectManager, {
       authManager,
       extensionManager,
       agentDir,
@@ -44,8 +44,8 @@ describe('PiSdkService window session ownership', () => {
     await piService.dispose()
     await extensionManager.dispose()
     await authManager.dispose()
-    vaultManager.close()
-    rmSync(vaultDir, { recursive: true, force: true })
+    projectManager.close()
+    rmSync(projectDir, { recursive: true, force: true })
     rmSync(agentDir, { recursive: true, force: true })
   })
 
@@ -113,29 +113,29 @@ describe('PiSdkService window session ownership', () => {
 
   it('tracks viewed sessions independently per window and prevents non-owners from clearing unread', async () => {
     const s1 = await piService.createSession('Unread test', 101)
-    vaultManager.setSessionUnread(s1.id, true)
+    projectManager.setSessionUnread(s1.id, true)
 
     // Non-owner window 202 calling setViewedSession cannot clear unread on window 101's session
     await piService.setViewedSession(s1.id, 202)
-    expect(vaultManager.isSessionUnread(s1.id)).toBe(true)
+    expect(projectManager.isSessionUnread(s1.id)).toBe(true)
 
     // Owner window 101 viewing s1 clears unread -> idle
     await piService.setViewedSession(s1.id, 101)
-    expect(vaultManager.isSessionUnread(s1.id)).toBe(false)
+    expect(projectManager.isSessionUnread(s1.id)).toBe(false)
 
     // Stale unread ids not present on disk or in memory are pruned by listSessions (I1)
-    vaultManager.setSessionUnread('ghost-deleted-session', true)
-    expect(vaultManager.getUnreadSessionIds()).toContain('ghost-deleted-session')
+    projectManager.setSessionUnread('ghost-deleted-session', true)
+    expect(projectManager.getUnreadSessionIds()).toContain('ghost-deleted-session')
     await piService.listSessions()
-    expect(vaultManager.getUnreadSessionIds()).not.toContain('ghost-deleted-session')
+    expect(projectManager.getUnreadSessionIds()).not.toContain('ghost-deleted-session')
   })
 
   it('stores sessions in Pi default <agentDir>/sessions/<encoded-cwd>/ with zero folder footprint and watches external CLI writes', async () => {
-    const realVault = vaultManager.getVaultPath()!
-    const expectedDir = getPiDefaultSessionDir(realVault, agentDir)
+    const realProject = projectManager.getProjectPath()!
+    const expectedDir = getPiDefaultSessionDir(realProject, agentDir)
     const created = await piService.createSession('CLI Coexistence', 101)
     expect(path.dirname(created.sessionFile)).toBe(expectedDir)
-    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
+    expect(existsSync(path.join(projectDir, '.piframe'))).toBe(false)
 
     // Simulate standalone `pi` CLI creating a new session in the shared sessions directory
     events = []
@@ -149,7 +149,7 @@ describe('PiSdkService window session ownership', () => {
           version: 3,
           id: 'cli-sess-1',
           timestamp: '2026-12-23T12:00:00.000Z',
-          cwd: realVault
+          cwd: realProject
         }),
         JSON.stringify({
           type: 'message',

@@ -86,7 +86,7 @@ export interface ExtensionRegistryState {
 }
 
 export function useExtensions(
-  vaultPath: string | null,
+  projectPath: string | null,
   fileHandlerOverrides?: Record<string, string>,
   initialExtensions?: PiframeExtensionDescriptor[]
 ): ExtensionRegistryState {
@@ -115,7 +115,7 @@ export function useExtensions(
     }
     setLoading(true)
     void refresh()
-  }, [vaultPath, refresh])
+  }, [projectPath, refresh])
 
   useEffect(() => {
     const off = window.piframe.pi.onEvent((event) => {

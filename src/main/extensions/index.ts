@@ -30,8 +30,8 @@ export {
   type PiframeMainContext,
   type PiframeMcpPort,
   type PiframeNavigationPort,
-  type PiframeVaultPort,
-  type VaultFileLayerRegistration
+  type PiframeProjectPort,
+  type ProjectFileLayerRegistration
 } from './manager'
 export {
   createPiframeExtHandler,

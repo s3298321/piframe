@@ -1,8 +1,8 @@
 /**
- * Renderer-safe resolution of Markdown link hrefs to vault-relative file paths.
+ * Renderer-safe resolution of Markdown link hrefs to project-relative file paths.
  */
 
-import type { VaultTreeNode } from '../shared/types'
+import type { ProjectTreeNode } from '../shared/types'
 
 const LINE_SUFFIX_RE = /^(.+?):\d+(?::\d+|-\d+)?$/
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
@@ -76,20 +76,20 @@ function normalizePosixRelative(raw: string): string | null {
   return segments.length > 0 ? segments.join('/') : null
 }
 
-function resolveAbsoluteInsideVault(absPath: string, vaultPath: string): string | null {
-  const normalizedVault = normalizePosixAbsolute(vaultPath)
+function resolveAbsoluteInsideProject(absPath: string, projectPath: string): string | null {
+  const normalizedProject = normalizePosixAbsolute(projectPath)
   const normalizedCandidate = normalizePosixAbsolute(absPath)
-  if (!normalizedVault || !normalizedCandidate) return null
+  if (!normalizedProject || !normalizedCandidate) return null
 
-  const vaultPrefix = normalizedVault.endsWith('/') ? normalizedVault : `${normalizedVault}/`
-  if (!normalizedCandidate.startsWith(vaultPrefix)) return null
+  const projectPrefix = normalizedProject.endsWith('/') ? normalizedProject : `${normalizedProject}/`
+  if (!normalizedCandidate.startsWith(projectPrefix)) return null
 
-  const rel = normalizedCandidate.slice(vaultPrefix.length)
+  const rel = normalizedCandidate.slice(projectPrefix.length)
   return rel.length > 0 ? rel : null
 }
 
 function resolvePiframeAssetHref(trimmed: string): string | null {
-  const schemePrefix = 'piframe-asset://vault/'
+  const schemePrefix = 'piframe-asset://project/'
   if (trimmed.toLowerCase().startsWith(schemePrefix)) {
     const rawAfterHost = stripQueryAndHash(trimmed.slice(schemePrefix.length))
     if (!rawAfterHost) return null
@@ -113,7 +113,7 @@ function resolvePiframeAssetHref(trimmed: string): string | null {
   } catch {
     return null
   }
-  if (parsed.protocol !== 'piframe-asset:' || parsed.hostname !== 'vault') {
+  if (parsed.protocol !== 'piframe-asset:' || parsed.hostname !== 'project') {
     return null
   }
   const rawPathname = parsed.pathname.replace(/^\/+/, '')
@@ -137,7 +137,7 @@ function resolvePiframeAssetHref(trimmed: string): string | null {
   return decodedSegments.length > 0 ? decodedSegments.join('/') : null
 }
 
-function resolveFileUrlHref(trimmed: string, vaultPath: string): string | null {
+function resolveFileUrlHref(trimmed: string, projectPath: string): string | null {
   let parsed: URL
   try {
     parsed = new URL(trimmed)
@@ -152,19 +152,19 @@ function resolveFileUrlHref(trimmed: string, vaultPath: string): string | null {
   if (/^\/[a-zA-Z]:\//.test(absPath)) {
     absPath = absPath.slice(1)
   }
-  return resolveAbsoluteInsideVault(absPath, vaultPath)
+  return resolveAbsoluteInsideProject(absPath, projectPath)
 }
 
 /**
- * Resolves a Markdown link `href` to a candidate vault-relative POSIX path if (and only if)
- * the link targets a path inside `vaultPath` (relative path, vault absolute path, `file://`
- * URL inside the vault, or `piframe-asset://vault/...` URL).
+ * Resolves a Markdown link `href` to a candidate project-relative POSIX path if (and only if)
+ * the link targets a path inside `projectPath` (relative path, project absolute path, `file://`
+ * URL inside the project, or `piframe-asset://project/...` URL).
  *
  * Returns `null` for external URLs (`http(s):`, `mailto:`, etc.), fragment-only links,
- * protocol-relative URLs, paths escaping the vault, or absolute paths outside `vaultPath`.
+ * protocol-relative URLs, paths escaping the project, or absolute paths outside `projectPath`.
  */
-export function resolveVaultFileHref(href: string, vaultPath: string): string | null {
-  if (!href || !vaultPath) return null
+export function resolveProjectFileHref(href: string, projectPath: string): string | null {
+  if (!href || !projectPath) return null
   const trimmed = href.trim()
   if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('?') || trimmed.startsWith('//')) {
     return null
@@ -175,7 +175,7 @@ export function resolveVaultFileHref(href: string, vaultPath: string): string | 
   }
 
   if (/^file:\/\//i.test(trimmed)) {
-    return resolveFileUrlHref(trimmed, vaultPath)
+    return resolveFileUrlHref(trimmed, projectPath)
   }
 
   if (SCHEME_RE.test(trimmed) && !WINDOWS_DRIVE_RE.test(trimmed)) {
@@ -188,13 +188,13 @@ export function resolveVaultFileHref(href: string, vaultPath: string): string | 
   if (!decoded || decoded.includes('\0')) return null
 
   if (decoded.startsWith('/') || WINDOWS_DRIVE_RE.test(decoded)) {
-    return resolveAbsoluteInsideVault(decoded, vaultPath)
+    return resolveAbsoluteInsideProject(decoded, projectPath)
   }
 
   return normalizePosixRelative(decoded)
 }
 
-function findFileNodeExact(nodes: readonly VaultTreeNode[], relPath: string): VaultTreeNode | null {
+function findFileNodeExact(nodes: readonly ProjectTreeNode[], relPath: string): ProjectTreeNode | null {
   for (const node of nodes) {
     if (node.path === relPath) {
       return node.kind === 'file' ? node : null
@@ -208,14 +208,14 @@ function findFileNodeExact(nodes: readonly VaultTreeNode[], relPath: string): Va
 }
 
 /**
- * Looks up a vault file node in `nodes` matching `candidateRelPath` (only files, never folders).
+ * Looks up a project file node in `nodes` matching `candidateRelPath` (only files, never folders).
  * If no exact match exists, also tries stripping trailing `:line`, `:line:col`, or `:line-end`
  * suffixes commonly appended by coding assistants (e.g. `src/app.ts:42`).
  */
-export function findVaultFileNode(
-  nodes: readonly VaultTreeNode[],
+export function findProjectFileNode(
+  nodes: readonly ProjectTreeNode[],
   candidateRelPath: string
-): VaultTreeNode | null {
+): ProjectTreeNode | null {
   if (!candidateRelPath) return null
   const exact = findFileNodeExact(nodes, candidateRelPath)
   if (exact) return exact

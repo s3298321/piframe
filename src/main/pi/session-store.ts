@@ -32,9 +32,9 @@ import type {
 import {
   isValidChatMediaFileName,
   peekChatMediaStagingDir,
-  resolveVaultPath,
+  resolveProjectPath,
   toChatMediaUrl
-} from '../vault/paths'
+} from '../project/paths'
 import { resolveRevealableAttachmentPath } from './media-attachments'
 
 const VALID_THINKING_LEVELS = new Set<PiThinkingLevel>([
@@ -308,18 +308,18 @@ function parseTimestampMs(raw: unknown, fallback: number): number {
 }
 
 export interface PromptFileAttachmentEntry {
-  source: 'staged' | 'vault'
+  source: 'staged' | 'project'
   path: string
 }
 
 export interface ExtractInlineAttachmentsOptions {
-  vaultPath?: string | null
+  projectPath?: string | null
   piframeHomeDir?: string
   checkDisk?: boolean
 }
 
 const ATTACHED_FILES_HEADER = '[Attached files]'
-const ATTACHED_FILE_LINE_RE = /^- \[(attached|vault)\] (.+)$/
+const ATTACHED_FILE_LINE_RE = /^- \[(attached|project|vault)\] (.+)$/
 
 /**
  * Formats attached non-image files into a deterministic, human-readable prompt header block
@@ -329,7 +329,7 @@ export function formatAttachmentsPrefix(files: readonly PromptFileAttachmentEntr
   if (files.length === 0) return ''
   const lines = [ATTACHED_FILES_HEADER]
   for (const file of files) {
-    const tag = file.source === 'vault' ? 'vault' : 'attached'
+    const tag = file.source === 'project' ? 'project' : 'attached'
     lines.push(`- [${tag}] ${file.path}`)
   }
   return lines.join('\n')
@@ -357,7 +357,7 @@ export function extractInlineAttachmentsFromPrompt(
     if (!match) break
     const tag = match[1]!
     const rawPath = match[2]!
-    const source: 'staged' | 'vault' = tag === 'vault' ? 'vault' : 'staged'
+    const source: 'staged' | 'project' = tag === 'attached' ? 'staged' : 'project'
     const name = path.basename(rawPath) || rawPath
 
     let size = 0
@@ -377,9 +377,9 @@ export function extractInlineAttachmentsFromPrompt(
           size = 0
           missing = true
         }
-      } else if (options.vaultPath) {
+      } else if (options.projectPath) {
         try {
-          const abs = resolveVaultPath(options.vaultPath, rawPath, { mustExist: true })
+          const abs = resolveProjectPath(options.projectPath, rawPath, { mustExist: true })
           const st = statSync(abs)
           if (st.isFile()) {
             size = st.size
@@ -1028,7 +1028,7 @@ function summarizeParsedSession(
   }
 }
 
-/** Bound discovery reads so foreign vaults and embedded images never require a full scan. */
+/** Bound discovery reads so foreign projects and embedded images never require a full scan. */
 export function readSessionHeader(file: string): RawSessionHeader | null {
   const fd = openSync(file, 'r')
   try {
@@ -1066,17 +1066,17 @@ export function readSessionHeaderCwd(file: string): string | undefined {
 }
 
 export function readDiskSession(
-  file: string, vault: string | undefined, previous?: UnifiedDiskSessionEntry
+  file: string, project: string | undefined, previous?: UnifiedDiskSessionEntry
 ): UnifiedDiskSessionEntry | null {
   const stat = lstatSync(file)
   if (!stat.isFile()) return null
   const { size, mtimeMs, ctimeMs } = stat
   if (previous && previous.sessionFile === file && previous.size === size &&
       previous.mtimeMs === mtimeMs && previous.ctimeMs === ctimeMs) {
-    return !vault || cwdMatches(previous.cwd, vault) ? previous : null
+    return !project || cwdMatches(previous.cwd, project) ? previous : null
   }
   const header = readSessionHeader(file)
-  if (!header || (vault && !cwdMatches(header.cwd, vault))) return null
+  if (!header || (project && !cwdMatches(header.cwd, project))) return null
   const parsed = parseSessionJsonl(readFileSync(file, 'utf8'))
   if (parsed.header?.id !== header.id || parsed.header.cwd !== header.cwd) return null
   return {
@@ -1086,7 +1086,7 @@ export function readDiskSession(
   }
 }
 
-/** Cache only records belonging to this vault. A failed enumeration is not a deletion. */
+/** Cache only records belonging to this project. A failed enumeration is not a deletion. */
 export function scanSessionsDir(
   sessionsDir: string,
   options?: ScanSessionsDirOptions
@@ -1155,17 +1155,17 @@ export function findToolResultOutputInBranch(
 /** Reads and parses all UI messages for a session file directly from disk. */
 export function readSessionMessagesFromDisk(
   sessionFile: string,
-  expected?: { id: string; vault: string; piframeHomeDir?: string }
+  expected?: { id: string; project: string; piframeHomeDir?: string }
 ): PiChatMessage[] {
   if (!sessionFile || !existsSync(sessionFile)) return []
   try {
     const raw = readFileSync(sessionFile, 'utf8')
     const parsed = parseSessionJsonl(raw)
-    if (expected && (parsed.header?.id !== expected.id || !cwdMatches(parsed.header.cwd, expected.vault))) {
+    if (expected && (parsed.header?.id !== expected.id || !cwdMatches(parsed.header.cwd, expected.project))) {
       return []
     }
     return buildMessagesFromBranch(parsed.branch, {
-      vaultPath: expected?.vault ?? parsed.header?.cwd ?? null,
+      projectPath: expected?.project ?? parsed.header?.cwd ?? null,
       piframeHomeDir: expected?.piframeHomeDir,
       checkDisk: true
     })
@@ -1178,13 +1178,13 @@ export function readSessionMessagesFromDisk(
 export function readToolResultOutputFromDisk(
   sessionFile: string,
   toolCallId: string,
-  expected?: { id: string; vault: string }
+  expected?: { id: string; project: string }
 ): string | null {
   if (!sessionFile || !toolCallId || !existsSync(sessionFile)) return null
   try {
     const raw = readFileSync(sessionFile, 'utf8')
     const parsed = parseSessionJsonl(raw)
-    if (expected && (parsed.header?.id !== expected.id || !cwdMatches(parsed.header.cwd, expected.vault))) {
+    if (expected && (parsed.header?.id !== expected.id || !cwdMatches(parsed.header.cwd, expected.project))) {
       return null
     }
     return findToolResultOutputInBranch(parsed.branch, toolCallId)

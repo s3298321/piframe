@@ -98,7 +98,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(async () => undefined),
     reloadResources: vi.fn(async () => undefined),
-    setVaultTrust: vi.fn(async () => undefined),
+    setProjectTrust: vi.fn(async () => undefined),
     refreshSessions: vi.fn(async () => [session]),
     searchSessions: vi.fn(async () => []),
     setViewedSession: vi.fn(async () => undefined),
@@ -232,7 +232,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
     await act(async () => {
       root.render(
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}
@@ -307,7 +307,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
       await act(async () => {
         root.render(
           <SideChatPanel
-            vaultPath="/vault"
+            projectPath="/project"
             visible={true}
             width={380}
             textScale={1}
@@ -467,7 +467,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
       await act(async () => {
         root.render(
           <SideChatPanel
-            vaultPath="/vault"
+            projectPath="/project"
             visible={true}
             width={380}
             textScale={1}
@@ -615,10 +615,10 @@ describe('SideChatPanel custom extension chat blocks', () => {
     })
 
     function Harness() {
-      const chat = usePiChat('/vault', true)
+      const chat = usePiChat('/project', true)
       return (
         <SideChatPanel
-          vaultPath="/vault"
+          projectPath="/project"
           visible={true}
           width={380}
           textScale={1}

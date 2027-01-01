@@ -10,14 +10,14 @@ import {
   type NavigationCoordinatorPorts
 } from '../../src/main/navigation/coordinator'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 import type { HostNavigationCommand } from '../../src/shared/types'
 
 interface HarnessOptions {
   openWindows?: number[]
   focusedWindowId?: number | null
   sessionTargets?: Record<string, { windowId: number | null; wasBound: boolean }>
-  vaultPath?: string | null
+  projectPath?: string | null
   existingEntries?: Record<string, { path: string; kind: 'file' | 'folder' }>
   installedWorkspaces?: InstalledWorkspaceDescriptor[]
   hiddenRibbonWorkspaces?: string[]
@@ -29,8 +29,8 @@ function createHarness(options: HarnessOptions = {}) {
   const openWindows = new Set<number>(options.openWindows ?? [101, 202])
   let focusedWindowId: number | null =
     options.focusedWindowId !== undefined ? options.focusedWindowId : 202
-  let vaultPath: string | null =
-    options.vaultPath !== undefined ? options.vaultPath : '/tmp/test-vault'
+  let projectPath: string | null =
+    options.projectPath !== undefined ? options.projectPath : '/tmp/test-project'
   const sessionTargets = new Map<string, { windowId: number | null; wasBound: boolean }>(
     Object.entries(options.sessionTargets ?? {})
   )
@@ -72,14 +72,14 @@ function createHarness(options: HarnessOptions = {}) {
     },
     getSessionTargetWindowId: (sessionId) =>
       sessionTargets.get(sessionId) ?? { windowId: null, wasBound: false },
-    getVaultPath: () => vaultPath,
-    resolveExistingVaultEntry: (relPath) => {
+    getProjectPath: () => projectPath,
+    resolveExistingProjectEntry: (relPath) => {
       if (relPath.includes('..') || relPath.startsWith('/')) {
         throw new Error(`Path traversal is not allowed: ${relPath}`)
       }
       const match = existingEntries.get(relPath)
       if (!match) {
-        throw new Error(`Path does not exist in vault: ${relPath}`)
+        throw new Error(`Path does not exist in project: ${relPath}`)
       }
       return match
     },
@@ -98,8 +98,8 @@ function createHarness(options: HarnessOptions = {}) {
     setFocusedWindowId: (id: number | null) => {
       focusedWindowId = id
     },
-    setVaultPath: (next: string | null) => {
-      vaultPath = next
+    setProjectPath: (next: string | null) => {
+      projectPath = next
     },
     setSessionTarget: (
       sessionId: string,
@@ -360,7 +360,7 @@ describe('NavigationCoordinator', () => {
     })
   })
 
-  it('cancels in-flight commands immediately on window close, vault change, or timeout', async () => {
+  it('cancels in-flight commands immediately on window close, project change, or timeout', async () => {
     vi.useFakeTimers()
     const h = createHarness({ openWindows: [101, 202], focusedWindowId: 101 })
 
@@ -373,19 +373,19 @@ describe('NavigationCoordinator', () => {
     expect(closeResult.ok).toBe(false)
     expect(closeResult.error).toMatch(/closed/i)
 
-    // 2. Vault change cancels all pending commands immediately.
+    // 2. Project change cancels all pending commands immediately.
     h.setFocusedWindowId(202)
-    const vaultPromise = h.coordinator.navigateWorkspace({
+    const projectPromise = h.coordinator.navigateWorkspace({
       extensionId: 'piframe-mail',
       workspaceId: 'mail',
       action: 'openThread',
       payload: { id: 'th-1' }
     })
     expect(h.sent).toHaveLength(2)
-    h.coordinator.handleVaultChanged()
-    const vaultResult = await vaultPromise
-    expect(vaultResult.ok).toBe(false)
-    expect(vaultResult.error).toMatch(/vault/i)
+    h.coordinator.handleProjectChanged()
+    const projectResult = await projectPromise
+    expect(projectResult.ok).toBe(false)
+    expect(projectResult.error).toMatch(/project/i)
 
     // 3. Timeout settles pending command with ok: false.
     const timeoutPromise = h.coordinator.openFile('notes/intro.md', { timeoutMs: 250 })
@@ -412,31 +412,31 @@ describe('NavigationCoordinator', () => {
   })
 })
 
-describe('VaultManager.validateExistingVaultPath, PiSdkService.getSessionTargetWindowId & __PIFRAME__ bridge', () => {
-  let vaultDir: string
+describe('ProjectManager.validateExistingProjectPath, PiSdkService.getSessionTargetWindowId & __PIFRAME__ bridge', () => {
+  let projectDir: string
   let outsideDir: string
   let agentDir: string
-  let vaultManager: VaultManager
+  let projectManager: ProjectManager
   let authManager: PiAuthManager
   let extensionManager: PiframeExtensionManager
   let piService: PiSdkService
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-nav-vault-'))
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-nav-project-'))
     outsideDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-nav-outside-'))
     agentDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-nav-agent-'))
 
-    mkdirSync(path.join(vaultDir, 'notes'), { recursive: true })
-    writeFileSync(path.join(vaultDir, 'notes', 'intro.md'), '# Intro\n', 'utf8')
-    writeFileSync(path.join(vaultDir, '.gitignore'), 'node_modules/\n', 'utf8')
+    mkdirSync(path.join(projectDir, 'notes'), { recursive: true })
+    writeFileSync(path.join(projectDir, 'notes', 'intro.md'), '# Intro\n', 'utf8')
+    writeFileSync(path.join(projectDir, '.gitignore'), 'node_modules/\n', 'utf8')
     writeFileSync(path.join(outsideDir, 'secret.txt'), 'nope', 'utf8')
-    symlinkSync(path.join(outsideDir, 'secret.txt'), path.join(vaultDir, 'escape.txt'))
+    symlinkSync(path.join(outsideDir, 'secret.txt'), path.join(projectDir, 'escape.txt'))
 
-    vaultManager = new VaultManager({ piframeHomeDir: path.join(agentDir, 'piframe-home') })
-    vaultManager.open(vaultDir)
+    projectManager = new ProjectManager({ piframeHomeDir: path.join(agentDir, 'piframe-home') })
+    projectManager.open(projectDir)
     authManager = new PiAuthManager({ agentDir })
     extensionManager = new PiframeExtensionManager()
-    piService = new PiSdkService(vaultManager, {
+    piService = new PiSdkService(projectManager, {
       authManager,
       extensionManager,
       agentDir
@@ -447,28 +447,28 @@ describe('VaultManager.validateExistingVaultPath, PiSdkService.getSessionTargetW
     await piService.dispose()
     await extensionManager.dispose()
     await authManager.dispose()
-    vaultManager.close()
-    rmSync(vaultDir, { recursive: true, force: true })
+    projectManager.close()
+    rmSync(projectDir, { recursive: true, force: true })
     rmSync(outsideDir, { recursive: true, force: true })
     rmSync(agentDir, { recursive: true, force: true })
   })
 
   it('validates existing files, folders, and dotfiles while blocking traversal and escaping symlinks', () => {
-    expect(vaultManager.validateExistingVaultPath('./notes//intro.md')).toEqual({
+    expect(projectManager.validateExistingProjectPath('./notes//intro.md')).toEqual({
       path: 'notes/intro.md',
       kind: 'file'
     })
-    expect(vaultManager.validateExistingVaultPath('notes')).toEqual({
+    expect(projectManager.validateExistingProjectPath('notes')).toEqual({
       path: 'notes',
       kind: 'folder'
     })
-    expect(vaultManager.validateExistingVaultPath('.gitignore')).toEqual({
+    expect(projectManager.validateExistingProjectPath('.gitignore')).toEqual({
       path: '.gitignore',
       kind: 'file'
     })
-    expect(() => vaultManager.validateExistingVaultPath('../outside.md')).toThrow()
-    expect(() => vaultManager.validateExistingVaultPath('escape.txt')).toThrow()
-    expect(() => vaultManager.validateExistingVaultPath('notes/missing.md')).toThrow()
+    expect(() => projectManager.validateExistingProjectPath('../outside.md')).toThrow()
+    expect(() => projectManager.validateExistingProjectPath('escape.txt')).toThrow()
+    expect(() => projectManager.validateExistingProjectPath('notes/missing.md')).toThrow()
   })
 
   it('tracks last bound window per session across releaseWindow, claimSession, and deleteSession', async () => {
@@ -513,7 +513,7 @@ describe('VaultManager.validateExistingVaultPath, PiSdkService.getSessionTargetW
 
     extensionManager.setNavigationPort({
       getActiveFile: (opts) => h.coordinator.getActiveFile(opts),
-      getNavigationHistory: (limit) => vaultManager.getNavigationHistory(limit),
+      getNavigationHistory: (limit) => projectManager.getNavigationHistory(limit),
       listWorkspaces: (opts) => h.coordinator.listWorkspaces(opts),
       getActiveWorkspace: (opts) => h.coordinator.getActiveWorkspace(opts),
       openFile: (relPath, opts) => h.coordinator.openFile(relPath, opts),
@@ -525,7 +525,7 @@ describe('VaultManager.validateExistingVaultPath, PiSdkService.getSessionTargetW
     const bridge: PiframeGlobalHostBridge | undefined = globalThis.__PIFRAME__
     const compatCheck: HostNavigationBridge | undefined = bridge
     expect(compatCheck).toBeDefined()
-    expect(compatCheck?.apiVersion).toBe(1)
+    expect(compatCheck?.apiVersion).toBe(2)
     expect(compatCheck?.navigation?.listWorkspaces().map((w) => w.workspaceId)).toEqual([
       'files',
       'organizer',

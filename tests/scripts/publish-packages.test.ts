@@ -358,7 +358,7 @@ describe('runPublishPlan', () => {
       files: ['index.ts', 'dist/piframe/'],
       pi: { extensions: ['./index.ts'] },
       piframe: {
-        apiVersion: 1,
+        apiVersion: 2,
         fileHandlers: [{ id: 'h', label: 'H', extensions: ['.x'], entry: './dist/piframe/h.mjs' }]
       },
       scripts: {

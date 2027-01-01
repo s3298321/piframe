@@ -4,24 +4,24 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { getPiDefaultSessionDir, PiAuthManager, PiSdkService } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 
-describe('integration: VaultManager + PiAuthManager + PiframeExtensionManager + PiSdkService', () => {
+describe('integration: ProjectManager + PiAuthManager + PiframeExtensionManager + PiSdkService', () => {
   let tempDir: string
   let userDataDir: string
-  let vaultA: string
-  let vaultB: string
+  let projectA: string
+  let projectB: string
   let piAgentDir: string
 
   beforeEach(() => {
     tempDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-int-')))
     userDataDir = path.join(tempDir, 'user-data')
-    vaultA = path.join(tempDir, 'vault-a')
-    vaultB = path.join(tempDir, 'vault-b')
+    projectA = path.join(tempDir, 'project-a')
+    projectB = path.join(tempDir, 'project-b')
     piAgentDir = path.join(tempDir, 'pi-agent')
     mkdirSync(userDataDir, { recursive: true })
-    mkdirSync(vaultA, { recursive: true })
-    mkdirSync(vaultB, { recursive: true })
+    mkdirSync(projectA, { recursive: true })
+    mkdirSync(projectB, { recursive: true })
     mkdirSync(piAgentDir, { recursive: true })
   })
 
@@ -29,8 +29,8 @@ describe('integration: VaultManager + PiAuthManager + PiframeExtensionManager + 
     rmSync(tempDir, { recursive: true, force: true })
   })
 
-  it('shares global ~/.pi/agent/ auth & extensions, respects .pi/ trust, and isolates vault sessions', async () => {
-    const vm = new VaultManager({ piframeHomeDir: userDataDir })
+  it('shares global ~/.pi/agent/ auth & extensions, respects .pi/ trust, and isolates project sessions', async () => {
+    const vm = new ProjectManager({ piframeHomeDir: userDataDir })
     const authManager = new PiAuthManager({ agentDir: piAgentDir })
     const extManager = new PiframeExtensionManager()
     const service = new PiSdkService(vm, {
@@ -40,8 +40,8 @@ describe('integration: VaultManager + PiAuthManager + PiframeExtensionManager + 
     })
 
     try {
-      // Seed a vault-local Pi extension with a piframe manifest inside vaultA/.pi/extensions/demo-ext
-      const extDir = path.join(vaultA, '.pi', 'extensions', 'demo-ext')
+      // Seed a project-local Pi extension with a piframe manifest inside projectA/.pi/extensions/demo-ext
+      const extDir = path.join(projectA, '.pi', 'extensions', 'demo-ext')
       mkdirSync(path.join(extDir, 'piframe'), { recursive: true })
       writeFileSync(
         path.join(extDir, 'package.json'),
@@ -50,7 +50,7 @@ describe('integration: VaultManager + PiAuthManager + PiframeExtensionManager + 
           version: '1.0.0',
           pi: { extensions: ['./index.js'] },
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             fileHandlers: [
               { id: 'txt', label: 'Plain Text', extensions: ['.txt'], entry: './piframe/view.mjs' }
             ]
@@ -65,29 +65,29 @@ describe('integration: VaultManager + PiAuthManager + PiframeExtensionManager + 
         'utf8'
       )
 
-      vm.open(vaultA)
+      vm.open(projectA)
 
-      // 1. Before trust approval: vault-local extension is NOT loaded.
+      // 1. Before trust approval: project-local extension is NOT loaded.
       const pendingEnv = await service.getEnvironment()
       expect(pendingEnv.trust.state).toBe('pending')
       expect(extManager.getExtensions().some((e) => e.id === 'demo-ext')).toBe(false)
 
       // 2. Approve trust -> persisted in <piAgentDir>/trust.json and extension becomes active.
-      const approvedEnv = await service.setVaultTrust('approved')
+      const approvedEnv = await service.setProjectTrust('approved')
       expect(approvedEnv.trust.state).toBe('approved')
       expect(existsSync(path.join(piAgentDir, 'trust.json'))).toBe(true)
       expect(extManager.getExtensions().some((e) => e.id === 'demo-ext')).toBe(true)
 
-      // 3. Create & rename a session in vaultA (stored in Pi's <agentDir>/sessions/<encoded-cwd>/, zero .piframe/).
-      const s1 = await service.createSession('Vault A Session')
-      expect(path.dirname(s1.sessionFile)).toBe(getPiDefaultSessionDir(vaultA, piAgentDir))
-      expect(existsSync(path.join(vaultA, '.piframe'))).toBe(false)
+      // 3. Create & rename a session in projectA (stored in Pi's <agentDir>/sessions/<encoded-cwd>/, zero .piframe/).
+      const s1 = await service.createSession('Project A Session')
+      expect(path.dirname(s1.sessionFile)).toBe(getPiDefaultSessionDir(projectA, piAgentDir))
+      expect(existsSync(path.join(projectA, '.piframe'))).toBe(false)
       const renamed = await service.renameSession(s1.id, 'Renamed A')
       expect(renamed.title).toBe('Renamed A')
 
-      // 4. Switching to vaultB isolates sessions.
+      // 4. Switching to projectB isolates sessions.
       await service.dispose()
-      vm.open(vaultB)
+      vm.open(projectB)
       const serviceB = new PiSdkService(vm, {
         authManager,
         extensionManager: extManager,

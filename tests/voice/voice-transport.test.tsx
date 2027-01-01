@@ -419,7 +419,7 @@ describe('OpenAiWebRtcTransport (OpenAI Live API)', () => {
     })
     expect(String(thinkingEvent.content).length).toBeLessThanOrEqual(1500)
 
-    const longCommentary = `${'Sentence one about your vault notes. '.repeat(60)}`
+    const longCommentary = `${'Sentence one about your project notes. '.repeat(60)}`
     const beforeCommentaryCount = channel.sent.length
     transport.sendCommentary('del-1', longCommentary)
     const commentaryEvents = channel.sent.slice(beforeCommentaryCount)
@@ -832,7 +832,7 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
       latest = useVoiceSession({
         activeId: tabId,
         visible,
-        vaultPath: '/tmp/vault',
+        projectPath: '/tmp/project',
         ensureMaterialized: async () => {
           activeId = materializedSession.id
           rerender(activeId, true)
@@ -1031,7 +1031,7 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
       latest = useVoiceSession({
         activeId: session.id,
         visible: true,
-        vaultPath: '/tmp/vault',
+        projectPath: '/tmp/project',
         ensureMaterialized: async () => session,
         createTransport: ({ exchangeSdp }) => {
           transport = new FakeVoiceTransport(exchangeSdp)
@@ -1134,7 +1134,7 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
       latest = useVoiceSession({
         activeId: session.id,
         visible,
-        vaultPath: '/tmp/vault',
+        projectPath: '/tmp/project',
         ensureMaterialized: async () => session,
         createTransport: ({ exchangeSdp }) => {
           transport = new FakeVoiceTransport(exchangeSdp)
@@ -1243,7 +1243,7 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
       latest = useVoiceSession({
         activeId: session.id,
         visible: true,
-        vaultPath: '/tmp/vault',
+        projectPath: '/tmp/project',
         ensureMaterialized: async () => session,
         createTransport: ({ exchangeSdp }) => {
           transport = new FakeVoiceTransport(exchangeSdp)
@@ -1406,7 +1406,7 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
       latest = useVoiceSession({
         activeId: session.id,
         visible: true,
-        vaultPath: '/tmp/vault',
+        projectPath: '/tmp/project',
         ensureMaterialized: async () => session,
         createTransport: ({ exchangeSdp }) => {
           transport = new FakeVoiceTransport(exchangeSdp)
@@ -1652,7 +1652,7 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
       latest = useVoiceSession({
         activeId: session.id,
         visible: true,
-        vaultPath: '/tmp/vault',
+        projectPath: '/tmp/project',
         ensureMaterialized: async () => session,
         createTransport: ({ exchangeSdp }) => {
           transport = new FakeVoiceTransport(exchangeSdp)
@@ -1971,7 +1971,7 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
       latest = useVoiceSession({
         activeId: session.id,
         visible: true,
-        vaultPath: '/tmp/vault',
+        projectPath: '/tmp/project',
         ensureMaterialized: async () => session,
         createTransport: ({ exchangeSdp }) => {
           transport = new FakeVoiceTransport(exchangeSdp)

@@ -3,10 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DEFAULT_VAULT_SETTINGS,
-  type VaultSettings,
-  type VaultState,
-  type VaultTreeNode
+  DEFAULT_PROJECT_SETTINGS,
+  type ProjectSettings,
+  type ProjectState,
+  type ProjectTreeNode
 } from '../../src/shared/types'
 import type { FileHandlerContext } from '../../src/renderer/extensions/ExtensionHost'
 
@@ -38,11 +38,11 @@ async function flushReact(): Promise<void> {
 }
 
 function setupAppMocks(
-  initialOverrides: Partial<VaultSettings> = {},
+  initialOverrides: Partial<ProjectSettings> = {},
   options?: { protectedPaths?: string[]; fileLayerLocked?: boolean }
 ) {
-  let settings: VaultSettings = {
-    ...DEFAULT_VAULT_SETTINGS,
+  let settings: ProjectSettings = {
+    ...DEFAULT_PROJECT_SETTINGS,
     chatOpen: true,
     activeWorkspaceId: 'files',
     activeFilePath: 'notes/a.md',
@@ -53,7 +53,7 @@ function setupAppMocks(
   const protectedSet = new Set(options?.protectedPaths ?? [])
   const fileLayerLocked = Boolean(options?.fileLayerLocked)
 
-  let currentTree: VaultTreeNode[] = [
+  let currentTree: ProjectTreeNode[] = [
     {
       path: 'notes',
       name: 'notes',
@@ -82,7 +82,7 @@ function setupAppMocks(
 
   const watchListeners = new Set<(event: { type: string; path?: string }) => void>()
 
-  const updateSettings = vi.fn(async (patch: Partial<VaultSettings>) => {
+  const updateSettings = vi.fn(async (patch: Partial<ProjectSettings>) => {
     settings = { ...settings, ...patch }
     return settings
   })
@@ -95,8 +95,8 @@ function setupAppMocks(
     )
   })
 
-  const vaultState: VaultState = {
-    vault: { path: '/Users/dev/vault', name: 'my-vault', lastOpenedAt: 1000 },
+  const projectState: ProjectState = {
+    project: { path: '/Users/dev/project', name: 'my-project', lastOpenedAt: 1000 },
     settings,
     tree: currentTree
   }
@@ -117,8 +117,8 @@ function setupAppMocks(
       windowReady: vi.fn(),
       openExternal: vi.fn(async () => undefined)
     },
-    vault: {
-      getState: vi.fn(async () => vaultState),
+    project: {
+      getState: vi.fn(async () => projectState),
       getRecent: vi.fn(async () => []),
       getTree: vi.fn(async () => currentTree),
       updateSettings,

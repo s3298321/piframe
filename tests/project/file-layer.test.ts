@@ -17,12 +17,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions/manager'
 import {
   createPiframeAssetHandler,
-  VaultFileLayerLockedError,
-  VaultManager,
-  type VaultFileLayer,
-  type VaultFileLayerAssetResult,
-  type VaultFileLayerStatusSnapshot
-} from '../../src/main/vault'
+  ProjectFileLayerLockedError,
+  ProjectManager,
+  type ProjectFileLayer,
+  type ProjectFileLayerAssetResult,
+  type ProjectFileLayerStatusSnapshot
+} from '../../src/main/project'
 import type {
   FileBinaryWriteResult,
   FileBytesResult,
@@ -31,14 +31,14 @@ import type {
   FileTextResult,
   FileTreeContextAction,
   FileWriteResult,
-  VaultTreeNode
+  ProjectTreeNode
 } from '../../src/shared/types'
 
 const ACTION_MAKE_FILE_PRIVATE = 'mock.makeFilePrivate'
 const ACTION_MAKE_FOLDER_PRIVATE = 'mock.makeFolderPrivate'
 const ACTION_MAKE_FILE_PUBLIC = 'mock.makeFilePublic'
 const ENC_SUFFIX = '.enc'
-const VAULT_META = '.mock-layer-meta.json'
+const PROJECT_META = '.mock-layer-meta.json'
 const FOLDER_META = '.mock-folder-meta'
 
 function sha256Hex(data: Buffer): string {
@@ -62,29 +62,29 @@ function canonicalPath(p: string): string {
 }
 
 /**
- * Self-contained in-test VaultFileLayer implementation for verifying core
- * VaultManager, PiframeExtensionManager Proxy, and piframe-asset:// integration
+ * Self-contained in-test ProjectFileLayer implementation for verifying core
+ * ProjectManager, PiframeExtensionManager Proxy, and piframe-asset:// integration
  * without coupling core tests to any external extension package.
  */
-class MockFileLayer implements VaultFileLayer {
+class MockFileLayer implements ProjectFileLayer {
   readonly id = 'mock-layer'
   readonly extensionId = 'mock-layer'
   readonly label = 'Mock Protected Files'
   readonly promptEntryUrl: string | null = null
 
-  private activeVaultPath: string | null = null
+  private activeProjectPath: string | null = null
   private activeKey: Buffer | null = null
   private readonly listeners = new Set<() => void>()
 
-  setupPassword(vaultPath: string, password: string): void {
+  setupPassword(projectPath: string, password: string): void {
     const salt = randomBytes(16)
     const key = scryptSync(password, salt, 32, { N: 16_384, r: 8, p: 1 })
     writeFileSync(
-      path.join(vaultPath, VAULT_META),
+      path.join(projectPath, PROJECT_META),
       JSON.stringify({ salt: salt.toString('base64') }),
       'utf8'
     )
-    this.activeVaultPath = canonicalPath(vaultPath)
+    this.activeProjectPath = canonicalPath(projectPath)
     this.activeKey = key
     this.emit()
   }
@@ -94,11 +94,11 @@ class MockFileLayer implements VaultFileLayer {
       this.activeKey.fill(0)
       this.activeKey = null
     }
-    this.activeVaultPath = null
+    this.activeProjectPath = null
     this.emit()
   }
 
-  onVaultClosed(): void {
+  onProjectClosed(): void {
     this.lock()
   }
 
@@ -118,15 +118,15 @@ class MockFileLayer implements VaultFileLayer {
     for (const listener of this.listeners) listener()
   }
 
-  private requireKey(vaultPath: string): Buffer {
-    if (!this.activeKey || this.activeVaultPath !== canonicalPath(vaultPath)) {
-      throw new VaultFileLayerLockedError('Mock file layer is locked.')
+  private requireKey(projectPath: string): Buffer {
+    if (!this.activeKey || this.activeProjectPath !== canonicalPath(projectPath)) {
+      throw new ProjectFileLayerLockedError('Mock file layer is locked.')
     }
     return this.activeKey
   }
 
-  private encryptBytes(vaultPath: string, plain: Buffer): Buffer {
-    const key = this.requireKey(vaultPath)
+  private encryptBytes(projectPath: string, plain: Buffer): Buffer {
+    const key = this.requireKey(projectPath)
     const iv = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', key, iv)
     const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()])
@@ -134,8 +134,8 @@ class MockFileLayer implements VaultFileLayer {
     return Buffer.concat([iv, tag, ciphertext])
   }
 
-  private decryptBytes(vaultPath: string, blob: Buffer): Buffer {
-    const key = this.requireKey(vaultPath)
+  private decryptBytes(projectPath: string, blob: Buffer): Buffer {
+    const key = this.requireKey(projectPath)
     const iv = blob.subarray(0, 12)
     const tag = blob.subarray(12, 28)
     const ciphertext = blob.subarray(28)
@@ -144,10 +144,10 @@ class MockFileLayer implements VaultFileLayer {
     return Buffer.concat([decipher.update(ciphertext), decipher.final()])
   }
 
-  private isInsideProtectedFolder(vaultPath: string, logicalRelPath: string): boolean {
+  private isInsideProtectedFolder(projectPath: string, logicalRelPath: string): boolean {
     const parts = logicalRelPath.split('/').filter(Boolean)
     for (let i = 1; i <= parts.length; i += 1) {
-      const candidate = path.join(vaultPath, ...parts.slice(0, i), FOLDER_META)
+      const candidate = path.join(projectPath, ...parts.slice(0, i), FOLDER_META)
       if (existsSync(candidate)) return true
     }
     return false
@@ -169,7 +169,7 @@ class MockFileLayer implements VaultFileLayer {
 
   isMetadataPath(diskRelPath: string): boolean {
     const base = path.posix.basename(diskRelPath)
-    return base === VAULT_META || base === FOLDER_META
+    return base === PROJECT_META || base === FOLDER_META
   }
 
   toLogicalPath(diskRelPath: string): string | null {
@@ -179,33 +179,33 @@ class MockFileLayer implements VaultFileLayer {
       : diskRelPath
   }
 
-  isProtectedPath(vaultPath: string, logicalRelPath: string): boolean {
-    if (existsSync(path.join(vaultPath, `${logicalRelPath}${ENC_SUFFIX}`))) return true
-    return this.isInsideProtectedFolder(vaultPath, logicalRelPath)
+  isProtectedPath(projectPath: string, logicalRelPath: string): boolean {
+    if (existsSync(path.join(projectPath, `${logicalRelPath}${ENC_SUFFIX}`))) return true
+    return this.isInsideProtectedFolder(projectPath, logicalRelPath)
   }
 
-  getStatus(vaultPath: string): VaultFileLayerStatusSnapshot {
-    const initialized = existsSync(path.join(vaultPath, VAULT_META))
-    const locked = !this.activeKey || this.activeVaultPath !== canonicalPath(vaultPath)
+  getStatus(projectPath: string): ProjectFileLayerStatusSnapshot {
+    const initialized = existsSync(path.join(projectPath, PROJECT_META))
+    const locked = !this.activeKey || this.activeProjectPath !== canonicalPath(projectPath)
     return {
       initialized,
       locked,
-      protectedFileCount: this.countEncryptedFiles(vaultPath)
+      protectedFileCount: this.countEncryptedFiles(projectPath)
     }
   }
 
-  transformTree(vaultPath: string, nodes: VaultTreeNode[]): VaultTreeNode[] {
-    const out: VaultTreeNode[] = []
+  transformTree(projectPath: string, nodes: ProjectTreeNode[]): ProjectTreeNode[] {
+    const out: ProjectTreeNode[] = []
     for (const node of nodes) {
       if (this.isMetadataPath(node.path)) continue
       if (node.kind === 'folder') {
-        const isProtected = existsSync(path.join(vaultPath, node.path, FOLDER_META))
-        const mapped: VaultTreeNode = {
+        const isProtected = existsSync(path.join(projectPath, node.path, FOLDER_META))
+        const mapped: ProjectTreeNode = {
           ...node,
-          children: this.transformTree(vaultPath, node.children ?? []),
+          children: this.transformTree(projectPath, node.children ?? []),
           ...(isProtected ? { badge: 'lock', protected: true } : {})
         }
-        const actions = this.getContextActions(vaultPath, mapped)
+        const actions = this.getContextActions(projectPath, mapped)
         if (actions.length > 0) mapped.contextActions = actions
         out.push(mapped)
         continue
@@ -215,25 +215,25 @@ class MockFileLayer implements VaultFileLayer {
       const logicalPath = isEncrypted ? node.path.slice(0, -ENC_SUFFIX.length) : node.path
       const logicalName = path.posix.basename(logicalPath)
       const ext = path.posix.extname(logicalName).replace(/^\./, '').toLowerCase()
-      const mapped: VaultTreeNode = {
+      const mapped: ProjectTreeNode = {
         ...node,
         path: logicalPath,
         name: logicalName,
         extension: ext,
         ...(isEncrypted ? { badge: 'lock', protected: true } : {})
       }
-      const actions = this.getContextActions(vaultPath, mapped)
+      const actions = this.getContextActions(projectPath, mapped)
       if (actions.length > 0) mapped.contextActions = actions
       out.push(mapped)
     }
     return out
   }
 
-  statFile(vaultPath: string, logicalRelPath: string): FileStatResult | null {
-    const encAbs = path.join(vaultPath, `${logicalRelPath}${ENC_SUFFIX}`)
+  statFile(projectPath: string, logicalRelPath: string): FileStatResult | null {
+    const encAbs = path.join(projectPath, `${logicalRelPath}${ENC_SUFFIX}`)
     if (!existsSync(encAbs)) return null
     const st = statSync(encAbs)
-    const plain = this.decryptBytes(vaultPath, readFileSync(encAbs))
+    const plain = this.decryptBytes(projectPath, readFileSync(encAbs))
     const name = path.posix.basename(logicalRelPath)
     return {
       path: logicalRelPath,
@@ -245,11 +245,11 @@ class MockFileLayer implements VaultFileLayer {
     }
   }
 
-  readText(vaultPath: string, logicalRelPath: string): FileTextResult | null {
-    const encAbs = path.join(vaultPath, `${logicalRelPath}${ENC_SUFFIX}`)
+  readText(projectPath: string, logicalRelPath: string): FileTextResult | null {
+    const encAbs = path.join(projectPath, `${logicalRelPath}${ENC_SUFFIX}`)
     if (!existsSync(encAbs)) return null
     const st = statSync(encAbs)
-    const plain = this.decryptBytes(vaultPath, readFileSync(encAbs))
+    const plain = this.decryptBytes(projectPath, readFileSync(encAbs))
     const name = path.posix.basename(logicalRelPath)
     return {
       path: logicalRelPath,
@@ -262,11 +262,11 @@ class MockFileLayer implements VaultFileLayer {
     }
   }
 
-  readBytes(vaultPath: string, logicalRelPath: string): FileBytesResult | null {
-    const encAbs = path.join(vaultPath, `${logicalRelPath}${ENC_SUFFIX}`)
+  readBytes(projectPath: string, logicalRelPath: string): FileBytesResult | null {
+    const encAbs = path.join(projectPath, `${logicalRelPath}${ENC_SUFFIX}`)
     if (!existsSync(encAbs)) return null
     const st = statSync(encAbs)
-    const plain = this.decryptBytes(vaultPath, readFileSync(encAbs))
+    const plain = this.decryptBytes(projectPath, readFileSync(encAbs))
     const name = path.posix.basename(logicalRelPath)
     return {
       path: logicalRelPath,
@@ -279,28 +279,28 @@ class MockFileLayer implements VaultFileLayer {
     }
   }
 
-  readAssetBytes(vaultPath: string, logicalRelPath: string): VaultFileLayerAssetResult | null {
-    const encAbs = path.join(vaultPath, `${logicalRelPath}${ENC_SUFFIX}`)
+  readAssetBytes(projectPath: string, logicalRelPath: string): ProjectFileLayerAssetResult | null {
+    const encAbs = path.join(projectPath, `${logicalRelPath}${ENC_SUFFIX}`)
     if (!existsSync(encAbs)) return null
-    if (!this.activeKey || this.activeVaultPath !== canonicalPath(vaultPath)) {
+    if (!this.activeKey || this.activeProjectPath !== canonicalPath(projectPath)) {
       return { status: 'locked' }
     }
     return {
       status: 'ok',
-      bytes: this.decryptBytes(vaultPath, readFileSync(encAbs)),
+      bytes: this.decryptBytes(projectPath, readFileSync(encAbs)),
       isProtected: true
     }
   }
 
   writeText(
-    vaultPath: string,
+    projectPath: string,
     logicalRelPath: string,
     content: string,
     expectedHash?: string | null
   ): FileWriteResult | null {
-    const encAbs = path.join(vaultPath, `${logicalRelPath}${ENC_SUFFIX}`)
+    const encAbs = path.join(projectPath, `${logicalRelPath}${ENC_SUFFIX}`)
     if (!existsSync(encAbs)) return null
-    const current = this.decryptBytes(vaultPath, readFileSync(encAbs))
+    const current = this.decryptBytes(projectPath, readFileSync(encAbs))
     if (expectedHash && sha256Hex(current) !== expectedHash) {
       return {
         status: 'conflict',
@@ -310,7 +310,7 @@ class MockFileLayer implements VaultFileLayer {
       }
     }
     const next = Buffer.from(content, 'utf8')
-    writeFileSync(encAbs, this.encryptBytes(vaultPath, next))
+    writeFileSync(encAbs, this.encryptBytes(projectPath, next))
     return {
       status: 'ok',
       hash: sha256Hex(next),
@@ -319,14 +319,14 @@ class MockFileLayer implements VaultFileLayer {
   }
 
   writeBytes(
-    vaultPath: string,
+    projectPath: string,
     logicalRelPath: string,
     bytes: Uint8Array
   ): FileBinaryWriteResult | null {
-    const encAbs = path.join(vaultPath, `${logicalRelPath}${ENC_SUFFIX}`)
+    const encAbs = path.join(projectPath, `${logicalRelPath}${ENC_SUFFIX}`)
     if (!existsSync(encAbs)) return null
     const next = Buffer.from(bytes)
-    writeFileSync(encAbs, this.encryptBytes(vaultPath, next))
+    writeFileSync(encAbs, this.encryptBytes(projectPath, next))
     return {
       status: 'ok',
       hash: sha256Hex(next),
@@ -334,7 +334,7 @@ class MockFileLayer implements VaultFileLayer {
     }
   }
 
-  private pickDuplicateLogicalPath(vaultPath: string, logicalRelPath: string): string {
+  private pickDuplicateLogicalPath(projectPath: string, logicalRelPath: string): string {
     const dir = path.posix.dirname(logicalRelPath)
     const name = path.posix.basename(logicalRelPath)
     const ext = path.posix.extname(name)
@@ -343,21 +343,21 @@ class MockFileLayer implements VaultFileLayer {
       const candidateName = i === 1 ? `${stem} - Copy${ext}` : `${stem} - Copy ${i}${ext}`
       const candidateRel = dir === '.' ? candidateName : `${dir}/${candidateName}`
       if (
-        !existsSync(path.join(vaultPath, candidateRel)) &&
-        !existsSync(path.join(vaultPath, `${candidateRel}${ENC_SUFFIX}`))
+        !existsSync(path.join(projectPath, candidateRel)) &&
+        !existsSync(path.join(projectPath, `${candidateRel}${ENC_SUFFIX}`))
       ) {
         return candidateRel
       }
     }
   }
 
-  duplicate(vaultPath: string, logicalRelPath: string): VaultTreeNode | null {
-    const encAbs = path.join(vaultPath, `${logicalRelPath}${ENC_SUFFIX}`)
+  duplicate(projectPath: string, logicalRelPath: string): ProjectTreeNode | null {
+    const encAbs = path.join(projectPath, `${logicalRelPath}${ENC_SUFFIX}`)
     if (!existsSync(encAbs)) return null
-    const plain = this.decryptBytes(vaultPath, readFileSync(encAbs))
-    const destRel = this.pickDuplicateLogicalPath(vaultPath, logicalRelPath)
-    const destAbs = path.join(vaultPath, `${destRel}${ENC_SUFFIX}`)
-    writeFileSync(destAbs, this.encryptBytes(vaultPath, plain))
+    const plain = this.decryptBytes(projectPath, readFileSync(encAbs))
+    const destRel = this.pickDuplicateLogicalPath(projectPath, logicalRelPath)
+    const destAbs = path.join(projectPath, `${destRel}${ENC_SUFFIX}`)
+    writeFileSync(destAbs, this.encryptBytes(projectPath, plain))
     const destName = path.posix.basename(destRel)
     return {
       path: destRel,
@@ -372,24 +372,24 @@ class MockFileLayer implements VaultFileLayer {
   }
 
   copy(
-    vaultPath: string,
+    projectPath: string,
     sourceLogicalRelPath: string,
     targetFolderRelPath: string
-  ): VaultTreeNode | null {
-    const srcEncAbs = path.join(vaultPath, `${sourceLogicalRelPath}${ENC_SUFFIX}`)
-    const srcPlainAbs = path.join(vaultPath, sourceLogicalRelPath)
+  ): ProjectTreeNode | null {
+    const srcEncAbs = path.join(projectPath, `${sourceLogicalRelPath}${ENC_SUFFIX}`)
+    const srcPlainAbs = path.join(projectPath, sourceLogicalRelPath)
     const sourceProtected = existsSync(srcEncAbs)
-    const targetProtected = this.isInsideProtectedFolder(vaultPath, targetFolderRelPath)
+    const targetProtected = this.isInsideProtectedFolder(projectPath, targetFolderRelPath)
     if (!sourceProtected && !targetProtected) return null
 
     const plain = sourceProtected
-      ? this.decryptBytes(vaultPath, readFileSync(srcEncAbs))
+      ? this.decryptBytes(projectPath, readFileSync(srcEncAbs))
       : readFileSync(srcPlainAbs)
     const baseName = path.posix.basename(sourceLogicalRelPath)
     const destRel = targetFolderRelPath ? `${targetFolderRelPath}/${baseName}` : baseName
-    const destAbs = path.join(vaultPath, `${destRel}${ENC_SUFFIX}`)
+    const destAbs = path.join(projectPath, `${destRel}${ENC_SUFFIX}`)
     mkdirSync(path.dirname(destAbs), { recursive: true })
-    writeFileSync(destAbs, this.encryptBytes(vaultPath, plain))
+    writeFileSync(destAbs, this.encryptBytes(projectPath, plain))
     return {
       path: destRel,
       name: baseName,
@@ -402,10 +402,10 @@ class MockFileLayer implements VaultFileLayer {
     }
   }
 
-  getContextActions(vaultPath: string, node: VaultTreeNode): FileTreeContextAction[] {
+  getContextActions(projectPath: string, node: ProjectTreeNode): FileTreeContextAction[] {
     if (isInsidePiDir(node.path)) return []
     if (node.kind === 'folder') {
-      return existsSync(path.join(vaultPath, node.path, FOLDER_META))
+      return existsSync(path.join(projectPath, node.path, FOLDER_META))
         ? []
         : [{ id: ACTION_MAKE_FOLDER_PRIVATE, label: 'Make Folder Private' }]
     }
@@ -415,7 +415,7 @@ class MockFileLayer implements VaultFileLayer {
   }
 
   async runContextAction(
-    vaultPath: string,
+    projectPath: string,
     actionId: string,
     logicalRelPath: string
   ): Promise<FileLayerActionResult> {
@@ -423,23 +423,23 @@ class MockFileLayer implements VaultFileLayer {
       return { status: 'error', message: 'Files inside .pi cannot be made private.' }
     }
     if (actionId === ACTION_MAKE_FILE_PRIVATE) {
-      const srcAbs = path.join(vaultPath, logicalRelPath)
+      const srcAbs = path.join(projectPath, logicalRelPath)
       const plain = readFileSync(srcAbs)
-      writeFileSync(`${srcAbs}${ENC_SUFFIX}`, this.encryptBytes(vaultPath, plain))
+      writeFileSync(`${srcAbs}${ENC_SUFFIX}`, this.encryptBytes(projectPath, plain))
       unlinkSync(srcAbs)
       this.emit()
       return { status: 'ok' }
     }
     if (actionId === ACTION_MAKE_FOLDER_PRIVATE) {
-      const dirAbs = path.join(vaultPath, logicalRelPath)
+      const dirAbs = path.join(projectPath, logicalRelPath)
       writeFileSync(path.join(dirAbs, FOLDER_META), 'locked', 'utf8')
       for (const entry of readdirSync(dirAbs, { withFileTypes: true })) {
         if (!entry.isFile() || entry.name === FOLDER_META || entry.name.endsWith(ENC_SUFFIX)) {
           continue
         }
         const childRel = toPosix(path.posix.join(logicalRelPath, entry.name))
-        const childAbs = path.join(vaultPath, childRel)
-        writeFileSync(`${childAbs}${ENC_SUFFIX}`, this.encryptBytes(vaultPath, readFileSync(childAbs)))
+        const childAbs = path.join(projectPath, childRel)
+        writeFileSync(`${childAbs}${ENC_SUFFIX}`, this.encryptBytes(projectPath, readFileSync(childAbs)))
         unlinkSync(childAbs)
       }
       this.emit()
@@ -449,34 +449,34 @@ class MockFileLayer implements VaultFileLayer {
   }
 }
 
-describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
-  let vaultDir: string
+describe('ProjectManager + ProjectFileLayer + piframe-asset:// integration', () => {
+  let projectDir: string
   let userDataDir: string
-  let vm: VaultManager
+  let vm: ProjectManager
   let layer: MockFileLayer
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-fl-vault-'))
+    projectDir = mkdtempSync(path.join(tmpdir(), 'piframe-fl-project-'))
     userDataDir = mkdtempSync(path.join(tmpdir(), 'piframe-fl-userdata-'))
-    vm = new VaultManager({ piframeHomeDir: userDataDir })
+    vm = new ProjectManager({ piframeHomeDir: userDataDir })
     layer = new MockFileLayer()
-    vm.open(vaultDir)
+    vm.open(projectDir)
     vm.setFileLayer(layer)
   })
 
   afterEach(() => {
     vm.close()
     layer.dispose()
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
     rmSync(userDataDir, { recursive: true, force: true })
   })
 
-  it('transparently serves private files through VaultManager and piframe-asset:// with no-store & range support', async () => {
-    writeFileSync(path.join(vaultDir, 'report.md'), '# Private Report', 'utf8')
+  it('transparently serves private files through ProjectManager and piframe-asset:// with no-store & range support', async () => {
+    writeFileSync(path.join(projectDir, 'report.md'), '# Private Report', 'utf8')
     const pdfPayload = Buffer.from('%PDF-1.7\n0123456789abcdefghijklmnopqrstuvwxyz', 'utf8')
-    writeFileSync(path.join(vaultDir, 'scan.pdf'), pdfPayload)
+    writeFileSync(path.join(projectDir, 'scan.pdf'), pdfPayload)
 
-    layer.setupPassword(vaultDir, 'vault-pass')
+    layer.setupPassword(projectDir, 'project-pass')
     expect(await vm.runNodeContextAction(ACTION_MAKE_FILE_PRIVATE, 'report.md')).toEqual({
       status: 'ok'
     })
@@ -492,7 +492,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     ])
     expect(tree[0]!.contextActions?.[0]?.label).toBe('Make Non-Private')
 
-    // Normal VaultManager read/write works transparently
+    // Normal ProjectManager read/write works transparently
     const text = vm.readText('report.md')
     expect(text.content).toBe('# Private Report')
     const writeRes = vm.writeText('report.md', '# Updated Private Report', text.hash)
@@ -500,8 +500,8 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     expect(vm.readText('report.md').content).toBe('# Updated Private Report')
 
     // On disk, only ciphertext exists
-    expect(existsSync(path.join(vaultDir, 'report.md'))).toBe(false)
-    expect(readFileSync(path.join(vaultDir, 'report.md.enc'), 'utf8')).not.toContain(
+    expect(existsSync(path.join(projectDir, 'report.md'))).toBe(false)
+    expect(readFileSync(path.join(projectDir, 'report.md.enc'), 'utf8')).not.toContain(
       'Updated Private Report'
     )
 
@@ -510,12 +510,12 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     expect(dup1.path).toBe('report - Copy.md')
     expect(dup1.protected).toBe(true)
     expect(dup1.badge).toBe('lock')
-    expect(existsSync(path.join(vaultDir, 'report - Copy.md'))).toBe(false)
-    expect(existsSync(path.join(vaultDir, 'report - Copy.md.enc'))).toBe(true)
+    expect(existsSync(path.join(projectDir, 'report - Copy.md'))).toBe(false)
+    expect(existsSync(path.join(projectDir, 'report - Copy.md.enc'))).toBe(true)
     expect(vm.readText('report - Copy.md').content).toBe('# Updated Private Report')
     expect(
-      readFileSync(path.join(vaultDir, 'report - Copy.md.enc')).equals(
-        readFileSync(path.join(vaultDir, 'report.md.enc'))
+      readFileSync(path.join(projectDir, 'report - Copy.md.enc')).equals(
+        readFileSync(path.join(projectDir, 'report.md.enc'))
       )
     ).toBe(false)
 
@@ -524,41 +524,41 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     expect(vm.readText('report - Copy 2.md').content).toBe('# Updated Private Report')
 
     // Copying a private file into another folder preserves encryption with fresh ciphertext
-    mkdirSync(path.join(vaultDir, 'archive'), { recursive: true })
+    mkdirSync(path.join(projectDir, 'archive'), { recursive: true })
     const copiedPriv = vm.copy('report.md', 'archive')
     expect(copiedPriv.path).toBe('archive/report.md')
     expect(copiedPriv.protected).toBe(true)
-    expect(existsSync(path.join(vaultDir, 'archive/report.md'))).toBe(false)
-    expect(existsSync(path.join(vaultDir, 'archive/report.md.enc'))).toBe(true)
+    expect(existsSync(path.join(projectDir, 'archive/report.md'))).toBe(false)
+    expect(existsSync(path.join(projectDir, 'archive/report.md.enc'))).toBe(true)
     expect(vm.readText('archive/report.md').content).toBe('# Updated Private Report')
 
     // Copying a plaintext file into a private folder encrypts the copy
-    mkdirSync(path.join(vaultDir, 'secret-dir'), { recursive: true })
+    mkdirSync(path.join(projectDir, 'secret-dir'), { recursive: true })
     expect(await vm.runNodeContextAction(ACTION_MAKE_FOLDER_PRIVATE, 'secret-dir')).toEqual({
       status: 'ok'
     })
-    writeFileSync(path.join(vaultDir, 'public.md'), '# Public', 'utf8')
+    writeFileSync(path.join(projectDir, 'public.md'), '# Public', 'utf8')
     const copiedIntoPriv = vm.copy('public.md', 'secret-dir')
     expect(copiedIntoPriv.path).toBe('secret-dir/public.md')
     expect(copiedIntoPriv.protected).toBe(true)
-    expect(existsSync(path.join(vaultDir, 'public.md'))).toBe(true)
-    expect(existsSync(path.join(vaultDir, 'secret-dir/public.md'))).toBe(false)
-    expect(existsSync(path.join(vaultDir, 'secret-dir/public.md.enc'))).toBe(true)
+    expect(existsSync(path.join(projectDir, 'public.md'))).toBe(true)
+    expect(existsSync(path.join(projectDir, 'secret-dir/public.md'))).toBe(false)
+    expect(existsSync(path.join(projectDir, 'secret-dir/public.md.enc'))).toBe(true)
     expect(vm.readText('secret-dir/public.md').content).toBe('# Public')
 
     // piframe-asset:// serves full & range responses with Cache-Control: no-store
-    const assetHandler = createPiframeAssetHandler(() => vm.getVaultPath(), {
+    const assetHandler = createPiframeAssetHandler(() => vm.getProjectPath(), {
       readProtectedAsset: (relPath) => vm.readAssetForProtocol(relPath)
     })
 
-    const fullRes = await assetHandler(new Request('piframe-asset://vault/scan.pdf'))
+    const fullRes = await assetHandler(new Request('piframe-asset://project/scan.pdf'))
     expect(fullRes.status).toBe(200)
     expect(fullRes.headers.get('cache-control')).toBe('no-store')
     expect(fullRes.headers.get('content-type')).toBe('application/pdf')
     expect(Buffer.from(await fullRes.arrayBuffer()).equals(pdfPayload)).toBe(true)
 
     const rangeRes = await assetHandler(
-      new Request('piframe-asset://vault/scan.pdf', {
+      new Request('piframe-asset://project/scan.pdf', {
         headers: { range: 'bytes=0-7' }
       })
     )
@@ -570,14 +570,14 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     // Locking via the layer blocks asset handler with 423 Locked and blocks duplicating private files
     layer.lock()
     expect(() => vm.duplicate('report.md')).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
-    const lockedRes = await assetHandler(new Request('piframe-asset://vault/scan.pdf'))
+    const lockedRes = await assetHandler(new Request('piframe-asset://project/scan.pdf'))
     expect(lockedRes.status).toBe(423)
     expect(lockedRes.headers.get('cache-control')).toBe('no-store')
   })
 
   it('allows reading and editing inside .pi while forbidding making anything inside .pi private', async () => {
-    layer.setupPassword(vaultDir, 'vault-pass')
-    mkdirSync(path.join(vaultDir, '.pi'), { recursive: true })
+    layer.setupPassword(projectDir, 'project-pass')
+    mkdirSync(path.join(projectDir, '.pi'), { recursive: true })
 
     const created = vm.createFile('.pi', 'notes.txt', 'hello')
     expect(created.path).toBe('.pi/notes.txt')
@@ -594,8 +594,8 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     expect(folderAttempt.status).toBe('error')
     const fileAttempt = await vm.runNodeContextAction(ACTION_MAKE_FILE_PRIVATE, '.pi/notes.txt')
     expect(fileAttempt.status).toBe('error')
-    expect(existsSync(path.join(vaultDir, '.pi', 'notes.txt'))).toBe(true)
-    expect(existsSync(path.join(vaultDir, '.pi', 'notes.txt.enc'))).toBe(false)
+    expect(existsSync(path.join(projectDir, '.pi', 'notes.txt'))).toBe(true)
+    expect(existsSync(path.join(projectDir, '.pi', 'notes.txt.enc'))).toBe(false)
   })
 
   it('delegates lockFileLayer through the active file layer and handles missing layers safely', () => {
@@ -630,17 +630,17 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     }
   })
 
-  it('wipes key on vault switch / close', async () => {
-    const otherVault = mkdtempSync(path.join(tmpdir(), 'piframe-fl-vault2-'))
+  it('wipes key on project switch / close', async () => {
+    const otherProject = mkdtempSync(path.join(tmpdir(), 'piframe-fl-project2-'))
     try {
-      layer.setupPassword(vaultDir, 'pw-switch')
+      layer.setupPassword(projectDir, 'pw-switch')
       expect(vm.getFileLayerStatus().locked).toBe(false)
 
-      // Switching vaults calls onVaultClosed() -> key is wiped
-      vm.open(otherVault)
-      expect(layer.getStatus(vaultDir).locked).toBe(true)
+      // Switching projects calls onProjectClosed() -> key is wiped
+      vm.open(otherProject)
+      expect(layer.getStatus(projectDir).locked).toBe(true)
     } finally {
-      rmSync(otherVault, { recursive: true, force: true })
+      rmSync(otherProject, { recursive: true, force: true })
     }
   })
 
@@ -669,7 +669,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
         JSON.stringify({
           name: 'mock-layer',
           piframe: {
-            apiVersion: 1,
+            apiVersion: 2,
             main: './main.mjs',
             fileLayer: {
               id: 'mock',
@@ -682,7 +682,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
       )
 
       const manager = new PiframeExtensionManager({
-        vault: {
+        project: {
           files: {
             stat: (p) => vm.statFile(p),
             readText: (p) => vm.readText(p),
@@ -696,7 +696,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
 
       const descriptors = await manager.reload({
         agentDir: extRoot,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: true
       })
 
@@ -743,22 +743,22 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
         id = 'sample-layer'
         label = 'Sample Protected Files'
         constructor() {
-          this.unlockedVault = null
+          this.unlockedProject = null
           this.secret = null
           this.listeners = new Set()
         }
-        setup(vaultPath, password) {
+        setup(projectPath, password) {
           this.secret = password
-          this.unlockedVault = canon(vaultPath)
-          writeFileSync(path.join(vaultPath, META), JSON.stringify({ ok: true }), 'utf8')
+          this.unlockedProject = canon(projectPath)
+          writeFileSync(path.join(projectPath, META), JSON.stringify({ ok: true }), 'utf8')
           this.notify()
         }
         lock() {
           this.secret = null
-          this.unlockedVault = null
+          this.unlockedProject = null
           this.notify()
         }
-        onVaultClosed() {
+        onProjectClosed() {
           this.lock()
         }
         onChange(listener) {
@@ -775,17 +775,17 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
           if (this.isMetadataPath(diskRelPath)) return null
           return diskRelPath.endsWith(ENC) ? diskRelPath.slice(0, -ENC.length) : diskRelPath
         }
-        isProtectedPath(vaultPath, logicalRelPath) {
-          return existsSync(path.join(vaultPath, logicalRelPath + ENC))
+        isProtectedPath(projectPath, logicalRelPath) {
+          return existsSync(path.join(projectPath, logicalRelPath + ENC))
         }
-        getStatus(vaultPath) {
+        getStatus(projectPath) {
           return {
-            initialized: existsSync(path.join(vaultPath, META)),
-            locked: this.secret === null || this.unlockedVault !== canon(vaultPath),
+            initialized: existsSync(path.join(projectPath, META)),
+            locked: this.secret === null || this.unlockedProject !== canon(projectPath),
             protectedFileCount: 0
           }
         }
-        transformTree(vaultPath, nodes) {
+        transformTree(projectPath, nodes) {
           return nodes
             .filter((n) => !this.isMetadataPath(n.path))
             .map((n) => {
@@ -805,10 +805,10 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
           if (!raw.startsWith(prefix)) throw new Error('PIFRAME_FILE_LAYER_LOCKED: Locked')
           return Buffer.from(raw.slice(prefix.length), 'base64').toString('utf8')
         }
-        readText(vaultPath, logicalRelPath) {
-          const encAbs = path.join(vaultPath, logicalRelPath + ENC)
+        readText(projectPath, logicalRelPath) {
+          const encAbs = path.join(projectPath, logicalRelPath + ENC)
           if (!existsSync(encAbs)) return null
-          if (this.secret === null || this.unlockedVault !== canon(vaultPath)) {
+          if (this.secret === null || this.unlockedProject !== canon(projectPath)) {
             throw new Error('PIFRAME_FILE_LAYER_LOCKED: Locked')
           }
           const content = this.decode(readFileSync(encAbs))
@@ -823,10 +823,10 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
             content
           }
         }
-        readAssetBytes(vaultPath, logicalRelPath) {
-          const encAbs = path.join(vaultPath, logicalRelPath + ENC)
+        readAssetBytes(projectPath, logicalRelPath) {
+          const encAbs = path.join(projectPath, logicalRelPath + ENC)
           if (!existsSync(encAbs)) return null
-          if (this.secret === null || this.unlockedVault !== canon(vaultPath)) {
+          if (this.secret === null || this.unlockedProject !== canon(projectPath)) {
             return { status: 'locked' }
           }
           return {
@@ -835,15 +835,15 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
             isProtected: true
           }
         }
-        getContextActions(_vaultPath, node) {
+        getContextActions(_projectPath, node) {
           if (node.kind === 'file' && !node.protected) {
             return [{ id: ACTION_PROTECT, label: 'Make Private' }]
           }
           return []
         }
-        async runContextAction(vaultPath, actionId, logicalRelPath) {
+        async runContextAction(projectPath, actionId, logicalRelPath) {
           if (actionId !== ACTION_PROTECT) return { status: 'error', message: 'Unknown action' }
-          const srcAbs = path.join(vaultPath, logicalRelPath)
+          const srcAbs = path.join(projectPath, logicalRelPath)
           const plain = readFileSync(srcAbs, 'utf8')
           writeFileSync(srcAbs + ENC, this.encode(plain))
           unlinkSync(srcAbs)
@@ -856,7 +856,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
         const layer = new SampleFileLayer()
         ctx.registerFileLayer(layer)
         ctx.registerRpc('sample.setup', (params) => {
-          layer.setup(ctx.vaultPath, String(params?.password ?? ''))
+          layer.setup(ctx.projectPath, String(params?.password ?? ''))
           return { ok: true }
         })
         ctx.registerRpc('sample.lock', () => {
@@ -872,7 +872,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
       JSON.stringify({
         name: 'sample-file-layer',
         piframe: {
-          apiVersion: 1,
+          apiVersion: 2,
           main: './main.mjs',
           fileLayer: {
             id: 'sample-layer',
@@ -885,7 +885,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     )
 
     const manager = new PiframeExtensionManager({
-      vault: {
+      project: {
         files: {
           stat: (p) => vm.statFile(p),
           readText: (p) => vm.readText(p),
@@ -900,7 +900,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     try {
       const descriptors = await manager.reload({
         agentDir: extRoot,
-        vaultPath: vaultDir,
+        projectPath: projectDir,
         projectTrusted: true
       })
 
@@ -916,7 +916,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
       expect(status.extensionId).toBe('sample-file-layer')
       expect(status.initialized).toBe(false)
 
-      writeFileSync(path.join(vaultDir, 'secret-e2e.md'), '# E2E Secret', 'utf8')
+      writeFileSync(path.join(projectDir, 'secret-e2e.md'), '# E2E Secret', 'utf8')
       const setupRes = (await manager.callBackend('sample-file-layer', 'sample.setup', {
         password: 'e2e-password'
       })) as { ok: boolean }

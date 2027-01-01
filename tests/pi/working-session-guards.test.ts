@@ -4,27 +4,27 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 import type { PiStreamEvent } from '../../src/shared/types'
 
 describe('PiSdkService working-session model/thinking guards', () => {
-  let vaultDir: string
+  let projectDir: string
   let agentDir: string
-  let vaultManager: VaultManager
+  let projectManager: ProjectManager
   let authManager: PiAuthManager
   let extensionManager: PiframeExtensionManager
   let piService: PiSdkService
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-working-guard-vault-'))
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-working-guard-project-'))
     agentDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-working-guard-agent-'))
 
-    vaultManager = new VaultManager({ piframeHomeDir: path.join(agentDir, 'piframe-home') })
-    vaultManager.open(vaultDir)
+    projectManager = new ProjectManager({ piframeHomeDir: path.join(agentDir, 'piframe-home') })
+    projectManager.open(projectDir)
 
     authManager = new PiAuthManager({ agentDir })
     extensionManager = new PiframeExtensionManager()
-    piService = new PiSdkService(vaultManager, {
+    piService = new PiSdkService(projectManager, {
       authManager,
       extensionManager,
       agentDir,
@@ -36,8 +36,8 @@ describe('PiSdkService working-session model/thinking guards', () => {
     await piService.dispose()
     await extensionManager.dispose()
     await authManager.dispose()
-    vaultManager.close()
-    rmSync(vaultDir, { recursive: true, force: true })
+    projectManager.close()
+    rmSync(projectDir, { recursive: true, force: true })
     rmSync(agentDir, { recursive: true, force: true })
   })
 

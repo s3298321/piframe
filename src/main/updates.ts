@@ -51,7 +51,7 @@ import {
   type BundleIdentity,
   type HelperResult
 } from './update-install'
-import { resolvePiframeHomeDir } from './vault/piframe-store'
+import { resolvePiframeHomeDir } from './project/piframe-store'
 
 const FEED_TIMEOUT_MS = 15_000
 const FEED_MAX_BYTES = 1024 * 1024

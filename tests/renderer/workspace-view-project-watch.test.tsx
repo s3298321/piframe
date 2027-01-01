@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   PiframeFileHandlerContribution,
   ThemeState,
-  VaultWatchEvent
+  ProjectWatchEvent
 } from '../../src/shared/types'
 import type {
   ExtensionModuleLoader,
@@ -42,7 +42,7 @@ async function flushReact(): Promise<void> {
   })
 }
 
-describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
+describe('WorkspaceView FileHandlerContext.onProjectChange', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -63,13 +63,13 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
 
   function installWatchMock(): {
     watch: ReturnType<typeof vi.fn>
-    emit: (event: VaultWatchEvent) => void
+    emit: (event: ProjectWatchEvent) => void
     listenerCount: () => number
     unsubCalls: () => number
   } {
-    const listeners = new Set<(event: VaultWatchEvent) => void>()
+    const listeners = new Set<(event: ProjectWatchEvent) => void>()
     let unsubCount = 0
-    const watch = vi.fn((handler: (event: VaultWatchEvent) => void) => {
+    const watch = vi.fn((handler: (event: ProjectWatchEvent) => void) => {
       listeners.add(handler)
       return () => {
         unsubCount += 1
@@ -77,11 +77,11 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
       }
     })
     ;(window as unknown as { piframe: unknown }).piframe = {
-      vault: { watch }
+      project: { watch }
     }
     return {
       watch,
-      emit: (event: VaultWatchEvent) => {
+      emit: (event: ProjectWatchEvent) => {
         for (const listener of [...listeners]) {
           listener(event)
         }
@@ -91,7 +91,7 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     }
   }
 
-  it('exposes ctx.onVaultChange, delivers VaultWatchEvent payloads, and unsubscribes cleanly on unsub()', async () => {
+  it('exposes ctx.onProjectChange, delivers ProjectWatchEvent payloads, and unsubscribes cleanly on unsub()', async () => {
     const mock = installWatchMock()
     const captured = { ctx: null as FileHandlerContext | null }
 
@@ -104,7 +104,7 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="site/index.html"
           themeState={DARK_THEME}
           fileHandler={HANDLER}
@@ -119,17 +119,17 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     await flushReact()
 
     expect(captured.ctx).not.toBeNull()
-    expect(typeof captured.ctx!.onVaultChange).toBe('function')
+    expect(typeof captured.ctx!.onProjectChange).toBe('function')
 
-    const received: VaultWatchEvent[] = []
-    const unsub = captured.ctx!.onVaultChange!((event) => {
+    const received: ProjectWatchEvent[] = []
+    const unsub = captured.ctx!.onProjectChange!((event) => {
       received.push(event)
     })
 
     expect(mock.watch).toHaveBeenCalledTimes(1)
     expect(mock.listenerCount()).toBe(1)
 
-    const event1: VaultWatchEvent = { type: 'file-changed', path: 'site/style.css' }
+    const event1: ProjectWatchEvent = { type: 'file-changed', path: 'site/style.css' }
     mock.emit(event1)
     expect(received).toEqual([event1])
 
@@ -144,13 +144,13 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
 
   it('cleans up leaked subscriptions automatically when WorkspaceView unmounts', async () => {
     const mock = installWatchMock()
-    const received: VaultWatchEvent[] = []
+    const received: ProjectWatchEvent[] = []
 
     const moduleLoader: ExtensionModuleLoader = async () => ({
       default: (_mountEl, rawCtx) => {
         const ctx = rawCtx as FileHandlerContext
         // Intentionally ignore returned unsub and return no cleanup from mount().
-        ctx.onVaultChange?.((event) => {
+        ctx.onProjectChange?.((event) => {
           received.push(event)
         })
       }
@@ -159,7 +159,7 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="site/index.html"
           themeState={DARK_THEME}
           fileHandler={HANDLER}
@@ -190,14 +190,14 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
 
   it('cleans up leaked subscriptions automatically when activeFilePath changes', async () => {
     const mock = installWatchMock()
-    const firstFileEvents: VaultWatchEvent[] = []
-    const secondFileEvents: VaultWatchEvent[] = []
+    const firstFileEvents: ProjectWatchEvent[] = []
+    const secondFileEvents: ProjectWatchEvent[] = []
 
     const moduleLoader: ExtensionModuleLoader = async () => ({
       default: (_mountEl, rawCtx) => {
         const ctx = rawCtx as FileHandlerContext
         // Intentionally do not unsubscribe when activeFilePath changes.
-        ctx.onVaultChange?.((event) => {
+        ctx.onProjectChange?.((event) => {
           if (ctx.filePath === 'site/a.html') {
             firstFileEvents.push(event)
           } else {
@@ -210,7 +210,7 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="site/a.html"
           themeState={DARK_THEME}
           fileHandler={HANDLER}
@@ -229,7 +229,7 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="site/b.html"
           themeState={DARK_THEME}
           fileHandler={HANDLER}
@@ -251,14 +251,14 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     expect(secondFileEvents).toEqual([{ type: 'file-changed', path: 'site/shared.css' }])
   })
 
-  it('preserves active onVaultChange subscriptions across theme updates for the same mounted file', async () => {
+  it('preserves active onProjectChange subscriptions across theme updates for the same mounted file', async () => {
     const mock = installWatchMock()
-    const received: VaultWatchEvent[] = []
+    const received: ProjectWatchEvent[] = []
 
     const moduleLoader: ExtensionModuleLoader = async () => ({
       default: (_mountEl, rawCtx) => {
         const ctx = rawCtx as FileHandlerContext
-        return ctx.onVaultChange?.((event) => {
+        return ctx.onProjectChange?.((event) => {
           received.push(event)
         })
       }
@@ -267,7 +267,7 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="site/index.html"
           themeState={DARK_THEME}
           fileHandler={HANDLER}
@@ -284,7 +284,7 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="site/index.html"
           themeState={LIGHT_THEME}
           fileHandler={HANDLER}
@@ -301,12 +301,12 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     expect(mock.unsubCalls()).toBe(0)
     expect(mock.listenerCount()).toBe(1)
 
-    const event: VaultWatchEvent = { type: 'tree-changed' }
+    const event: ProjectWatchEvent = { type: 'tree-changed' }
     mock.emit(event)
     expect(received).toEqual([event])
   })
 
-  it('returns a safe no-op unsubscribe when window.piframe.vault.watch is unavailable', async () => {
+  it('returns a safe no-op unsubscribe when window.piframe.project.watch is unavailable', async () => {
     const captured = { ctx: null as FileHandlerContext | null }
 
     const moduleLoader: ExtensionModuleLoader = async () => ({
@@ -318,7 +318,7 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="site/index.html"
           themeState={DARK_THEME}
           fileHandler={HANDLER}
@@ -332,8 +332,8 @@ describe('WorkspaceView FileHandlerContext.onVaultChange', () => {
     })
     await flushReact()
 
-    expect(typeof captured.ctx?.onVaultChange).toBe('function')
-    const unsub = captured.ctx!.onVaultChange!(vi.fn())
+    expect(typeof captured.ctx?.onProjectChange).toBe('function')
+    const unsub = captured.ctx!.onProjectChange!(vi.fn())
     expect(() => unsub()).not.toThrow()
   })
 })

@@ -3,10 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DEFAULT_VAULT_SETTINGS,
-  type VaultSettings,
-  type VaultState,
-  type VaultTreeNode
+  DEFAULT_PROJECT_SETTINGS,
+  type ProjectSettings,
+  type ProjectState,
+  type ProjectTreeNode
 } from '../../src/shared/types'
 import type { FileHandlerContext } from '../../src/renderer/extensions/ExtensionHost'
 
@@ -66,15 +66,15 @@ describe('New file creation auto-focus coordination in App', () => {
   })
 
   it('passes autoFocus=true when opening a newly created file via Enter and autoFocus=false when switching away and back', async () => {
-    let settings: VaultSettings = {
-      ...DEFAULT_VAULT_SETTINGS,
+    let settings: ProjectSettings = {
+      ...DEFAULT_PROJECT_SETTINGS,
       chatOpen: false,
       activeWorkspaceId: 'files',
       activeFilePath: 'existing.md',
       expandedFolders: []
     }
 
-    let currentTree: VaultTreeNode[] = [
+    let currentTree: ProjectTreeNode[] = [
       {
         path: 'existing.md',
         name: 'existing.md',
@@ -84,15 +84,15 @@ describe('New file creation auto-focus coordination in App', () => {
       }
     ]
 
-    const vaultState: VaultState = {
-      vault: { path: '/Users/dev/vault', name: 'vault', lastOpenedAt: 1000 },
+    const projectState: ProjectState = {
+      project: { path: '/Users/dev/project', name: 'project', lastOpenedAt: 1000 },
       settings,
       tree: currentTree
     }
 
     const createFile = vi.fn(async (parentRelPath: string, name: string) => {
       const relPath = parentRelPath ? `${parentRelPath}/${name}` : name
-      const node: VaultTreeNode = {
+      const node: ProjectTreeNode = {
         path: relPath,
         name,
         kind: 'file',
@@ -119,11 +119,11 @@ describe('New file creation auto-focus coordination in App', () => {
         windowReady: vi.fn(),
         openExternal: vi.fn(async () => undefined)
       },
-      vault: {
-        getState: vi.fn(async () => vaultState),
+      project: {
+        getState: vi.fn(async () => projectState),
         getRecent: vi.fn(async () => []),
         getTree: vi.fn(async () => currentTree),
-        updateSettings: vi.fn(async (patch: Partial<VaultSettings>) => {
+        updateSettings: vi.fn(async (patch: Partial<ProjectSettings>) => {
           settings = { ...settings, ...patch }
           return settings
         }),

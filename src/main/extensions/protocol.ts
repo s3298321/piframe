@@ -8,7 +8,7 @@ import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import * as electron from 'electron'
-import type { ProtocolLike } from '../vault/protocol'
+import type { ProtocolLike } from '../project/protocol'
 
 export const PIFRAME_EXT_SCHEME = 'piframe-ext'
 

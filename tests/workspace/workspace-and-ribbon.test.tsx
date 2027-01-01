@@ -15,7 +15,7 @@ import {
   spliceVisibleRibbonOrder
 } from '../../src/renderer/components/ribbon-order'
 import OpenWithDialog from '../../src/renderer/components/OpenWithDialog'
-import VaultTrustDialog from '../../src/renderer/components/VaultTrustDialog'
+import ProjectTrustDialog from '../../src/renderer/components/ProjectTrustDialog'
 import type {
   ExtensionModuleLoader,
   FileHandlerContext
@@ -78,7 +78,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="notes/readme.md"
           themeState={DEFAULT_THEME}
           fileHandler={null}
@@ -100,7 +100,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="notes/readme.md"
           themeState={DEFAULT_THEME}
           fileHandler={null}
@@ -146,7 +146,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     await act(async () => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="notes/readme.md"
           themeState={DEFAULT_THEME}
           fileHandler={fileHandler}
@@ -193,7 +193,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     await act(async () => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="src/app.ts"
           themeState={DEFAULT_THEME}
           fileHandler={fileHandler}
@@ -212,7 +212,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     await act(async () => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="src/app.ts"
           themeState={DEFAULT_THEME}
           fileHandler={fileHandler}
@@ -250,7 +250,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     await act(async () => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="untitled.txt"
           autoFocus={true}
           themeState={DEFAULT_THEME}
@@ -268,7 +268,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     await act(async () => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="existing.txt"
           autoFocus={false}
           themeState={DEFAULT_THEME}
@@ -482,7 +482,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     )!
     expect(checkbox).not.toBeNull()
     expect(checkbox.checked).toBe(true)
-    expect(document.body.textContent).toContain('Always use for .csv files in this vault')
+    expect(document.body.textContent).toContain('Always use for .csv files in this project')
 
     const radios = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
     expect(radios).toHaveLength(2)
@@ -520,15 +520,15 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
 
-  it('VaultTrustDialog asks to trust a vault on first open and handles Trust / Don\'t trust / Escape', () => {
+  it('ProjectTrustDialog asks to trust a project on first open and handles Trust / Don\'t trust / Escape', () => {
     const onTrust = vi.fn()
     const onDecline = vi.fn()
 
     act(() => {
       root.render(
-        <VaultTrustDialog
-          vaultName="research-vault"
-          vaultPath="/Users/dev/research-vault"
+        <ProjectTrustDialog
+          projectName="research-project"
+          projectPath="/Users/dev/research-project"
           detectedPaths={['.pi/extensions']}
           onTrust={onTrust}
           onDecline={onDecline}
@@ -536,8 +536,8 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
       )
     })
 
-    expect(document.body.textContent).toContain('Trust this vault?')
-    expect(document.body.textContent).toContain('research-vault')
+    expect(document.body.textContent).toContain('Trust this project?')
+    expect(document.body.textContent).toContain('research-project')
     expect(document.body.textContent).toContain('Existing Pi extensions')
     expect(document.body.textContent).toContain('accessed by the agent and by installed extensions')
     expect(document.body.textContent).toContain('.pi/extensions')
@@ -546,7 +546,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
       (b) => b.textContent?.includes("Don't trust")
     )!
     const trustBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
-      (b) => b.textContent?.includes('Trust vault')
+      (b) => b.textContent?.includes('Trust project')
     )!
     expect(document.activeElement).toBe(declineBtn)
 
@@ -587,7 +587,7 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="secret.md"
           activeNodeLocked={true}
           fileLayerPrompt={{

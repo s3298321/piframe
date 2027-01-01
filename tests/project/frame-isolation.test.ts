@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
-  getVaultSubframeOriginUrl,
-  isAllowedVaultFrameUrl,
-  isVaultSubframe,
-  shouldBlockVaultFrameNavigation,
-  shouldBlockVaultFrameRequest,
-  VAULT_ASSET_ORIGIN,
-  VaultFrameTrustTracker,
+  getProjectSubframeOriginUrl,
+  isAllowedProjectFrameUrl,
+  isProjectSubframe,
+  shouldBlockProjectFrameNavigation,
+  shouldBlockProjectFrameRequest,
+  PROJECT_ASSET_ORIGIN,
+  ProjectFrameTrustTracker,
   type FrameLike
-} from '../../src/main/vault/frame-isolation'
+} from '../../src/main/project/frame-isolation'
 
 const MAIN_FRAME: FrameLike = { url: 'http://localhost:5173', parent: null }
 const SITE_FRAME: FrameLike = {
-  url: 'piframe-asset://vault/site/index.html',
+  url: 'piframe-asset://project/site/index.html',
   parent: MAIN_FRAME
 }
 const SRCDOC_CHILD_FRAME: FrameLike = {
@@ -20,15 +20,15 @@ const SRCDOC_CHILD_FRAME: FrameLike = {
   parent: SITE_FRAME
 }
 const BLOB_CHILD_FRAME: FrameLike = {
-  url: 'blob:piframe-asset://vault/uuid-123',
+  url: 'blob:piframe-asset://project/uuid-123',
   parent: SITE_FRAME
 }
 const INTERNAL_FRAME: FrameLike = {
-  url: 'piframe-asset://vault/.pi/piframe-extension-data/piframe-opencourse/viz/index.html',
+  url: 'piframe-asset://project/.pi/piframe-extension-data/piframe-opencourse/viz/index.html',
   parent: MAIN_FRAME
 }
 const PROTECTED_FRAME: FrameLike = {
-  url: 'piframe-asset://vault/secret/index.html',
+  url: 'piframe-asset://project/secret/index.html',
   parent: MAIN_FRAME
 }
 const PROTECTED_SRCDOC_CHILD_FRAME: FrameLike = {
@@ -38,80 +38,80 @@ const PROTECTED_SRCDOC_CHILD_FRAME: FrameLike = {
 const isProtectedPath = (relPath: string): boolean =>
   relPath === 'secret' || relPath.startsWith('secret/')
 
-describe('vault frame isolation', () => {
-  it('exposes the canonical vault asset origin', () => {
-    expect(VAULT_ASSET_ORIGIN).toBe('piframe-asset://vault')
+describe('project frame isolation', () => {
+  it('exposes the canonical project asset origin', () => {
+    expect(PROJECT_ASSET_ORIGIN).toBe('piframe-asset://project')
   })
 
-  describe('isVaultSubframe & getVaultSubframeOriginUrl', () => {
-    it('returns false for main frames and null/undefined, true for direct and nested vault subframes', () => {
-      expect(isVaultSubframe(null)).toBe(false)
-      expect(isVaultSubframe(undefined)).toBe(false)
-      expect(isVaultSubframe(MAIN_FRAME)).toBe(false)
+  describe('isProjectSubframe & getProjectSubframeOriginUrl', () => {
+    it('returns false for main frames and null/undefined, true for direct and nested project subframes', () => {
+      expect(isProjectSubframe(null)).toBe(false)
+      expect(isProjectSubframe(undefined)).toBe(false)
+      expect(isProjectSubframe(MAIN_FRAME)).toBe(false)
       expect(
-        isVaultSubframe({ url: 'piframe-asset://vault/site/index.html', parent: null })
+        isProjectSubframe({ url: 'piframe-asset://project/site/index.html', parent: null })
       ).toBe(false)
-      expect(isVaultSubframe({ url: 'https://example.com', parent: MAIN_FRAME })).toBe(false)
+      expect(isProjectSubframe({ url: 'https://example.com', parent: MAIN_FRAME })).toBe(false)
       expect(
-        isVaultSubframe({ url: 'piframe-asset://vault-other/index.html', parent: MAIN_FRAME })
+        isProjectSubframe({ url: 'piframe-asset://project-other/index.html', parent: MAIN_FRAME })
       ).toBe(false)
 
-      expect(isVaultSubframe(SITE_FRAME)).toBe(true)
-      expect(getVaultSubframeOriginUrl(SITE_FRAME)).toBe('piframe-asset://vault/site/index.html')
+      expect(isProjectSubframe(SITE_FRAME)).toBe(true)
+      expect(getProjectSubframeOriginUrl(SITE_FRAME)).toBe('piframe-asset://project/site/index.html')
 
-      expect(isVaultSubframe(SRCDOC_CHILD_FRAME)).toBe(true)
-      expect(getVaultSubframeOriginUrl(SRCDOC_CHILD_FRAME)).toBe(
-        'piframe-asset://vault/site/index.html'
+      expect(isProjectSubframe(SRCDOC_CHILD_FRAME)).toBe(true)
+      expect(getProjectSubframeOriginUrl(SRCDOC_CHILD_FRAME)).toBe(
+        'piframe-asset://project/site/index.html'
       )
 
-      expect(isVaultSubframe(BLOB_CHILD_FRAME)).toBe(true)
-      expect(getVaultSubframeOriginUrl(BLOB_CHILD_FRAME)).toBe(
-        'piframe-asset://vault/site/index.html'
+      expect(isProjectSubframe(BLOB_CHILD_FRAME)).toBe(true)
+      expect(getProjectSubframeOriginUrl(BLOB_CHILD_FRAME)).toBe(
+        'piframe-asset://project/site/index.html'
       )
 
       const mixedCaseFrame: FrameLike = {
-        url: '  piframe-asset://VAULT/site/index.html',
+        url: '  piframe-asset://PROJECT/site/index.html',
         parent: MAIN_FRAME
       }
-      expect(isVaultSubframe(mixedCaseFrame)).toBe(true)
-      expect(getVaultSubframeOriginUrl(mixedCaseFrame)).toBe(
-        'piframe-asset://VAULT/site/index.html'
+      expect(isProjectSubframe(mixedCaseFrame)).toBe(true)
+      expect(getProjectSubframeOriginUrl(mixedCaseFrame)).toBe(
+        'piframe-asset://PROJECT/site/index.html'
       )
     })
   })
 
-  describe('isAllowedVaultFrameUrl', () => {
-    it('allows vault assets, data, blob:vault, blob:null, and about:blank/srcdoc', () => {
-      expect(isAllowedVaultFrameUrl('piframe-asset://vault/a/b.css')).toBe(true)
-      expect(isAllowedVaultFrameUrl('piframe-asset://VAULT/index.html')).toBe(true)
-      expect(isAllowedVaultFrameUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(true)
-      expect(isAllowedVaultFrameUrl('blob:piframe-asset://vault/123')).toBe(true)
-      expect(isAllowedVaultFrameUrl('blob:piframe-asset://VAULT/123')).toBe(true)
-      expect(isAllowedVaultFrameUrl('blob:null/123')).toBe(true)
-      expect(isAllowedVaultFrameUrl('about:blank')).toBe(true)
-      expect(isAllowedVaultFrameUrl('about:srcdoc')).toBe(true)
-      expect(isAllowedVaultFrameUrl('  ABOUT:SRCDOC  ')).toBe(true)
+  describe('isAllowedProjectFrameUrl', () => {
+    it('allows project assets, data, blob:project, blob:null, and about:blank/srcdoc', () => {
+      expect(isAllowedProjectFrameUrl('piframe-asset://project/a/b.css')).toBe(true)
+      expect(isAllowedProjectFrameUrl('piframe-asset://PROJECT/index.html')).toBe(true)
+      expect(isAllowedProjectFrameUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(true)
+      expect(isAllowedProjectFrameUrl('blob:piframe-asset://project/123')).toBe(true)
+      expect(isAllowedProjectFrameUrl('blob:piframe-asset://PROJECT/123')).toBe(true)
+      expect(isAllowedProjectFrameUrl('blob:null/123')).toBe(true)
+      expect(isAllowedProjectFrameUrl('about:blank')).toBe(true)
+      expect(isAllowedProjectFrameUrl('about:srcdoc')).toBe(true)
+      expect(isAllowedProjectFrameUrl('  ABOUT:SRCDOC  ')).toBe(true)
     })
 
-    it('rejects external origins, electron protocols, chat-media, javascript, and non-vault blobs', () => {
-      expect(isAllowedVaultFrameUrl('https://cdn.example.com/app.js')).toBe(false)
-      expect(isAllowedVaultFrameUrl('http://localhost:3000')).toBe(false)
-      expect(isAllowedVaultFrameUrl('wss://example.com')).toBe(false)
-      expect(isAllowedVaultFrameUrl('file:///etc/passwd')).toBe(false)
-      expect(isAllowedVaultFrameUrl('piframe-asset://chat-media/a.png')).toBe(false)
-      expect(isAllowedVaultFrameUrl('piframe-asset://vault-other/a.png')).toBe(false)
-      expect(isAllowedVaultFrameUrl('piframe-ext://piframe-html/x.mjs')).toBe(false)
-      expect(isAllowedVaultFrameUrl('javascript:alert(1)')).toBe(false)
-      expect(isAllowedVaultFrameUrl('blob:https://example.com/123')).toBe(false)
-      expect(isAllowedVaultFrameUrl('blob:file:///123')).toBe(false)
-      expect(isAllowedVaultFrameUrl('about:blank-evil')).toBe(false)
+    it('rejects external origins, electron protocols, chat-media, javascript, and non-project blobs', () => {
+      expect(isAllowedProjectFrameUrl('https://cdn.example.com/app.js')).toBe(false)
+      expect(isAllowedProjectFrameUrl('http://localhost:3000')).toBe(false)
+      expect(isAllowedProjectFrameUrl('wss://example.com')).toBe(false)
+      expect(isAllowedProjectFrameUrl('file:///etc/passwd')).toBe(false)
+      expect(isAllowedProjectFrameUrl('piframe-asset://chat-media/a.png')).toBe(false)
+      expect(isAllowedProjectFrameUrl('piframe-asset://project-other/a.png')).toBe(false)
+      expect(isAllowedProjectFrameUrl('piframe-ext://piframe-html/x.mjs')).toBe(false)
+      expect(isAllowedProjectFrameUrl('javascript:alert(1)')).toBe(false)
+      expect(isAllowedProjectFrameUrl('blob:https://example.com/123')).toBe(false)
+      expect(isAllowedProjectFrameUrl('blob:file:///123')).toBe(false)
+      expect(isAllowedProjectFrameUrl('about:blank-evil')).toBe(false)
     })
   })
 
-  describe('shouldBlockVaultFrameRequest', () => {
-    it('allows main-frame requests and sibling vault asset requests from vault subframes', () => {
+  describe('shouldBlockProjectFrameRequest', () => {
+    it('allows main-frame requests and sibling project asset requests from project subframes', () => {
       expect(
-        shouldBlockVaultFrameRequest({
+        shouldBlockProjectFrameRequest({
           url: 'wss://generativelanguage.googleapis.com',
           frame: MAIN_FRAME,
           resourceType: 'webSocket'
@@ -119,24 +119,24 @@ describe('vault frame isolation', () => {
       ).toBe(false)
 
       expect(
-        shouldBlockVaultFrameRequest({
-          url: 'piframe-asset://vault/site/style.css',
+        shouldBlockProjectFrameRequest({
+          url: 'piframe-asset://project/site/style.css',
           frame: SITE_FRAME,
           resourceType: 'stylesheet'
         })
       ).toBe(false)
 
       expect(
-        shouldBlockVaultFrameRequest({
+        shouldBlockProjectFrameRequest({
           url: 'https://example.com',
           frame: null,
-          referrer: 'piframe-asset://vault/site/index.html',
+          referrer: 'piframe-asset://project/site/index.html',
           resourceType: 'mainFrame'
         })
       ).toBe(false)
     })
 
-    it('blocks external, local, file, chat-media, and extension protocol requests from vault subframes and nested children', () => {
+    it('blocks external, local, file, chat-media, and extension protocol requests from project subframes and nested children', () => {
       const blockedUrls = [
         'https://fonts.googleapis.com/css',
         'http://127.0.0.1:8080/api',
@@ -147,62 +147,62 @@ describe('vault frame isolation', () => {
 
       for (const frame of [SITE_FRAME, SRCDOC_CHILD_FRAME, BLOB_CHILD_FRAME]) {
         for (const url of blockedUrls) {
-          expect(shouldBlockVaultFrameRequest({ url, frame, resourceType: 'xhr' })).toBe(true)
+          expect(shouldBlockProjectFrameRequest({ url, frame, resourceType: 'xhr' })).toBe(true)
         }
       }
     })
 
-    it('blocks .pi/ and .piframe/ access from standard vault subframes including encoded/mixed-case variants, while allowing internal subframes', () => {
+    it('blocks .pi/ and .piframe/ access from standard project subframes including encoded/mixed-case variants, while allowing internal subframes', () => {
       expect(
-        shouldBlockVaultFrameRequest({
-          url: 'piframe-asset://vault/.pi/mcp.json',
+        shouldBlockProjectFrameRequest({
+          url: 'piframe-asset://project/.pi/mcp.json',
           frame: SITE_FRAME
         })
       ).toBe(true)
       expect(
-        shouldBlockVaultFrameRequest({
-          url: 'piframe-asset://vault/%2epi/mcp.json',
+        shouldBlockProjectFrameRequest({
+          url: 'piframe-asset://project/%2epi/mcp.json',
           frame: SITE_FRAME
         })
       ).toBe(true)
       expect(
-        shouldBlockVaultFrameRequest({
-          url: 'piframe-asset://VAULT/.piframe/settings.json',
+        shouldBlockProjectFrameRequest({
+          url: 'piframe-asset://PROJECT/.piframe/settings.json',
           frame: SITE_FRAME
         })
       ).toBe(true)
       expect(
-        shouldBlockVaultFrameRequest({
-          url: 'piframe-asset://vault/.PI/mcp.json',
-          frame: { url: 'piframe-asset://VAULT/site/index.html', parent: MAIN_FRAME }
+        shouldBlockProjectFrameRequest({
+          url: 'piframe-asset://project/.PI/mcp.json',
+          frame: { url: 'piframe-asset://PROJECT/site/index.html', parent: MAIN_FRAME }
         })
       ).toBe(true)
       expect(
-        shouldBlockVaultFrameRequest({
-          url: 'piframe-asset://vault/.pi/mcp.json',
-          frame: { url: 'piframe-asset://vault/site/../a', parent: MAIN_FRAME }
+        shouldBlockProjectFrameRequest({
+          url: 'piframe-asset://project/.pi/mcp.json',
+          frame: { url: 'piframe-asset://project/site/../a', parent: MAIN_FRAME }
         })
       ).toBe(true)
       expect(
-        shouldBlockVaultFrameRequest({
-          url: 'piframe-asset://vault/site/../.pi/mcp.json',
+        shouldBlockProjectFrameRequest({
+          url: 'piframe-asset://project/site/../.pi/mcp.json',
           frame: SITE_FRAME
         })
       ).toBe(true)
 
       expect(
-        shouldBlockVaultFrameRequest({
-          url: 'piframe-asset://vault/.piframe/extension-data/piframe-opencourse/viz-bridge.js',
+        shouldBlockProjectFrameRequest({
+          url: 'piframe-asset://project/.piframe/extension-data/piframe-opencourse/viz-bridge.js',
           frame: INTERNAL_FRAME
         })
       ).toBe(false)
     })
 
-    it('blocks unprotected vault subframes from requesting protected paths even with empty referrer, while allowing protected siblings', () => {
+    it('blocks unprotected project subframes from requesting protected paths even with empty referrer, while allowing protected siblings', () => {
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
-            url: 'piframe-asset://vault/secret/data.json',
+            url: 'piframe-asset://project/secret/data.json',
             frame: SITE_FRAME,
             referrer: ''
           },
@@ -211,9 +211,9 @@ describe('vault frame isolation', () => {
       ).toBe(true)
 
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
-            url: 'piframe-asset://VAULT/secret/data.json',
+            url: 'piframe-asset://PROJECT/secret/data.json',
             frame: SRCDOC_CHILD_FRAME,
             referrer: ''
           },
@@ -222,9 +222,9 @@ describe('vault frame isolation', () => {
       ).toBe(true)
 
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
-            url: 'piframe-asset://vault/secret/style.css',
+            url: 'piframe-asset://project/secret/style.css',
             frame: PROTECTED_FRAME,
             referrer: ''
           },
@@ -233,9 +233,9 @@ describe('vault frame isolation', () => {
       ).toBe(false)
 
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
-            url: 'piframe-asset://vault/secret/style.css',
+            url: 'piframe-asset://project/secret/style.css',
             frame: PROTECTED_SRCDOC_CHILD_FRAME,
             referrer: ''
           },
@@ -244,12 +244,12 @@ describe('vault frame isolation', () => {
       ).toBe(false)
 
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
-            url: 'piframe-asset://vault/secret/data.json',
+            url: 'piframe-asset://project/secret/data.json',
             frame: null,
             referrer: '',
-            initiatorOrigin: 'piframe-asset://vault',
+            initiatorOrigin: 'piframe-asset://project',
             resourceType: 'xhr'
           },
           { isProtectedPath }
@@ -257,50 +257,50 @@ describe('vault frame isolation', () => {
       ).toBe(true)
     })
 
-    it('blocks external requests when frame is null/missing and referrer or initiatorOrigin identifies the vault origin', () => {
+    it('blocks external requests when frame is null/missing and referrer or initiatorOrigin identifies the project origin', () => {
       expect(
-        shouldBlockVaultFrameRequest({
+        shouldBlockProjectFrameRequest({
           url: 'https://example.com/pixel.png',
           frame: null,
-          referrer: 'piframe-asset://vault/site/index.html',
+          referrer: 'piframe-asset://project/site/index.html',
           resourceType: 'image'
         })
       ).toBe(true)
 
       expect(
-        shouldBlockVaultFrameRequest({
+        shouldBlockProjectFrameRequest({
           url: 'https://example.com/pixel.png',
           frame: undefined,
-          referrer: 'piframe-asset://vault',
+          referrer: 'piframe-asset://project',
           resourceType: 'image'
         })
       ).toBe(true)
 
       expect(
-        shouldBlockVaultFrameRequest({
+        shouldBlockProjectFrameRequest({
           url: 'https://example.com/pixel.png',
           frame: null,
           referrer: '',
-          initiatorOrigin: 'piframe-asset://vault',
+          initiatorOrigin: 'piframe-asset://project',
           resourceType: 'xhr'
         })
       ).toBe(true)
 
       expect(
-        shouldBlockVaultFrameRequest({
+        shouldBlockProjectFrameRequest({
           url: 'https://example.com/pixel.png',
           frame: null,
-          referrer: 'piframe-asset://vault-other/site/index.html',
+          referrer: 'piframe-asset://project-other/site/index.html',
           resourceType: 'image'
         })
       ).toBe(false)
     })
   })
 
-  describe('shouldBlockVaultFrameNavigation', () => {
-    it('never blocks main-frame navigations and allows sibling vault navigations', () => {
+  describe('shouldBlockProjectFrameNavigation', () => {
+    it('never blocks main-frame navigations and allows sibling project navigations', () => {
       expect(
-        shouldBlockVaultFrameNavigation({
+        shouldBlockProjectFrameNavigation({
           url: 'https://example.com',
           isMainFrame: true,
           frame: SITE_FRAME
@@ -308,25 +308,25 @@ describe('vault frame isolation', () => {
       ).toBe(false)
 
       expect(
-        shouldBlockVaultFrameNavigation({
-          url: 'piframe-asset://vault/site/about.html',
+        shouldBlockProjectFrameNavigation({
+          url: 'piframe-asset://project/site/about.html',
           isMainFrame: false,
           frame: SITE_FRAME
         })
       ).toBe(false)
     })
 
-    it('blocks disallowed targets from vault subframes, nested children, and string or frame initiators', () => {
+    it('blocks disallowed targets from project subframes, nested children, and string or frame initiators', () => {
       const blockedTargets = [
         'https://example.com',
         'file:///etc/passwd',
         'piframe-asset://chat-media/a.png',
-        'piframe-asset://vault/.pi/settings.json'
+        'piframe-asset://project/.pi/settings.json'
       ]
 
       for (const url of blockedTargets) {
         expect(
-          shouldBlockVaultFrameNavigation({
+          shouldBlockProjectFrameNavigation({
             url,
             isMainFrame: false,
             frame: SITE_FRAME
@@ -334,7 +334,7 @@ describe('vault frame isolation', () => {
         ).toBe(true)
 
         expect(
-          shouldBlockVaultFrameNavigation({
+          shouldBlockProjectFrameNavigation({
             url,
             isMainFrame: false,
             frame: SRCDOC_CHILD_FRAME
@@ -342,16 +342,16 @@ describe('vault frame isolation', () => {
         ).toBe(true)
 
         expect(
-          shouldBlockVaultFrameNavigation({
+          shouldBlockProjectFrameNavigation({
             url,
             isMainFrame: false,
             frame: null,
-            initiator: 'piframe-asset://vault'
+            initiator: 'piframe-asset://project'
           })
         ).toBe(true)
 
         expect(
-          shouldBlockVaultFrameNavigation({
+          shouldBlockProjectFrameNavigation({
             url,
             isMainFrame: false,
             frame: null,
@@ -361,20 +361,20 @@ describe('vault frame isolation', () => {
       }
 
       expect(
-        shouldBlockVaultFrameNavigation({
+        shouldBlockProjectFrameNavigation({
           url: 'https://example.com',
           isMainFrame: false,
           frame: null,
-          initiator: 'piframe-asset://vault-other'
+          initiator: 'piframe-asset://project-other'
         })
       ).toBe(false)
     })
 
-    it('blocks unprotected vault subframes from navigating to protected paths while allowing protected siblings', () => {
+    it('blocks unprotected project subframes from navigating to protected paths while allowing protected siblings', () => {
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
-            url: 'piframe-asset://vault/secret/data.json',
+            url: 'piframe-asset://project/secret/data.json',
             isMainFrame: false,
             frame: SITE_FRAME
           },
@@ -383,9 +383,9 @@ describe('vault frame isolation', () => {
       ).toBe(true)
 
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
-            url: 'piframe-asset://VAULT/secret/data.json',
+            url: 'piframe-asset://PROJECT/secret/data.json',
             isMainFrame: false,
             frame: SRCDOC_CHILD_FRAME
           },
@@ -394,9 +394,9 @@ describe('vault frame isolation', () => {
       ).toBe(true)
 
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
-            url: 'piframe-asset://vault/secret/style.css',
+            url: 'piframe-asset://project/secret/style.css',
             isMainFrame: false,
             frame: PROTECTED_FRAME
           },
@@ -405,12 +405,12 @@ describe('vault frame isolation', () => {
       ).toBe(false)
 
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
-            url: 'piframe-asset://vault/secret/data.json',
+            url: 'piframe-asset://project/secret/data.json',
             isMainFrame: false,
             frame: null,
-            initiator: 'piframe-asset://vault'
+            initiator: 'piframe-asset://project'
           },
           { isProtectedPath }
         )
@@ -418,32 +418,32 @@ describe('vault frame isolation', () => {
     })
   })
 
-  describe('VaultFrameTrustTracker and host-initiated navigation', () => {
+  describe('ProjectFrameTrustTracker and host-initiated navigation', () => {
     it('blocks requests and navigations after history.replaceState spoofs frame.url and referer to .pi/ or protected paths', () => {
-      const tracker = new VaultFrameTrustTracker()
-      tracker.recordCommittedNavigation(10, 20, 'piframe-asset://vault/site/index.html', {
+      const tracker = new ProjectFrameTrustTracker()
+      tracker.recordCommittedNavigation(10, 20, 'piframe-asset://project/site/index.html', {
         isProtectedPath
       })
 
       // Simulated post-replaceState frame & referer spoofing .pi/mcp.json
       const spoofedInternalFrame: FrameLike = {
-        url: 'piframe-asset://vault/.pi/mcp.json',
+        url: 'piframe-asset://project/.pi/mcp.json',
         parent: MAIN_FRAME,
         processId: 10,
         routingId: 20
       }
 
       for (const targetUrl of [
-        'piframe-asset://vault/.pi/mcp.json',
-        'piframe-asset://vault/.piframe/settings.json',
-        'piframe-asset://vault/secret/private.md'
+        'piframe-asset://project/.pi/mcp.json',
+        'piframe-asset://project/.piframe/settings.json',
+        'piframe-asset://project/secret/private.md'
       ]) {
         expect(
-          shouldBlockVaultFrameRequest(
+          shouldBlockProjectFrameRequest(
             {
               url: targetUrl,
               frame: spoofedInternalFrame,
-              referrer: 'piframe-asset://vault/.pi/mcp.json',
+              referrer: 'piframe-asset://project/.pi/mcp.json',
               resourceType: 'xhr'
             },
             { isProtectedPath, trustTracker: tracker }
@@ -451,7 +451,7 @@ describe('vault frame isolation', () => {
         ).toBe(true)
 
         expect(
-          shouldBlockVaultFrameNavigation(
+          shouldBlockProjectFrameNavigation(
             {
               url: targetUrl,
               isMainFrame: false,
@@ -465,23 +465,23 @@ describe('vault frame isolation', () => {
 
       // Simulated post-replaceState frame & referer spoofing secret/private.md
       const spoofedProtectedFrame: FrameLike = {
-        url: 'piframe-asset://vault/secret/private.md',
+        url: 'piframe-asset://project/secret/private.md',
         parent: MAIN_FRAME,
         processId: 10,
         routingId: 20
       }
 
       for (const targetUrl of [
-        'piframe-asset://vault/.pi/mcp.json',
-        'piframe-asset://vault/.piframe/settings.json',
-        'piframe-asset://vault/secret/private.md'
+        'piframe-asset://project/.pi/mcp.json',
+        'piframe-asset://project/.piframe/settings.json',
+        'piframe-asset://project/secret/private.md'
       ]) {
         expect(
-          shouldBlockVaultFrameRequest(
+          shouldBlockProjectFrameRequest(
             {
               url: targetUrl,
               frame: spoofedProtectedFrame,
-              referrer: 'piframe-asset://vault/secret/private.md',
+              referrer: 'piframe-asset://project/secret/private.md',
               resourceType: 'xhr'
             },
             { isProtectedPath, trustTracker: tracker }
@@ -489,7 +489,7 @@ describe('vault frame isolation', () => {
         ).toBe(true)
 
         expect(
-          shouldBlockVaultFrameNavigation(
+          shouldBlockProjectFrameNavigation(
             {
               url: targetUrl,
               isMainFrame: false,
@@ -502,18 +502,18 @@ describe('vault frame isolation', () => {
       }
     })
 
-    it('fails closed for untracked spoofed vault frames', () => {
-      const tracker = new VaultFrameTrustTracker()
+    it('fails closed for untracked spoofed project frames', () => {
+      const tracker = new ProjectFrameTrustTracker()
       const untrackedInternalFrame: FrameLike = {
-        url: 'piframe-asset://vault/.pi/piframe-extension-data/foo/index.html',
+        url: 'piframe-asset://project/.pi/piframe-extension-data/foo/index.html',
         parent: MAIN_FRAME,
         processId: 99,
         routingId: 1
       }
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
-            url: 'piframe-asset://vault/.pi/mcp.json',
+            url: 'piframe-asset://project/.pi/mcp.json',
             frame: untrackedInternalFrame,
             referrer: untrackedInternalFrame.url,
             resourceType: 'xhr'
@@ -522,12 +522,12 @@ describe('vault frame isolation', () => {
         )
       ).toBe(true)
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
-            url: 'piframe-asset://vault/secret/private.md',
+            url: 'piframe-asset://project/secret/private.md',
             isMainFrame: false,
             frame: {
-              url: 'piframe-asset://vault/secret/index.html',
+              url: 'piframe-asset://project/secret/index.html',
               parent: MAIN_FRAME,
               processId: 99,
               routingId: 2
@@ -539,27 +539,27 @@ describe('vault frame isolation', () => {
     })
 
     it('allows genuinely committed internal and protected frames to access matching resources', () => {
-      const tracker = new VaultFrameTrustTracker()
+      const tracker = new ProjectFrameTrustTracker()
       tracker.recordCommittedNavigation(
         1,
         10,
-        'piframe-asset://vault/.pi/piframe-extension-data/piframe-opencourse/viz/index.html',
+        'piframe-asset://project/.pi/piframe-extension-data/piframe-opencourse/viz/index.html',
         { isProtectedPath }
       )
-      tracker.recordCommittedNavigation(1, 11, 'piframe-asset://vault/secret/index.html', {
+      tracker.recordCommittedNavigation(1, 11, 'piframe-asset://project/secret/index.html', {
         isProtectedPath
       })
 
       const internalFrame: FrameLike = {
-        url: 'piframe-asset://vault/.pi/piframe-extension-data/piframe-opencourse/viz/index.html',
+        url: 'piframe-asset://project/.pi/piframe-extension-data/piframe-opencourse/viz/index.html',
         parent: MAIN_FRAME,
         processId: 1,
         routingId: 10
       }
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
-            url: 'piframe-asset://vault/.piframe/extension-data/piframe-opencourse/viz-bridge.js',
+            url: 'piframe-asset://project/.piframe/extension-data/piframe-opencourse/viz-bridge.js',
             frame: internalFrame,
             resourceType: 'script'
           },
@@ -568,15 +568,15 @@ describe('vault frame isolation', () => {
       ).toBe(false)
 
       const protectedFrame: FrameLike = {
-        url: 'piframe-asset://vault/secret/index.html',
+        url: 'piframe-asset://project/secret/index.html',
         parent: MAIN_FRAME,
         processId: 1,
         routingId: 11
       }
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
-            url: 'piframe-asset://vault/secret/style.css',
+            url: 'piframe-asset://project/secret/style.css',
             frame: protectedFrame,
             resourceType: 'stylesheet'
           },
@@ -585,9 +585,9 @@ describe('vault frame isolation', () => {
       ).toBe(false)
       // Protected frame still cannot access .pi/
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
-            url: 'piframe-asset://vault/.pi/mcp.json',
+            url: 'piframe-asset://project/.pi/mcp.json',
             frame: protectedFrame,
             resourceType: 'xhr'
           },
@@ -597,15 +597,15 @@ describe('vault frame isolation', () => {
     })
 
     it('inherits parent immutable trust record for nested about:srcdoc and blob child frames even after parent replaceState', () => {
-      const tracker = new VaultFrameTrustTracker()
-      tracker.recordCommittedNavigation(5, 1, 'piframe-asset://vault/site/index.html', {
+      const tracker = new ProjectFrameTrustTracker()
+      tracker.recordCommittedNavigation(5, 1, 'piframe-asset://project/site/index.html', {
         isProtectedPath
       })
       // Navigating child to about:srcdoc deletes any child entry (if it existed)
       tracker.recordCommittedNavigation(5, 2, 'about:srcdoc', { isProtectedPath })
 
       const spoofedParent: FrameLike = {
-        url: 'piframe-asset://vault/.pi/mcp.json',
+        url: 'piframe-asset://project/.pi/mcp.json',
         parent: MAIN_FRAME,
         processId: 5,
         routingId: 1
@@ -617,7 +617,7 @@ describe('vault frame isolation', () => {
         routingId: 2
       }
       const blobChild: FrameLike = {
-        url: 'blob:piframe-asset://vault/uuid-456',
+        url: 'blob:piframe-asset://project/uuid-456',
         parent: spoofedParent,
         processId: 5,
         routingId: 3
@@ -625,20 +625,20 @@ describe('vault frame isolation', () => {
 
       for (const child of [srcdocChild, blobChild]) {
         expect(
-          shouldBlockVaultFrameRequest(
+          shouldBlockProjectFrameRequest(
             {
-              url: 'piframe-asset://vault/.pi/mcp.json',
+              url: 'piframe-asset://project/.pi/mcp.json',
               frame: child,
-              referrer: 'piframe-asset://vault/.pi/mcp.json',
+              referrer: 'piframe-asset://project/.pi/mcp.json',
               resourceType: 'xhr'
             },
             { isProtectedPath, trustTracker: tracker }
           )
         ).toBe(true)
         expect(
-          shouldBlockVaultFrameNavigation(
+          shouldBlockProjectFrameNavigation(
             {
-              url: 'piframe-asset://vault/secret/private.md',
+              url: 'piframe-asset://project/secret/private.md',
               isMainFrame: false,
               frame: child
             },
@@ -649,13 +649,13 @@ describe('vault frame isolation', () => {
     })
 
     it('allows host-initiated navigation from an unprotected frame to a protected HTML file and consumes the one-shot token, while blocking subframe-initiated navigation', () => {
-      const tracker = new VaultFrameTrustTracker()
-      tracker.recordCommittedNavigation(7, 3, 'piframe-asset://vault/public/about.html', {
+      const tracker = new ProjectFrameTrustTracker()
+      tracker.recordCommittedNavigation(7, 3, 'piframe-asset://project/public/about.html', {
         isProtectedPath
       })
 
       const publicFrame: FrameLike = {
-        url: 'piframe-asset://vault/public/about.html',
+        url: 'piframe-asset://project/public/about.html',
         parent: MAIN_FRAME,
         processId: 7,
         routingId: 3
@@ -664,11 +664,11 @@ describe('vault frame isolation', () => {
         url: 'file:///app/index.html',
         parent: null
       }
-      const targetUrl = 'piframe-asset://vault/secret/index.html?v=2'
+      const targetUrl = 'piframe-asset://project/secret/index.html?v=2'
 
       // Host-initiated navigation + matching subFrame request succeed
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
             url: targetUrl,
             isMainFrame: false,
@@ -679,7 +679,7 @@ describe('vault frame isolation', () => {
         )
       ).toBe(false)
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
             url: targetUrl,
             frame: publicFrame,
@@ -691,7 +691,7 @@ describe('vault frame isolation', () => {
 
       // One-shot token is now consumed; repeat request is blocked
       expect(
-        shouldBlockVaultFrameRequest(
+        shouldBlockProjectFrameRequest(
           {
             url: targetUrl,
             frame: publicFrame,
@@ -701,9 +701,9 @@ describe('vault frame isolation', () => {
         )
       ).toBe(true)
 
-      // Host-initiated navigation to non-vault or malformed vault URL is still blocked
+      // Host-initiated navigation to non-project or malformed project URL is still blocked
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
             url: 'https://example.com',
             isMainFrame: false,
@@ -714,9 +714,9 @@ describe('vault frame isolation', () => {
         )
       ).toBe(true)
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
-            url: 'piframe-asset://vault/site/../a',
+            url: 'piframe-asset://project/site/../a',
             isMainFrame: false,
             frame: publicFrame,
             initiator: hostMainFrame
@@ -727,7 +727,7 @@ describe('vault frame isolation', () => {
 
       // Subframe-initiated or null-initiator navigation to protected HTML is blocked
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
             url: targetUrl,
             isMainFrame: false,
@@ -738,7 +738,7 @@ describe('vault frame isolation', () => {
         )
       ).toBe(true)
       expect(
-        shouldBlockVaultFrameNavigation(
+        shouldBlockProjectFrameNavigation(
           {
             url: targetUrl,
             isMainFrame: false,
@@ -751,11 +751,11 @@ describe('vault frame isolation', () => {
     })
 
     it('clears records on clearProcess and clearAll', () => {
-      const tracker = new VaultFrameTrustTracker()
-      tracker.recordCommittedNavigation(1, 1, 'piframe-asset://vault/.pi/index.html', {
+      const tracker = new ProjectFrameTrustTracker()
+      tracker.recordCommittedNavigation(1, 1, 'piframe-asset://project/.pi/index.html', {
         isProtectedPath
       })
-      tracker.recordCommittedNavigation(2, 1, 'piframe-asset://vault/secret/index.html', {
+      tracker.recordCommittedNavigation(2, 1, 'piframe-asset://project/secret/index.html', {
         isProtectedPath
       })
 
@@ -768,5 +768,10 @@ describe('vault frame isolation', () => {
       tracker.clearAll()
       expect(tracker.getTrustedFrame({ parent: MAIN_FRAME, processId: 2, routingId: 1 })).toBeNull()
     })
+  })
+
+  it('accepts piframe-asset://project/ and rejects legacy piframe-asset://vault/', () => {
+    expect(isAllowedProjectFrameUrl('piframe-asset://project/site/index.html')).toBe(true)
+    expect(isAllowedProjectFrameUrl('piframe-asset://vault/site/index.html')).toBe(false)
   })
 })

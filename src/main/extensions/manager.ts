@@ -4,7 +4,7 @@
  * Discovers standard Pi extensions from:
  *   1. Configured global & (if trusted) project Pi packages (`DefaultPackageManager`)
  *   2. Global `<agentDir>/extensions/`
- *   3. Vault-local `<vault>/.pi/extensions/` (strictly when vault trust is `'approved'`)
+ *   3. Project-local `<project>/.pi/extensions/` (strictly when project trust is `'approved'`)
  *
  * Parses optional `"piframe"` manifests (ignored by vanilla `pi` TUI), resolves
  * `piframe-ext://` ESM URLs for fileHandlers/workspaces/chatBlocks, loads optional
@@ -48,12 +48,12 @@ import type {
   PiframeWorkspaceNavigationRequest,
   PiframeWorkspaceSummary,
   PiframeWorkspaceTarget,
-  VaultFileLayerStatus
+  ProjectFileLayerStatus
 } from '../../shared/types'
 import { ensurePiAgentPaths } from '../pi/agent-dir'
 import { McpExtensionError } from '../pi/mcp-service'
-import { UNREGISTERED_FILE_LAYER_STATUS, type VaultFileLayer } from '../vault/file-layer'
-import type { FileTreeContextActionProvider } from '../vault/manager'
+import { UNREGISTERED_FILE_LAYER_STATUS, type ProjectFileLayer } from '../project/file-layer'
+import type { FileTreeContextActionProvider } from '../project/manager'
 import { inspectExtensionDirectory, type ParsedPiframeManifest } from './manifest'
 import { toExtensionModuleUrl } from './protocol'
 import { ExtensionSettingsStore } from './settings-store'
@@ -121,7 +121,7 @@ export interface ExtensionBackendFilesApi {
   ) => FileBinaryWriteResult
 }
 
-export type VaultFileLayerRegistration = Omit<VaultFileLayer, 'extensionId' | 'promptEntryUrl'> & {
+export type ProjectFileLayerRegistration = Omit<ProjectFileLayer, 'extensionId' | 'promptEntryUrl'> & {
   extensionId?: string
   promptEntryUrl?: string | null
 }
@@ -135,16 +135,16 @@ export interface ExtensionBackendServicesApi {
 }
 
 export interface ExtensionBackendFileLayerApi {
-  getStatus: () => VaultFileLayerStatus
-  onStatusChanged: (cb: (status: VaultFileLayerStatus) => void) => () => void
+  getStatus: () => ProjectFileLayerStatus
+  onStatusChanged: (cb: (status: ProjectFileLayerStatus) => void) => () => void
   lock: () => void
 }
 
-export interface PiframeVaultPort {
+export interface PiframeProjectPort {
   files: ExtensionBackendFilesApi
-  setFileLayer: (layer: VaultFileLayer | null) => void
-  getFileLayerStatus?: () => VaultFileLayerStatus
-  onFileLayerStatusChanged?: (listener: (status: VaultFileLayerStatus) => void) => () => void
+  setFileLayer: (layer: ProjectFileLayer | null) => void
+  getFileLayerStatus?: () => ProjectFileLayerStatus
+  onFileLayerStatusChanged?: (listener: (status: ProjectFileLayerStatus) => void) => () => void
   lockFileLayer?: () => void
   registerContextActionProvider?: (
     extensionId: string,
@@ -187,7 +187,7 @@ export interface PiframeMcpPort {
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
-  vaultPath: string | null
+  projectPath: string | null
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
   settings: ExtensionBackendSettingsApi
@@ -195,7 +195,7 @@ export interface PiframeMainContext {
   services: ExtensionBackendServicesApi
   fileLayer: ExtensionBackendFileLayerApi
   mcp: ExtensionBackendMcpApi
-  registerFileLayer: (layer: VaultFileLayerRegistration) => () => void
+  registerFileLayer: (layer: ProjectFileLayerRegistration) => () => void
   registerFileTreeContextActions: (provider: FileTreeContextActionProvider) => () => void
   onSystemResume: (handler: () => void) => () => void
 }
@@ -242,15 +242,15 @@ export interface PiframeNavigationPort {
 
 export interface PiframeExtensionManagerOptions {
   navigation?: PiframeNavigationPort
-  vault?: PiframeVaultPort
+  project?: PiframeProjectPort
   system?: PiframeSystemPort
   mcp?: PiframeMcpPort
   piframeHomeDir?: string
 }
 
 export interface PiframeGlobalHostBridge {
-  readonly apiVersion: 1
-  getVaultPath: () => string | null
+  readonly apiVersion: 2
+  getProjectPath: () => string | null
   getActiveFile: (options?: { sessionId?: string }) => { path: string } | null
   getNavigationHistory: (limit?: number) => NavigationEntry[]
   navigation: PiframeHostNavigationBridgeApi
@@ -279,7 +279,7 @@ interface LoadedBackend {
 export interface ExtensionDiscoveryInput {
   agentDir?: string
   piframeHomeDir?: string
-  vaultPath: string | null
+  projectPath: string | null
   projectTrusted: boolean
   configuredPackages?: PiPackageInfo[]
   resolvedPaths?: ResolvedPaths | null
@@ -365,7 +365,7 @@ function findPackageRootForResource(filePath: string, stopAtDir?: string): strin
 
 export class PiframeExtensionManager {
   private reloadVersion = 0
-  private currentVaultPath: string | null = null
+  private currentProjectPath: string | null = null
   private descriptors: PiframeExtensionDescriptor[] = []
   private readonly rootDirById = new Map<string, string>()
   private readonly rpcHandlers = new Map<string, Map<string, BackendRpcHandler>>()
@@ -381,19 +381,19 @@ export class PiframeExtensionManager {
   private readonly serviceChangeListeners = new Set<(services: string[]) => void>()
   private readonly serviceListenerDisposers: Array<() => void> = []
   private readonly serviceDisposers: Array<() => void> = []
-  private activeFileLayer: VaultFileLayer | null = null
+  private activeFileLayer: ProjectFileLayer | null = null
   private readonly eventListeners = new Set<(event: PiframeExtensionEvent) => void>()
   private readonly changeListeners = new Set<(extensions: PiframeExtensionDescriptor[]) => void>()
   private readonly settingsStore: ExtensionSettingsStore
   private navigationPort: PiframeNavigationPort | null = null
-  private vaultPort: PiframeVaultPort | null = null
+  private projectPort: PiframeProjectPort | null = null
   private systemPort: PiframeSystemPort | null = null
   private mcpPort: PiframeMcpPort | null = null
   private lifecycleQueue: Promise<void> = Promise.resolve()
 
   constructor(options?: PiframeExtensionManagerOptions) {
     this.navigationPort = options?.navigation ?? null
-    this.vaultPort = options?.vault ?? null
+    this.projectPort = options?.project ?? null
     this.systemPort = options?.system ?? null
     this.mcpPort = options?.mcp ?? null
     this.settingsStore = new ExtensionSettingsStore({ piframeHomeDir: options?.piframeHomeDir })
@@ -404,8 +404,8 @@ export class PiframeExtensionManager {
     this.navigationPort = port
   }
 
-  setVaultPort(port: PiframeVaultPort | null): void {
-    this.vaultPort = port
+  setProjectPort(port: PiframeProjectPort | null): void {
+    this.projectPort = port
   }
 
   setMcpPort(port: PiframeMcpPort | null): void {
@@ -414,8 +414,8 @@ export class PiframeExtensionManager {
 
   private installGlobalHostBridge(): void {
     globalThis.__PIFRAME__ = {
-      apiVersion: 1,
-      getVaultPath: () => this.currentVaultPath,
+      apiVersion: 2,
+      getProjectPath: () => this.currentProjectPath,
       getActiveFile: (options) => this.navigationPort?.getActiveFile(options) ?? null,
       getNavigationHistory: (limit) => this.navigationPort?.getNavigationHistory(limit) ?? [],
       navigation: {
@@ -570,9 +570,9 @@ export class PiframeExtensionManager {
   }
 
   /**
-   * Re-scans global & (if trusted) vault-local Pi extensions, reloads any declared `piframe.main`
+   * Re-scans global & (if trusted) project-local Pi extensions, reloads any declared `piframe.main`
    * backend modules, and notifies listeners. Concurrent calls are serialized so overlapping
-   * startup/vault-open reloads never interleave `disposeBackends()` and `loadMainBackend()`.
+   * startup/project-open reloads never interleave `disposeBackends()` and `loadMainBackend()`.
    */
   async reload(input: ExtensionDiscoveryInput): Promise<PiframeExtensionDescriptor[]> {
     return this.enqueueLifecycle(() => this.reloadInternal(input))
@@ -592,12 +592,12 @@ export class PiframeExtensionManager {
   ): Promise<PiframeExtensionDescriptor[]> {
     await this.disposeBackends()
     this.reloadVersion += 1
-    this.currentVaultPath = input.vaultPath
+    this.currentProjectPath = input.projectPath
     this.rootDirById.clear()
     this.settingsStore.updateContext({
       agentDir: input.agentDir,
       piframeHomeDir: input.piframeHomeDir,
-      vaultPath: input.vaultPath,
+      projectPath: input.projectPath,
       projectTrusted: input.projectTrusted
     })
 
@@ -682,10 +682,10 @@ export class PiframeExtensionManager {
     // 3. Global `<agentDir>/extensions/`
     collectLooseExtensionCandidates(globalExtDir, 'user', candidates)
 
-    // 4. Vault-local `<vault>/.pi/extensions/` (only when trusted)
-    if (input.vaultPath && input.projectTrusted) {
+    // 4. Project-local `<project>/.pi/extensions/` (only when trusted)
+    if (input.projectPath && input.projectTrusted) {
       collectLooseExtensionCandidates(
-        path.join(input.vaultPath, '.pi', 'extensions'),
+        path.join(input.projectPath, '.pi', 'extensions'),
         'project',
         candidates
       )
@@ -891,8 +891,8 @@ export class PiframeExtensionManager {
       await this.disposeBackends()
       this.descriptors = []
       this.rootDirById.clear()
-      this.currentVaultPath = null
-      this.settingsStore.clearVaultContext()
+      this.currentProjectPath = null
+      this.settingsStore.clearProjectContext()
     })
   }
 
@@ -907,10 +907,10 @@ export class PiframeExtensionManager {
 
   private createBackendFilesApi(): ExtensionBackendFilesApi {
     const requirePort = (): ExtensionBackendFilesApi => {
-      if (!this.vaultPort) {
-        throw new Error('Vault file API is unavailable in this host runtime.')
+      if (!this.projectPort) {
+        throw new Error('Project file API is unavailable in this host runtime.')
       }
-      return this.vaultPort.files
+      return this.projectPort.files
     }
     return {
       stat: (relPath) => requirePort().stat(relPath),
@@ -963,7 +963,7 @@ export class PiframeExtensionManager {
     const ctx: PiframeMainContext = {
       extensionId,
       extensionDir: rootDir,
-      vaultPath: this.currentVaultPath,
+      projectPath: this.currentProjectPath,
       registerRpc: (method, handler) => {
         this.getOrCreateRpcMap(extensionId).set(method, handler)
       },
@@ -992,12 +992,12 @@ export class PiframeExtensionManager {
       },
       fileLayer: {
         getStatus: () =>
-          this.vaultPort?.getFileLayerStatus?.() ?? { ...UNREGISTERED_FILE_LAYER_STATUS },
+          this.projectPort?.getFileLayerStatus?.() ?? { ...UNREGISTERED_FILE_LAYER_STATUS },
         onStatusChanged: (cb) => {
-          if (!this.vaultPort?.onFileLayerStatusChanged) {
+          if (!this.projectPort?.onFileLayerStatusChanged) {
             return () => {}
           }
-          const unsub = this.vaultPort.onFileLayerStatusChanged(cb)
+          const unsub = this.projectPort.onFileLayerStatusChanged(cb)
           let disposed = false
           const cleanup = (): void => {
             if (disposed) return
@@ -1008,13 +1008,13 @@ export class PiframeExtensionManager {
           return cleanup
         },
         lock: () => {
-          this.vaultPort?.lockFileLayer?.()
+          this.projectPort?.lockFileLayer?.()
         }
       },
       mcp: this.createBackendMcpApi(),
       registerFileLayer: (layerInput) => {
         const resolvedPromptUrl = layerInput.promptEntryUrl ?? promptEntryUrl
-        const resolvedLayer = new Proxy(layerInput as VaultFileLayer, {
+        const resolvedLayer = new Proxy(layerInput as ProjectFileLayer, {
           get(target, prop) {
             if (prop === 'extensionId') return extensionId
             if (prop === 'promptEntryUrl') return resolvedPromptUrl
@@ -1023,24 +1023,24 @@ export class PiframeExtensionManager {
           }
         })
         this.activeFileLayer = resolvedLayer
-        this.vaultPort?.setFileLayer(resolvedLayer)
+        this.projectPort?.setFileLayer(resolvedLayer)
         let disposed = false
         const unregister = (): void => {
           if (disposed) return
           disposed = true
           if (this.activeFileLayer === resolvedLayer) {
             this.activeFileLayer = null
-            this.vaultPort?.setFileLayer(null)
+            this.projectPort?.setFileLayer(null)
           }
         }
         this.fileLayerDisposers.push(unregister)
         return unregister
       },
       registerFileTreeContextActions: (provider) => {
-        if (!this.vaultPort?.registerContextActionProvider) {
+        if (!this.projectPort?.registerContextActionProvider) {
           return () => {}
         }
-        const unregister = this.vaultPort.registerContextActionProvider(extensionId, provider)
+        const unregister = this.projectPort.registerContextActionProvider(extensionId, provider)
         let disposed = false
         const cleanup = (): void => {
           if (disposed) return
