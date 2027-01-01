@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useRef } from 'react'
+import { act, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -483,5 +483,195 @@ describe('appendDictatedText & useDictation hook', () => {
 
     expect(latestState.phase).toBe('idle')
     expect(setDraft).toHaveBeenLastCalledWith('Initial draft dictated words')
+  })
+
+  it('auto-scrolls the composer textarea to the bottom as live dictated deltas append new lines and on completion', async () => {
+    const env = createMockMicAndWebRtc()
+    let latestState!: DictationState
+    let fieldEl: HTMLTextAreaElement | null = null
+    let mockScrollHeight = 120
+
+    const transport: DictationTransport = {
+      begin: vi.fn(async () => ({
+        ok: true as const,
+        providerId: 'openai',
+        model: 'gpt-live-transcribe',
+        transport: 'webrtc-sdp' as const
+      })),
+      connect: vi.fn(async () => ({
+        transport: 'webrtc-sdp' as const,
+        answerSdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111',
+        providerId: 'openai',
+        model: 'gpt-live-transcribe'
+      })),
+      end: vi.fn(async () => undefined)
+    }
+
+    function Harness() {
+      const fieldRef = useRef<HTMLTextAreaElement | null>(null)
+      const [draft, setDraft] = useState('Existing text')
+      latestState = useDictation({
+        enabled: true,
+        scope: 'session-scroll',
+        draft,
+        setDraft,
+        field: fieldRef,
+        transport
+      })
+      return (
+        <textarea
+          ref={(el) => {
+            fieldRef.current = el
+            fieldEl = el
+            if (el) {
+              Object.defineProperty(el, 'scrollHeight', {
+                configurable: true,
+                get: () => mockScrollHeight
+              })
+            }
+          }}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      )
+    }
+
+    act(() => {
+      root.render(<Harness />)
+    })
+
+    expect(fieldEl).not.toBeNull()
+    fieldEl!.scrollTop = 0
+
+    await act(async () => {
+      latestState.toggle()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const peer = env.peers[0]!
+    act(() => {
+      peer.channel!.onopen?.()
+    })
+    expect(latestState.phase).toBe('listening')
+
+    // First long delta pushes textarea past max-height.
+    mockScrollHeight = 280
+    act(() => {
+      peer.channel!.onmessage?.({
+        data: JSON.stringify({
+          type: 'conversation.item.input_audio_transcription.delta',
+          item_id: 'item-1',
+          delta: 'line one\nline two\nline three'
+        })
+      })
+    })
+    expect(fieldEl!.scrollTop).toBe(280)
+
+    // Subsequent delta grows scrollHeight further and keeps scroll pinned to the end.
+    mockScrollHeight = 420
+    act(() => {
+      peer.channel!.onmessage?.({
+        data: JSON.stringify({
+          type: 'conversation.item.input_audio_transcription.delta',
+          item_id: 'item-1',
+          delta: '\nline four\nline five'
+        })
+      })
+    })
+    expect(fieldEl!.scrollTop).toBe(420)
+
+    // Completing dictation keeps scroll pinned to the final scrollHeight.
+    act(() => {
+      latestState.stop()
+    })
+    mockScrollHeight = 460
+    act(() => {
+      peer.channel!.onmessage?.({
+        data: JSON.stringify({
+          type: 'conversation.item.input_audio_transcription.completed',
+          item_id: 'item-1',
+          transcript: 'line one\nline two\nline three\nline four\nline five\nline six'
+        })
+      })
+    })
+    expect(latestState.phase).toBe('idle')
+    expect(fieldEl!.scrollTop).toBe(460)
+  })
+
+  it('scrolls the composer textarea to the bottom when batch dictation finishes with overflow text', async () => {
+    const env = createMockMicAndWebRtc()
+    let latestState!: DictationState
+    let fieldEl: HTMLTextAreaElement | null = null
+    let mockScrollHeight = 80
+
+    const transport: DictationTransport = {
+      begin: vi.fn(async () => ({
+        ok: true as const,
+        providerId: 'groq',
+        model: 'whisper-large-v3-turbo',
+        transport: 'batch-audio' as const
+      })),
+      transcribe: vi.fn(async () => {
+        mockScrollHeight = 360
+        return {
+          text: 'A very long dictated paragraph that overflows the composer',
+          providerId: 'groq',
+          model: 'whisper-large-v3-turbo'
+        }
+      }),
+      end: vi.fn(async () => undefined)
+    }
+
+    function Harness() {
+      const fieldRef = useRef<HTMLTextAreaElement | null>(null)
+      const [draft, setDraft] = useState('')
+      latestState = useDictation({
+        enabled: true,
+        scope: 'session-batch-scroll',
+        draft,
+        setDraft,
+        field: fieldRef,
+        transport
+      })
+      return (
+        <textarea
+          ref={(el) => {
+            fieldRef.current = el
+            fieldEl = el
+            if (el) {
+              Object.defineProperty(el, 'scrollHeight', {
+                configurable: true,
+                get: () => mockScrollHeight
+              })
+            }
+          }}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      )
+    }
+
+    act(() => {
+      root.render(<Harness />)
+    })
+
+    await act(async () => {
+      latestState.toggle()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    fieldEl!.scrollTop = 0
+
+    await act(async () => {
+      env.pushAudioFrame(new Float32Array(512).fill(0.2))
+      latestState.toggle()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(latestState.phase).toBe('idle')
+    expect(fieldEl!.scrollTop).toBe(360)
   })
 })

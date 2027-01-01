@@ -1355,6 +1355,9 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
     expect(delegation?.result.error).toBe('Background model quota exceeded.')
     expect(delegation?.result.childTools.map((t) => t.toolCallId)).toEqual(['del-fail-1-child-1'])
     expect(delegation?.result.childTools.some((t) => t.toolCallId === 'del-fail-1')).toBe(false)
+    expect(delegation?.result.childTools[0]!.status).toBe('error')
+    expect(delegation?.result.childTools[0]!.isError).toBe(true)
+    expect(typeof delegation?.result.childTools[0]!.endedAt).toBe('number')
   })
 
   it('keeps multi-delta post-delegation reply on Turn 1 after an intervening user backchannel, preserves chronological commit order, and ignores cancelled delegation tool_end leaks', async () => {
@@ -2170,6 +2173,156 @@ describe('useVoiceSession hook (OpenAI Live Client Delegation)', () => {
     expect(committedTurns[1]?.turn).toMatchObject({
       preambleText: "I'm checking the newest sketch now.",
       assistantText: 'It looks like a little sailboat on dark gray.'
+    })
+  })
+
+  it('surfaces actual child tool calls directly while hiding delegate_to_agent and tool statusText above waveform', async () => {
+    let latest: VoiceSessionState | null = null
+    let transport: FakeVoiceTransport | null = null
+    let resolveDelegation!: (result: VoiceDelegationResult) => void
+
+    delegateMock.mockImplementationOnce(
+      () =>
+        new Promise<VoiceDelegationResult>((resolve) => {
+          resolveDelegation = resolve
+        })
+    )
+
+    function Harness(): null {
+      latest = useVoiceSession({
+        activeId: 'sess-live-tools',
+        visible: true,
+        projectPath: '/tmp/project',
+        ensureMaterialized: async (id) => ({
+          id,
+          sessionFile: `/tmp/${id}.jsonl`,
+          title: 'Voice live tools',
+          createdAt: 1,
+          updatedAt: 1,
+          lastUserMessageAt: null,
+          messageCount: 0,
+          provider: 'openai',
+          modelId: 'gpt-5',
+          thinkingLevel: 'medium',
+          status: 'idle'
+        }),
+        createTransport: ({ exchangeSdp }) => {
+          transport = new FakeVoiceTransport(exchangeSdp)
+          return transport
+        }
+      })
+      return null
+    }
+
+    act(() => {
+      root.render(<Harness />)
+    })
+
+    await act(async () => {
+      await latest!.enter(null)
+    })
+
+    expect(latest!.statusText).toBeNull()
+
+    await act(async () => {
+      transport!.emit({
+        type: 'input_transcript_delta',
+        eventId: 'u-cal-1',
+        delta: 'List my calendar events',
+        startMs: 100,
+        endMs: 600
+      })
+      transport!.emit({
+        type: 'delegation_created',
+        delegationId: 'del-cal-1',
+        offsetMs: 650
+      })
+      await Promise.resolve()
+    })
+
+    expect(latest!.visualState).toBe('thinking')
+    expect(latest!.statusText).toBeNull()
+
+    act(() => {
+      for (const fn of piListeners) {
+        // Even if a synthetic delegate_to_agent event arrives, it must never enter turn.tools or statusText.
+        fn({
+          sessionId: 'sess-live-tools',
+          type: 'tool_start',
+          activity: {
+            toolCallId: 'del-cal-1',
+            toolName: 'delegate_to_agent',
+            label: 'Background agent · gpt-6.2-sol',
+            status: 'running',
+            startedAt: 700
+          }
+        })
+        fn({
+          sessionId: 'sess-live-tools',
+          type: 'tool_start',
+          activity: {
+            toolCallId: 'tool-cal-1',
+            toolName: 'calendar_list_events',
+            status: 'running',
+            startedAt: 710
+          }
+        })
+      }
+    })
+
+    const activeTurn = latest!.turns.at(-1)!
+    expect(activeTurn.tools.map((t) => t.toolName)).toEqual(['calendar_list_events'])
+    expect(activeTurn.tools[0]!.status).toBe('running')
+    expect(latest!.statusText).toBeNull()
+    expect(transport!.thinkingSent).toContainEqual({
+      delegationId: 'del-cal-1',
+      content: 'Running calendar_list_events...'
+    })
+
+    act(() => {
+      for (const fn of piListeners) {
+        fn({
+          sessionId: 'sess-live-tools',
+          type: 'tool_end',
+          activity: {
+            toolCallId: 'tool-cal-1',
+            toolName: 'calendar_list_events',
+            status: 'done',
+            startedAt: 710,
+            endedAt: 800
+          }
+        })
+      }
+    })
+
+    expect(latest!.turns.at(-1)!.tools.map((t) => ({ name: t.toolName, status: t.status }))).toEqual([
+      { name: 'calendar_list_events', status: 'done' }
+    ])
+    expect(latest!.statusText).toBeNull()
+
+    await act(async () => {
+      resolveDelegation({
+        ok: true,
+        outputForVoice: 'You have 2 events.',
+        fullOutput: 'You have 2 events.',
+        childTools: [
+          {
+            toolCallId: 'tool-cal-1',
+            toolName: 'calendar_list_events',
+            status: 'done',
+            startedAt: 710,
+            endedAt: 800
+          }
+        ],
+        backgroundProvider: 'openai',
+        backgroundModel: 'gpt-6.2-sol'
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    await act(async () => {
+      await latest!.hangUp()
     })
   })
 })

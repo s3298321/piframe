@@ -385,18 +385,27 @@ export function useVoiceSession({
         const message = cleanIpcErrorMessage(
           error instanceof Error ? error.message : String(error)
         )
+        const settledAt = Date.now()
+        const settledTools: PiToolActivity[] = delegation.tools
+          .filter((tool) => tool.toolCallId !== delegationId && tool.toolName !== 'delegate_to_agent')
+          .map((tool) =>
+            tool.status === 'running'
+              ? { ...tool, status: 'error', isError: true, endedAt: tool.endedAt ?? settledAt }
+              : tool
+          )
         const fallbackResult: VoiceDelegationResult = {
           ok: false,
           outputForVoice: `Background task failed: ${message}`,
           fullOutput: message,
-          childTools: delegation.tools.filter((tool) => tool.toolCallId !== delegationId),
+          childTools: settledTools,
           backgroundProvider: null,
           backgroundModel: null,
           error: message
         }
+        delegation.tools = settledTools
         delegation.status = 'completed'
         delegation.result = fallbackResult
-        delegation.completedDurationMs = Math.max(0, Date.now() - delegation.createdWallMs)
+        delegation.completedDurationMs = Math.max(0, settledAt - delegation.createdWallMs)
         activeDelegationCallIdRef.current = null
         setStatusText(null)
         updateVisualState('listening')
@@ -540,7 +549,6 @@ export function useVoiceSession({
           activeDelegationCallIdRef.current = event.delegationId
           lastToolThinkingSentAtRef.current = 0
           updateVisualState('thinking')
-          setStatusText('Working in background…')
           rebuildTurns()
 
           void runDelegation(generation, targetSessionId, delegation, task)
@@ -906,11 +914,12 @@ export function useVoiceSession({
       )
       if (!delegation) return
 
-      // Ignore late/error tool events emitted for cancelled or superseded delegations.
+      // Ignore late/error tool events emitted for cancelled or superseded delegations,
+      // and never surface the synthetic outer delegate_to_agent wrapper in the UI.
       if (cancelledDelegationIdsRef.current.has(event.activity.toolCallId)) return
       if (
-        event.activity.toolName === 'delegate_to_agent' &&
-        event.activity.toolCallId !== activeCallId
+        event.activity.toolName === 'delegate_to_agent' ||
+        event.activity.toolCallId === activeCallId
       ) {
         return
       }
@@ -929,13 +938,10 @@ export function useVoiceSession({
       delegation.tools = upsertTool(delegation.tools, event.activity)
       if (event.type === 'tool_start') {
         const label = event.activity.label || event.activity.toolName
-        setStatusText(label)
-        if (event.activity.toolCallId !== activeCallId) {
-          const now = Date.now()
-          if (now - lastToolThinkingSentAtRef.current >= THINKING_THROTTLE_MS) {
-            lastToolThinkingSentAtRef.current = now
-            transportRef.current?.sendThinking(activeCallId, `Running ${label}...`)
-          }
+        const now = Date.now()
+        if (now - lastToolThinkingSentAtRef.current >= THINKING_THROTTLE_MS) {
+          lastToolThinkingSentAtRef.current = now
+          transportRef.current?.sendThinking(activeCallId, `Running ${label}...`)
         }
       }
       rebuildTurns()

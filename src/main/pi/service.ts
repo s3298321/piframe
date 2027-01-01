@@ -2262,18 +2262,6 @@ export class PiSdkService {
       childSession.model?.provider ?? managed.session.model?.provider ?? null
     const backgroundModel = childSession.model?.id ?? managed.session.model?.id ?? null
 
-    const outerStartedAt = Date.now()
-    const outerLabel = backgroundModel ? `Background agent · ${backgroundModel}` : 'Background agent'
-    const outerTool: PiToolActivity = {
-      toolCallId: callId,
-      toolName: 'delegate_to_agent',
-      label: outerLabel,
-      args: { task },
-      status: 'running',
-      startedAt: outerStartedAt
-    }
-    this.emit({ sessionId, type: 'tool_start', activity: outerTool })
-
     const childActiveTools = new Map<string, PiToolActivity>()
     const childTools: PiToolActivity[] = []
 
@@ -2355,18 +2343,6 @@ export class PiSdkService {
 
       if (handle.aborted || lastMsg?.stopReason === 'aborted') {
         const error = 'Background task was cancelled.'
-        this.emit({
-          sessionId,
-          type: 'tool_end',
-          activity: {
-            ...outerTool,
-            status: 'error',
-            isError: true,
-            outputPreview: error,
-            endedAt: Date.now(),
-            childTools
-          }
-        })
         return {
           ok: false,
           cancelled: true,
@@ -2381,18 +2357,6 @@ export class PiSdkService {
 
       if (lastMsg?.stopReason === 'error') {
         const error = lastMsg.errorMessage || 'Background agent failed to complete the task.'
-        this.emit({
-          sessionId,
-          type: 'tool_end',
-          activity: {
-            ...outerTool,
-            status: 'error',
-            isError: true,
-            outputPreview: previewText(error),
-            endedAt: Date.now(),
-            childTools
-          }
-        })
         return {
           ok: false,
           outputForVoice: clipForVoice(error),
@@ -2405,18 +2369,6 @@ export class PiSdkService {
       }
 
       const outputForVoice = fullOutput ? clipForVoice(fullOutput) : 'Done.'
-      this.emit({
-        sessionId,
-        type: 'tool_end',
-        activity: {
-          ...outerTool,
-          status: 'done',
-          isError: false,
-          outputPreview: previewText(fullOutput || outputForVoice),
-          endedAt: Date.now(),
-          childTools
-        }
-      })
 
       return {
         ok: true,
@@ -2432,18 +2384,6 @@ export class PiSdkService {
         : err instanceof Error
           ? err.message
           : String(err)
-      this.emit({
-        sessionId,
-        type: 'tool_end',
-        activity: {
-          ...outerTool,
-          status: 'error',
-          isError: true,
-          outputPreview: previewText(error),
-          endedAt: Date.now(),
-          childTools
-        }
-      })
       return {
         ok: false,
         ...(handle.aborted ? { cancelled: true } : {}),

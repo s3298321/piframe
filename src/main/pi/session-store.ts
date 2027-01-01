@@ -614,7 +614,7 @@ function parseBlockquoteBody(
 
 interface VoiceTurnDisplayRecord {
   preambleText?: string
-  toolActivity?: PiToolActivity
+  toolActivities?: PiToolActivity[]
 }
 
 function parseVoiceTurnDisplayRecord(data: unknown, fallbackTimestamp: number): VoiceTurnDisplayRecord | null {
@@ -624,64 +624,56 @@ function parseVoiceTurnDisplayRecord(data: unknown, fallbackTimestamp: number): 
     typeof raw.preambleText === 'string' && raw.preambleText.trim().length > 0
       ? raw.preambleText.trim()
       : undefined
-  let toolActivity: PiToolActivity | undefined
+  let toolActivities: PiToolActivity[] | undefined
 
   if (raw.delegation && typeof raw.delegation === 'object' && !Array.isArray(raw.delegation)) {
     const del = raw.delegation as Record<string, unknown>
-    if (typeof del.callId === 'string' && del.callId.trim().length > 0) {
-      const bgModel =
-        typeof del.backgroundModel === 'string' && del.backgroundModel.trim().length > 0
-          ? del.backgroundModel.trim()
-          : null
+    if (Array.isArray(del.childTools)) {
       const childTools: PiToolActivity[] = []
-      if (Array.isArray(del.childTools)) {
-        for (const item of del.childTools) {
-          if (!item || typeof item !== 'object' || Array.isArray(item)) continue
-          const c = item as Record<string, unknown>
-          if (typeof c.toolCallId !== 'string' || typeof c.toolName !== 'string') continue
-          const status =
-            c.status === 'running' || c.status === 'done' || c.status === 'error' || c.status === 'blocked'
-              ? c.status
+      for (const item of del.childTools) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+        const c = item as Record<string, unknown>
+        if (typeof c.toolCallId !== 'string' || typeof c.toolName !== 'string') continue
+        if (c.toolName === 'delegate_to_agent') continue
+        const status: PiToolActivity['status'] =
+          c.status === 'done' || c.status === 'error' || c.status === 'blocked'
+            ? c.status
+            : c.status === 'running'
+              ? del.ok === false
+                ? 'error'
+                : 'done'
               : c.isError
                 ? 'error'
                 : 'done'
-          childTools.push({
-            toolCallId: c.toolCallId,
-            toolName: c.toolName,
-            ...(typeof c.label === 'string' ? { label: c.label } : {}),
-            ...(c.args && typeof c.args === 'object' && !Array.isArray(c.args)
-              ? { args: c.args as Record<string, unknown> }
-              : {}),
-            status,
-            ...(typeof c.outputPreview === 'string' ? { outputPreview: c.outputPreview } : {}),
-            ...(c.details !== undefined ? { details: c.details } : {}),
-            ...(typeof c.isError === 'boolean' ? { isError: c.isError } : {}),
-            startedAt: typeof c.startedAt === 'number' ? c.startedAt : fallbackTimestamp,
-            ...(typeof c.endedAt === 'number' ? { endedAt: c.endedAt } : {})
-          })
-        }
+        const isError =
+          typeof c.isError === 'boolean'
+            ? c.isError
+            : status === 'error'
+              ? true
+              : undefined
+        childTools.push({
+          toolCallId: c.toolCallId,
+          toolName: c.toolName,
+          ...(typeof c.label === 'string' ? { label: c.label } : {}),
+          ...(c.args && typeof c.args === 'object' && !Array.isArray(c.args)
+            ? { args: c.args as Record<string, unknown> }
+            : {}),
+          status,
+          ...(typeof c.outputPreview === 'string' ? { outputPreview: c.outputPreview } : {}),
+          ...(c.details !== undefined ? { details: c.details } : {}),
+          ...(isError !== undefined ? { isError } : {}),
+          startedAt: typeof c.startedAt === 'number' ? c.startedAt : fallbackTimestamp,
+          ...(typeof c.endedAt === 'number' ? { endedAt: c.endedAt } : {})
+        })
       }
-      const ok = del.ok !== false
-      const ts = typeof del.timestamp === 'number' ? del.timestamp : fallbackTimestamp
-      toolActivity = {
-        toolCallId: del.callId,
-        toolName: 'delegate_to_agent',
-        label: bgModel ? `Background agent · ${bgModel}` : 'Background agent',
-        ...(typeof del.task === 'string' && del.task.trim().length > 0
-          ? { args: { task: del.task } }
-          : {}),
-        status: ok ? 'done' : 'error',
-        isError: !ok,
-        ...(typeof del.outputPreview === 'string' ? { outputPreview: del.outputPreview } : {}),
-        ...(childTools.length > 0 ? { childTools } : {}),
-        startedAt: ts,
-        endedAt: ts
+      if (childTools.length > 0) {
+        toolActivities = childTools
       }
     }
   }
 
-  if (!preambleText && !toolActivity) return null
-  return { preambleText, toolActivity }
+  if (!preambleText && !toolActivities) return null
+  return { preambleText, toolActivities }
 }
 
 function isVoiceApiName(api: unknown): boolean {
@@ -887,10 +879,14 @@ export function buildMessagesFromBranch(
     }
 
     if (converted.role === 'assistant' && pendingVoiceDisplay) {
-      if (pendingVoiceDisplay.toolActivity) {
+      if (pendingVoiceDisplay.toolActivities && pendingVoiceDisplay.toolActivities.length > 0) {
         const existingTools = converted.toolCalls ?? []
-        if (!existingTools.some((tc) => tc.toolCallId === pendingVoiceDisplay!.toolActivity!.toolCallId)) {
-          converted.toolCalls = [pendingVoiceDisplay.toolActivity, ...existingTools]
+        const existingIds = new Set(existingTools.map((tc) => tc.toolCallId))
+        const newTools = pendingVoiceDisplay.toolActivities.filter(
+          (tc) => !existingIds.has(tc.toolCallId)
+        )
+        if (newTools.length > 0) {
+          converted.toolCalls = [...newTools, ...existingTools]
         }
       }
       pendingVoiceDisplay = null

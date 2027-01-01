@@ -92,12 +92,21 @@ export function useDictation({
   }, [enabled, scope, cancel])
 
   useLayoutEffect(() => {
+    if (phase === 'idle') return
+    const input = field.current
+    if (input) {
+      input.scrollTop = input.scrollHeight
+    }
+  }, [phase, draft, field])
+
+  useLayoutEffect(() => {
     if (phase !== 'idle' || !focusAtEndRef.current) return
     focusAtEndRef.current = false
     const input = field.current
     if (input) {
       input.focus({ preventScroll: true })
       input.setSelectionRange(input.value.length, input.value.length)
+      input.scrollTop = input.scrollHeight
     }
   }, [phase, field])
 

@@ -119,4 +119,20 @@ describe('Chat layout CSS constraints', () => {
       /\.chat-turn\s+\.prose\s+a:hover\s*\{[^}]*text-decoration-color:\s*currentColor;/
     )
   })
+
+  it('fades top-scrolled voice transcript messages gracefully with a top mask-image gradient', () => {
+    const voiceCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/voice.css'),
+      'utf8'
+    )
+    expect(voiceCss).toMatch(
+      /\.voice-transcript-scroll\s*\{[^}]*padding:\s*2rem\s+0\.9rem\s+0\.75rem;/
+    )
+    expect(voiceCss).toMatch(
+      /\.voice-transcript-scroll\s*\{[^}]*-webkit-mask-image:\s*linear-gradient\(to bottom,\s*transparent 0/
+    )
+    expect(voiceCss).toMatch(
+      /\.voice-transcript-scroll\s*\{[^}]*mask-image:\s*linear-gradient\(to bottom,\s*transparent 0/
+    )
+  })
 })

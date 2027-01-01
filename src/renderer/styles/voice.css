@@ -291,9 +291,11 @@
   overflow-y: auto;
   overflow-x: hidden;
   overflow-wrap: anywhere;
-  padding: 1rem 0.9rem 0.75rem;
+  padding: 2rem 0.9rem 0.75rem;
   display: flex;
   flex-direction: column;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / 0.45) 18px, #000 44px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / 0.45) 18px, #000 44px, #000 100%);
 }
 
 .voice-transcript-list {
