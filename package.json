@@ -1,6 +1,6 @@
 {
   "name": "piframe",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "private": true,
   "description": "piframe — minimal local Electron workspace and extension platform powered by pi",
   "type": "module",
