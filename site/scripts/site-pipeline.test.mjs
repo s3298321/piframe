@@ -398,7 +398,7 @@ test('fetchOfficialNpmExtensions verifies s3298321 maintainer on search and /lat
             maintainers: [{ name: 's3298321' }],
             repository: { url: 'git+https://github.com/s3298321/piframe-lab.git' },
             piframe: {
-              apiVersion: 1,
+              apiVersion: 2,
               topics: ['Science', 'Research'],
               workspaces: [{ id: 'lab', label: 'Lab', entry: './dist/lab.mjs' }]
             }
@@ -410,7 +410,7 @@ test('fetchOfficialNpmExtensions verifies s3298321 maintainer on search and /lat
             version: '0.2.0',
             description: 'Hijacked',
             maintainers: [{ name: 'other-user' }],
-            piframe: { apiVersion: 1, topics: ['Coding'] }
+            piframe: { apiVersion: 2, topics: ['Coding'] }
           }
         }
         throw new Error(`404 ${url}`)
