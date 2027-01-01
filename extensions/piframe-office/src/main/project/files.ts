@@ -1,5 +1,5 @@
 /**
- * Low-level file utilities shared by the Office vault I/O modules.
+ * Low-level file utilities shared by the Office project I/O modules.
  */
 
 import { createHash, randomUUID } from 'node:crypto'

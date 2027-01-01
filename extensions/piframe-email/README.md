@@ -3,8 +3,8 @@
 A local-first, gitignored multi-account email [Pi](https://github.com/earendil-works/pi) extension package with a `"piframe"` Email workspace, interactive Draft Preview chat cards, and generic MCP synchronization that reuses your existing Pi MCP logins.
 
 - **Vanilla `pi` CLI compatible:** Registers `./dist/piframe/pi-extension.mjs` (zero external runtime npm dependencies, Node built-ins only) and ships an on-demand Pi skill under `./skills/email-assistant`.
-- **Private vault-local storage:** Stores cached accounts, message index, message bodies, drafts, and sync state strictly under the auto-gitignored `<vault>/.piframe/extension-data/piframe-email/` directory (writes `.gitignore` with `*` lazily on first write). Nothing is stored under `.pi/`.
-- **Vault-only optional MCP sync:** Sync is strictly disabled by default and gated per vault (`sync.enabled` and `sync.accounts` live in `'project'` scope only — never inherited from Global). Reuses Pi's existing `mcp.json` / `mcp-auth.json` credentials via `ctx.mcp` with soft-trash-only automatic matching and fail-closed account routing:
+- **Private project-local storage:** Stores cached accounts, message index, message bodies, drafts, and sync state strictly under the auto-gitignored `<project>/.piframe/extension-data/piframe-email/` directory (writes `.gitignore` with `*` lazily on first write). Nothing is stored under `.pi/`.
+- **Project-only optional MCP sync:** Sync is strictly disabled by default and gated per project (`sync.enabled` and `sync.accounts` live in `'project'` scope only — never inherited from Global). Reuses Pi's existing `mcp.json` / `mcp-auth.json` credentials via `ctx.mcp` with soft-trash-only automatic matching and fail-closed account routing:
   - `composio-gmail` (direct `GMAIL_*` tools)
   - `composio-outlook` (direct `OUTLOOK_*` tools)
   - `composio-tool-router` (`COMPOSIO_SEARCH_TOOLS` + `COMPOSIO_MULTI_EXECUTE_TOOL`, including multi-toolkit discovery for Gmail, Outlook, and other Composio mail toolkits)

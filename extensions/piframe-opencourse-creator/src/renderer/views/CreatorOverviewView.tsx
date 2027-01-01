@@ -264,7 +264,7 @@ export function CreatorOverviewView({
           request={{
             title: `Delete “${course.title}”?`,
             detail:
-              'This permanently deletes the course and any associated learner progress, flashcards, notebook cells, exercise files, and project folders from this vault.',
+              'This permanently deletes the course and any associated learner progress, flashcards, notebook cells, exercise files, and project folders from this project.',
             confirmLabel: 'Delete course',
             cancelLabel: 'Cancel',
             confirmIcon: 'trash',

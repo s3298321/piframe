@@ -1,8 +1,8 @@
 /**
  * Strict path helpers and atomic JSON persistence for `piframe-opencourse`:
- * - Pi-shared domain data: `<vault>/.pi/piframe-extension-data/piframe-opencourse/`
- * - Piframe-only generated viz-bridge: `<vault>/.piframe/extension-data/piframe-opencourse/`
- * - Piframe-only Python config (trust-gated): `<vault>/.piframe/extension-settings/piframe-opencourse.json`
+ * - Pi-shared domain data: `<project>/.pi/piframe-extension-data/piframe-opencourse/`
+ * - Piframe-only generated viz-bridge: `<project>/.piframe/extension-data/piframe-opencourse/`
+ * - Piframe-only Python config (trust-gated): `<project>/.piframe/extension-settings/piframe-opencourse.json`
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -18,147 +18,147 @@ import { OPENCOURSE_PIFRAME_REL_ROOT, OPENCOURSE_REL_ROOT } from '../shared/type
 import { assertSafeSegment } from '../core/scaffold'
 import { isInside } from '../core/safepath'
 
-export function opencourseRoot(vaultPath: string): string {
-  return path.join(vaultPath, OPENCOURSE_REL_ROOT)
+export function opencourseRoot(projectPath: string): string {
+  return path.join(projectPath, OPENCOURSE_REL_ROOT)
 }
 
-export function opencoursePiframeRoot(vaultPath: string): string {
-  return path.join(vaultPath, OPENCOURSE_PIFRAME_REL_ROOT)
+export function opencoursePiframeRoot(projectPath: string): string {
+  return path.join(projectPath, OPENCOURSE_PIFRAME_REL_ROOT)
 }
 
-export function envConfigPath(vaultPath: string): string {
-  return path.join(vaultPath, '.piframe', 'extension-settings', 'piframe-opencourse.json')
+export function envConfigPath(projectPath: string): string {
+  return path.join(projectPath, '.piframe', 'extension-settings', 'piframe-opencourse.json')
 }
 
-export function opencourseGitignorePath(vaultPath: string): string {
-  return path.join(opencoursePiframeRoot(vaultPath), '.gitignore')
+export function opencourseGitignorePath(projectPath: string): string {
+  return path.join(opencoursePiframeRoot(projectPath), '.gitignore')
 }
 
-export function ensureOpenCourseGitignore(vaultPath: string): void {
-  const dir = opencoursePiframeRoot(vaultPath)
+export function ensureOpenCourseGitignore(projectPath: string): void {
+  const dir = opencoursePiframeRoot(projectPath)
   mkdirSync(dir, { recursive: true })
-  const gitignorePath = opencourseGitignorePath(vaultPath)
+  const gitignorePath = opencourseGitignorePath(projectPath)
   if (!existsSync(gitignorePath)) {
     writeFileSync(gitignorePath, 'viz-bridge.js\n', 'utf8')
   }
 }
 
-export function vizBridgeFilePath(vaultPath: string): string {
-  return path.join(opencoursePiframeRoot(vaultPath), 'viz-bridge.js')
+export function vizBridgeFilePath(projectPath: string): string {
+  return path.join(opencoursePiframeRoot(projectPath), 'viz-bridge.js')
 }
 
-export function coursesRoot(vaultPath: string): string {
-  return path.join(opencourseRoot(vaultPath), 'courses')
+export function coursesRoot(projectPath: string): string {
+  return path.join(opencourseRoot(projectPath), 'courses')
 }
 
-export function courseDir(vaultPath: string, courseId: string): string {
+export function courseDir(projectPath: string, courseId: string): string {
   const safeId = assertSafeSegment(courseId, 'course ID')
-  const target = path.join(coursesRoot(vaultPath), safeId)
-  if (!isInside(coursesRoot(vaultPath), target)) {
-    throw new Error(`Course path escapes vault: ${courseId}`)
+  const target = path.join(coursesRoot(projectPath), safeId)
+  if (!isInside(coursesRoot(projectPath), target)) {
+    throw new Error(`Course path escapes project: ${courseId}`)
   }
   return target
 }
 
-export function courseDocumentPath(vaultPath: string, courseId: string): string {
-  return path.join(courseDir(vaultPath, courseId), 'document.json')
+export function courseDocumentPath(projectPath: string, courseId: string): string {
+  return path.join(courseDir(projectPath, courseId), 'document.json')
 }
 
-export function coursePackageDir(vaultPath: string, courseId: string): string {
-  return path.join(courseDir(vaultPath, courseId), 'package')
+export function coursePackageDir(projectPath: string, courseId: string): string {
+  return path.join(courseDir(projectPath, courseId), 'package')
 }
 
-export function courseProgressPath(vaultPath: string, courseId: string): string {
-  return path.join(courseDir(vaultPath, courseId), 'progress.json')
+export function courseProgressPath(projectPath: string, courseId: string): string {
+  return path.join(courseDir(projectPath, courseId), 'progress.json')
 }
 
-export function courseFlashcardsPath(vaultPath: string, courseId: string): string {
-  return path.join(courseDir(vaultPath, courseId), 'flashcards.json')
+export function courseFlashcardsPath(projectPath: string, courseId: string): string {
+  return path.join(courseDir(projectPath, courseId), 'flashcards.json')
 }
 
-export function courseNotebookDir(vaultPath: string, courseId: string): string {
-  return path.join(courseDir(vaultPath, courseId), 'notebook')
+export function courseNotebookDir(projectPath: string, courseId: string): string {
+  return path.join(courseDir(projectPath, courseId), 'notebook')
 }
 
-export function courseNotebookDocPath(vaultPath: string, courseId: string): string {
-  return path.join(courseNotebookDir(vaultPath, courseId), 'notebook.json')
+export function courseNotebookDocPath(projectPath: string, courseId: string): string {
+  return path.join(courseNotebookDir(projectPath, courseId), 'notebook.json')
 }
 
-export function courseExercisesDir(vaultPath: string, courseId: string): string {
-  return path.join(courseDir(vaultPath, courseId), 'exercises')
+export function courseExercisesDir(projectPath: string, courseId: string): string {
+  return path.join(courseDir(projectPath, courseId), 'exercises')
 }
 
-export function courseExerciseDir(vaultPath: string, courseId: string, blockId: string): string {
+export function courseExerciseDir(projectPath: string, courseId: string, blockId: string): string {
   const safeBlock = assertSafeSegment(blockId, 'exercise ID')
-  return path.join(courseExercisesDir(vaultPath, courseId), safeBlock)
+  return path.join(courseExercisesDir(projectPath, courseId), safeBlock)
 }
 
-export function courseProjectsDir(vaultPath: string, courseId: string): string {
-  return path.join(courseDir(vaultPath, courseId), 'projects')
+export function courseProjectsDir(projectPath: string, courseId: string): string {
+  return path.join(courseDir(projectPath, courseId), 'projects')
 }
 
-export function courseProjectDir(vaultPath: string, courseId: string, moduleId: string): string {
+export function courseProjectDir(projectPath: string, courseId: string, moduleId: string): string {
   const safeMod = assertSafeSegment(moduleId, 'project module ID')
-  return path.join(courseProjectsDir(vaultPath, courseId), safeMod)
+  return path.join(courseProjectsDir(projectPath, courseId), safeMod)
 }
 
 export function courseProjectStatePath(
-  vaultPath: string,
+  projectPath: string,
   courseId: string,
   moduleId: string
 ): string {
   const safeMod = assertSafeSegment(moduleId, 'project module ID')
-  return path.join(courseProjectsDir(vaultPath, courseId), `${safeMod}.state.json`)
+  return path.join(courseProjectsDir(projectPath, courseId), `${safeMod}.state.json`)
 }
 
-export function documentsRoot(vaultPath: string): string {
-  return path.join(opencourseRoot(vaultPath), 'documents')
+export function documentsRoot(projectPath: string): string {
+  return path.join(opencourseRoot(projectPath), 'documents')
 }
 
-export function documentDir(vaultPath: string, docId: string): string {
+export function documentDir(projectPath: string, docId: string): string {
   const safeId = assertSafeSegment(docId, 'document ID')
-  const target = path.join(documentsRoot(vaultPath), safeId)
-  if (!isInside(documentsRoot(vaultPath), target)) {
-    throw new Error(`Document path escapes vault: ${docId}`)
+  const target = path.join(documentsRoot(projectPath), safeId)
+  if (!isInside(documentsRoot(projectPath), target)) {
+    throw new Error(`Document path escapes project: ${docId}`)
   }
   return target
 }
 
-export function documentPdfPath(vaultPath: string, docId: string): string {
-  return path.join(documentDir(vaultPath, docId), 'document.pdf')
+export function documentPdfPath(projectPath: string, docId: string): string {
+  return path.join(documentDir(projectPath, docId), 'document.pdf')
 }
 
-export function documentMetaPath(vaultPath: string, docId: string): string {
-  return path.join(documentDir(vaultPath, docId), 'meta.json')
+export function documentMetaPath(projectPath: string, docId: string): string {
+  return path.join(documentDir(projectPath, docId), 'meta.json')
 }
 
-export function documentPagesPath(vaultPath: string, docId: string): string {
-  return path.join(documentDir(vaultPath, docId), 'pages.json')
+export function documentPagesPath(projectPath: string, docId: string): string {
+  return path.join(documentDir(projectPath, docId), 'pages.json')
 }
 
-export function documentFlashcardsPath(vaultPath: string, docId: string): string {
-  return path.join(documentDir(vaultPath, docId), 'flashcards.json')
+export function documentFlashcardsPath(projectPath: string, docId: string): string {
+  return path.join(documentDir(projectPath, docId), 'flashcards.json')
 }
 
-export function toVaultAssetUrl(relPosixPath: string): string {
+export function toProjectAssetUrl(relPosixPath: string): string {
   const clean = relPosixPath.replace(/^\/+/, '')
   const encoded = clean
     .split('/')
     .filter(Boolean)
     .map((segment) => encodeURIComponent(segment))
     .join('/')
-  return `piframe-asset://vault/${encoded}`
+  return `piframe-asset://project/${encoded}`
 }
 
 export function coursePackageAssetUrl(courseId: string, relAssetPath: string): string {
   const safeId = assertSafeSegment(courseId, 'course ID')
   const clean = relAssetPath.replace(/^\.?\//, '')
-  return toVaultAssetUrl(`${OPENCOURSE_REL_ROOT}/courses/${safeId}/package/${clean}`)
+  return toProjectAssetUrl(`${OPENCOURSE_REL_ROOT}/courses/${safeId}/package/${clean}`)
 }
 
 export function documentPdfAssetUrl(docId: string): string {
   const safeId = assertSafeSegment(docId, 'document ID')
-  return toVaultAssetUrl(`${OPENCOURSE_REL_ROOT}/documents/${safeId}/document.pdf`)
+  return toProjectAssetUrl(`${OPENCOURSE_REL_ROOT}/documents/${safeId}/document.pdf`)
 }
 
 export function atomicWriteText(absPath: string, content: string): void {

@@ -80,7 +80,7 @@ describe('piframe-opencourse pure core', () => {
       manifest,
       () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`
     )
-    const course = buildCourse(identified, '/tmp/pkg', (rel) => `piframe-asset://vault/${rel}`, 'cid-1')
+    const course = buildCourse(identified, '/tmp/pkg', (rel) => `piframe-asset://project/${rel}`, 'cid-1')
     const view = toCourseView(course)
     const serialized = JSON.stringify(view)
 
@@ -232,7 +232,7 @@ describe('piframe-opencourse pure core', () => {
 
     const patched = injectVizBridge('<html><body><div>viz</div></body></html>')
     expect(patched).toContain('data-opencourse-bridge')
-    expect(patched).toContain('piframe-asset://vault/.piframe/extension-data/piframe-opencourse/viz-bridge.js')
+    expect(patched).toContain('piframe-asset://project/.piframe/extension-data/piframe-opencourse/viz-bridge.js')
 
     expect(
       parseVizMessage({
@@ -243,5 +243,16 @@ describe('piframe-opencourse pure core', () => {
       })
     ).toEqual({ text: 'highlighted', rect: { left: 10, top: 20, width: 50, height: 12 } })
     expect(parseVizMessage({ source: 'other', type: 'selection', text: 'x' })).toBeNull()
+  })
+
+  it('upgrades legacy piframe-asset://vault viz-bridge script src to project without duplicating tags', () => {
+    const legacy =
+      '<html><body><div>viz</div><style data-opencourse-bridge>::highlight(oc-ask-quote) { background: rgba(160, 160, 168, 0.32); }</style><script data-opencourse-bridge src="piframe-asset://vault/.piframe/extension-data/piframe-opencourse/viz-bridge.js"></script></body></html>'
+    const upgraded = injectVizBridge(legacy)
+    expect(upgraded).toContain(
+      'src="piframe-asset://project/.piframe/extension-data/piframe-opencourse/viz-bridge.js"'
+    )
+    expect(upgraded).not.toContain('piframe-asset://vault/')
+    expect(upgraded.match(/<script\b[^>]*data-opencourse-bridge\b/gi)).toHaveLength(1)
   })
 })

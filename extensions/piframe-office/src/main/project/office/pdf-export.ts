@@ -102,15 +102,15 @@ function escapeHtmlText(text: string): string {
 }
 
 /**
- * Computes the default save path at the vault root for exporting `relPath` as PDF
- * (e.g. `notes/sub/spec.docx` -> `<vaultPath>/spec.pdf`).
+ * Computes the default save path at the project root for exporting `relPath` as PDF
+ * (e.g. `notes/sub/spec.docx` -> `<projectPath>/spec.pdf`).
  */
-export function defaultPdfExportPath(vaultPath: string, relPath: string): string {
+export function defaultPdfExportPath(projectPath: string, relPath: string): string {
   const posixRel = relPath.replaceAll('\\', '/')
   const baseName = path.posix.basename(posixRel)
   const parsed = path.posix.parse(baseName)
   const stem = parsed.name.trim().length > 0 ? parsed.name.trim() : 'document'
-  return path.join(vaultPath, `${stem}.pdf`)
+  return path.join(projectPath, `${stem}.pdf`)
 }
 
 /**

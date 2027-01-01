@@ -96,7 +96,7 @@ export interface WorkspaceExtensionContext {
   readonly kind: 'workspace'
   readonly extensionId: string
   readonly workspaceId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly theme: ThemeState
   readonly textScale?: number
   readonly rpc: ExtensionRpcApi
@@ -121,7 +121,7 @@ export interface SettingsTabExtensionContext {
   readonly extensionId: string
   readonly tabId: string
   readonly tabKey: string
-  readonly vaultPath: string | null
+  readonly projectPath: string | null
   readonly projectTrusted: boolean
   readonly theme: ThemeState
   readonly rpc: ExtensionRpcApi
@@ -137,7 +137,7 @@ export interface TitleBarItemExtensionContext {
   readonly itemId: string
   readonly windowId: number
   readonly isMainWindow: boolean
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly theme: ThemeState
   readonly rpc: ExtensionRpcApi
   readonly settings: ExtensionSettingsApi
@@ -205,7 +205,7 @@ export interface ExtensionBackendServicesApi {
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
-  vaultPath: string | null
+  projectPath: string | null
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
   settings?: ExtensionBackendSettingsApi
@@ -648,7 +648,7 @@ export interface PythonEnvironment {
 
 export interface PythonEnvSelection {
   pythonPath: string | null
-  source: 'course' | 'vault' | 'none'
+  source: 'course' | 'project' | 'none'
   environment: PythonEnvironment | null
 }
 

@@ -110,8 +110,8 @@ function normalizePosixRelPath(relPath: string): string {
   return relPath.replaceAll('\\', '/').replace(/^\/+/, '').replace(/\/+$/, '')
 }
 
-function normalizeVaultPathForMatch(vaultPath: string): string {
-  return vaultPath
+function normalizeProjectPathForMatch(projectPath: string): string {
+  return projectPath
     .replaceAll('\\', '/')
     .replace(/\/+$/, '')
     .replace(/^\/private(?=\/(?:var|tmp|etc)(?:\/|$))/, '')
@@ -208,7 +208,7 @@ export function OfficeFileShell({
   const [reloadVersion, setReloadVersion] = useState(0)
   const [exportingPdf, setExportingPdf] = useState(false)
   const [textLayout, setTextLayout] = useState<TextLayout>(
-    () => loadCachedWordTextLayout(ctx.vaultPath) ?? 'thin'
+    () => loadCachedWordTextLayout(ctx.projectPath) ?? 'thin'
   )
   const [theme, setTheme] = useState<ThemeState>(ctx.theme)
   const [textScale, setTextScale] = useState<number>(() => clampReadingScale(ctx.textScale ?? 1))
@@ -538,7 +538,7 @@ export function OfficeFileShell({
         const resolved = normalizeTextLayout(raw.textLayout)
         if (resolved) {
           setTextLayout(resolved)
-          saveCachedWordTextLayout(ctx.vaultPath, resolved)
+          saveCachedWordTextLayout(ctx.projectPath, resolved)
         }
       } catch {
         // Fall back to local cached layout if settings storage is unavailable.
@@ -552,12 +552,12 @@ export function OfficeFileShell({
       active = false
       off?.()
     }
-  }, [ctx.settings, ctx.vaultPath, mode])
+  }, [ctx.settings, ctx.projectPath, mode])
 
   const handleToggleWideText = useCallback(() => {
     setTextLayout((prev) => {
       const next: TextLayout = prev === 'wide' ? 'thin' : 'wide'
-      saveCachedWordTextLayout(ctx.vaultPath, next)
+      saveCachedWordTextLayout(ctx.projectPath, next)
       if (ctx.settings) {
         void ctx.settings.set('textLayout', next, 'project').catch(() => {
           void ctx.settings?.set('textLayout', next, 'user').catch(() => undefined)
@@ -565,7 +565,7 @@ export function OfficeFileShell({
       }
       return next
     })
-  }, [ctx.settings, ctx.vaultPath])
+  }, [ctx.settings, ctx.projectPath])
 
   // Subscribe to external disk changes (ignores our own backend-written hashes)
   useEffect(() => {
@@ -670,7 +670,7 @@ export function OfficeFileShell({
   useEffect(() => {
     if (mode !== 'spreadsheet' || !ctx.rpc.onEvent) return
     const expectedRel = normalizePosixRelPath(filePath)
-    const expectedVault = ctx.vaultPath ? normalizeVaultPathForMatch(ctx.vaultPath) : ''
+    const expectedProject = ctx.projectPath ? normalizeProjectPathForMatch(ctx.projectPath) : ''
     const off = ctx.rpc.onEvent((evt) => {
       if (evt.event !== SPREADSHEET_REQUEST_SAVE_EVENT) return
       const payload = evt.payload as SpreadsheetSaveRequestPayload | undefined
@@ -679,10 +679,10 @@ export function OfficeFileShell({
       }
       if (normalizePosixRelPath(payload.relPath) !== expectedRel) return
       if (
-        expectedVault &&
-        typeof payload.vaultPath === 'string' &&
-        payload.vaultPath.trim().length > 0 &&
-        normalizeVaultPathForMatch(payload.vaultPath) !== expectedVault
+        expectedProject &&
+        typeof payload.projectPath === 'string' &&
+        payload.projectPath.trim().length > 0 &&
+        normalizeProjectPathForMatch(payload.projectPath) !== expectedProject
       ) {
         return
       }
@@ -750,7 +750,7 @@ export function OfficeFileShell({
     return () => {
       off()
     }
-  }, [ctx.rpc, ctx.vaultPath, filePath, flush, mode])
+  }, [ctx.rpc, ctx.projectPath, filePath, flush, mode])
 
   // Global Cmd/Ctrl+S shortcut
   useEffect(() => {

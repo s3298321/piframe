@@ -1,5 +1,5 @@
 /**
- * Non-committed, atomic sync runtime state store under `<vault>/.piframe/extension-data/piframe-calendar/`.
+ * Non-committed, atomic sync runtime state store under `<project>/.piframe/extension-data/piframe-calendar/`.
  *
  * Pure Node stdlib + `../shared/*` only. Reading never creates `.piframe/` files;
  * the first mutation lazily writes `.gitignore` (`*\n!.gitignore\n`) and `sync-state.json`.
@@ -86,18 +86,18 @@ function mergePayload(
 }
 
 export class SyncStateStore {
-  readonly vaultPath: string
+  readonly projectPath: string
 
-  constructor(vaultPath: string) {
-    if (!vaultPath || typeof vaultPath !== 'string') {
-      throw new CalendarPathError('Vault path must be a non-empty string')
+  constructor(projectPath: string) {
+    if (!projectPath || typeof projectPath !== 'string') {
+      throw new CalendarPathError('Project path must be a non-empty string')
     }
-    this.vaultPath = vaultPath
+    this.projectPath = projectPath
   }
 
   private getDataRoot(): string {
-    const candidate = path.join(this.vaultPath, SYNC_DATA_REL)
-    assertInsideRoot(this.vaultPath, candidate, false)
+    const candidate = path.join(this.projectPath, SYNC_DATA_REL)
+    assertInsideRoot(this.projectPath, candidate, false)
     return candidate
   }
 

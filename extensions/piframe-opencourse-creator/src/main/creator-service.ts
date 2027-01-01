@@ -1,7 +1,7 @@
 /**
  * Core backend service for `piframe-opencourse-creator`.
  *
- * Manages created courses under `<vault>/.pi/piframe-extension-data/piframe-opencourse/courses/<courseId>/`
+ * Manages created courses under `<project>/.pi/piframe-extension-data/piframe-opencourse/courses/<courseId>/`
  * (the exact shared directory used by `piframe-opencourse`), in-memory edit sessions,
  * crash recovery journals, attachments, portable ZIP exports, and live Pi authoring tools.
  */
@@ -106,7 +106,7 @@ const PAGE_CHARS = 24_000
 const MAX_INLINE_SVG_BYTES = 256 * 1024
 
 interface OpenCourseCrossExtHook {
-  vaultPath?: string
+  projectPath?: string
   notifyCoursesChanged?: () => void
   prepareCourseMutation?: (courseId: string) => Promise<void>
 }
@@ -126,11 +126,11 @@ function safeRealpath(target: string): string {
   }
 }
 
-function getOpenCourseHook(vaultPath: string): OpenCourseCrossExtHook | null {
+function getOpenCourseHook(projectPath: string): OpenCourseCrossExtHook | null {
   const hook = (globalThis as { __PIFRAME_OPENCOURSE__?: OpenCourseCrossExtHook })
     .__PIFRAME_OPENCOURSE__
-  if (!hook?.vaultPath) return null
-  return safeRealpath(hook.vaultPath) === safeRealpath(vaultPath) ? hook : null
+  if (!hook?.projectPath) return null
+  return safeRealpath(hook.projectPath) === safeRealpath(projectPath) ? hook : null
 }
 
 function pageText(text: string, offset: unknown) {
@@ -204,15 +204,15 @@ function slugifyTitle(title: string): string {
 }
 
 export class CreatorService {
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly specDir: string
   private readonly callbacks: CreatorServiceCallbacks
   private readonly sessions = new Map<string, EditSession>()
   private readonly committing = new Set<string>()
   private activeView: ActiveCreatorView = { kind: 'library' }
 
-  constructor(vaultPath: string, specDir: string, callbacks?: CreatorServiceCallbacks) {
-    this.vaultPath = vaultPath
+  constructor(projectPath: string, specDir: string, callbacks?: CreatorServiceCallbacks) {
+    this.projectPath = projectPath
     this.specDir = specDir
     this.callbacks = callbacks ?? {}
     this.sweepStaleEdits()
@@ -236,8 +236,8 @@ export class CreatorService {
 
   private ensureVizBridge(): void {
     try {
-      ensureOpenCoursePiframeGitignore(this.vaultPath)
-      const target = vizBridgeFilePath(this.vaultPath)
+      ensureOpenCoursePiframeGitignore(this.projectPath)
+      const target = vizBridgeFilePath(this.projectPath)
       if (!existsSync(target) || readFileSync(target, 'utf8') !== VIZ_BRIDGE_SCRIPT) {
         atomicWriteText(target, VIZ_BRIDGE_SCRIPT)
       }
@@ -289,7 +289,7 @@ export class CreatorService {
 
   /** Cleans up stale crash journals left by previous sessions. */
   sweepStaleEdits(): void {
-    const root = coursesRoot(this.vaultPath)
+    const root = coursesRoot(this.projectPath)
     if (!existsSync(root)) return
     let entries
     try {
@@ -301,10 +301,10 @@ export class CreatorService {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue
       const courseId = entry.name
       if (this.sessions.has(courseId)) continue
-      const dir = courseDir(this.vaultPath, courseId)
+      const dir = courseDir(this.projectPath, courseId)
       const journal = readJournal(dir)
       if (!journal) continue
-      if (journal.new && !existsSync(courseDocumentPath(this.vaultPath, courseId))) {
+      if (journal.new && !existsSync(courseDocumentPath(this.projectPath, courseId))) {
         rmSync(dir, { recursive: true, force: true })
         continue
       }
@@ -312,7 +312,7 @@ export class CreatorService {
       const kept = new Set((doc?.attachments ?? []).flatMap((a) => a.files))
       for (const prefix of journal.uploads) {
         if (UPLOAD_PREFIX.test(prefix) && ![...kept].some((f) => f.startsWith(`${prefix}/`))) {
-          rmSync(path.join(coursePackageDir(this.vaultPath, courseId), prefix), {
+          rmSync(path.join(coursePackageDir(this.projectPath, courseId), prefix), {
             recursive: true,
             force: true
           })
@@ -323,7 +323,7 @@ export class CreatorService {
   }
 
   private readSavedDocument(courseId: string): CourseDocument | null {
-    const doc = readJsonFile<CourseDocument>(courseDocumentPath(this.vaultPath, courseId))
+    const doc = readJsonFile<CourseDocument>(courseDocumentPath(this.projectPath, courseId))
     if (!doc || !doc.manifest) return null
     return doc
   }
@@ -359,7 +359,7 @@ export class CreatorService {
   private deriveAttachments(courseId: string, doc: CourseDocument): Attachment[] {
     if (Array.isArray(doc.attachments)) return structuredClone(doc.attachments)
     if (!doc.manifest) return []
-    const pkgDir = coursePackageDir(this.vaultPath, courseId)
+    const pkgDir = coursePackageDir(this.projectPath, courseId)
     if (!existsSync(pkgDir)) return []
     const allFiles = this.enumerateFiles(pkgDir)
     const credits = imageCreditsByPath(doc.manifest)
@@ -382,7 +382,7 @@ export class CreatorService {
     const clean = relPath.replace(/^\.?\//, '')
     if (!clean) return ''
     if (clean.toLowerCase().endsWith('.svg')) {
-      const pkgDir = coursePackageDir(this.vaultPath, courseId)
+      const pkgDir = coursePackageDir(this.projectPath, courseId)
       const abs = resolveInside(pkgDir, clean)
       if (abs && existsSync(abs)) {
         try {
@@ -402,7 +402,7 @@ export class CreatorService {
   // ===========================================================================
 
   listCourses(): CreatorCourseSummary[] {
-    const root = coursesRoot(this.vaultPath)
+    const root = coursesRoot(this.projectPath)
     if (!existsSync(root)) return []
 
     let entries
@@ -493,7 +493,7 @@ export class CreatorService {
     if (this.committing.has(courseId)) {
       throw new Error('The course is currently being saved.')
     }
-    const dir = courseDir(this.vaultPath, courseId)
+    const dir = courseDir(this.projectPath, courseId)
     const doc = this.readSavedDocument(courseId)
     if (!doc && !this.sessions.has(courseId)) {
       throw new Error(`Course not found: ${courseId}`)
@@ -502,7 +502,7 @@ export class CreatorService {
       throw new Error('Only created courses can be deleted from Course Creator.')
     }
 
-    const ocHook = getOpenCourseHook(this.vaultPath)
+    const ocHook = getOpenCourseHook(this.projectPath)
     await ocHook?.prepareCourseMutation?.(courseId)
 
     this.sessions.delete(courseId)
@@ -528,8 +528,8 @@ export class CreatorService {
 
   createCourse(initial?: Partial<CourseManifest>): AuthoringCourse {
     const courseId = randomUUID()
-    const root = courseDir(this.vaultPath, courseId)
-    mkdirSync(coursePackageDir(this.vaultPath, courseId), { recursive: true })
+    const root = courseDir(this.projectPath, courseId)
+    mkdirSync(coursePackageDir(this.projectPath, courseId), { recursive: true })
     const now = new Date().toISOString()
 
     const base = emptyManifest()
@@ -678,7 +678,7 @@ export class CreatorService {
     if (deleted.length === 0) return { affectedProgressItems: 0, workspaces: 0 }
     const removedIds = new Set(deleted.map((n) => n.id))
     let affectedProgressItems = 0
-    const progress = readJsonFile<CourseProgress>(courseProgressPath(this.vaultPath, courseId))
+    const progress = readJsonFile<CourseProgress>(courseProgressPath(this.projectPath, courseId))
     if (progress) {
       for (const lessonId of progress.completedLessons ?? []) {
         if (removedIds.has(lessonId)) affectedProgressItems += 1
@@ -697,13 +697,13 @@ export class CreatorService {
     for (const node of deleted) {
       if (
         node.kind === 'exercise' &&
-        existsSync(courseExerciseDir(this.vaultPath, courseId, node.id))
+        existsSync(courseExerciseDir(this.projectPath, courseId, node.id))
       ) {
         workspaces += 1
       }
       if (
         node.kind === 'project' &&
-        existsSync(courseProjectDir(this.vaultPath, courseId, node.id))
+        existsSync(courseProjectDir(this.projectPath, courseId, node.id))
       ) {
         workspaces += 1
       }
@@ -718,7 +718,7 @@ export class CreatorService {
       ...validateManifest(projected),
       ...validateIdentities(draft.manifest, document.manifest, true)
     ]
-    const pkgDir = coursePackageDir(this.vaultPath, courseId)
+    const pkgDir = coursePackageDir(this.projectPath, courseId)
     for (const asset of referencedAssets(draft.manifest)) {
       if (!resolveInside(pkgDir, asset)) {
         errors.push(`Missing attachment: ${asset}`)
@@ -734,7 +734,7 @@ export class CreatorService {
     after: CourseManifest,
     deleted: ReturnType<typeof deletedNodes>
   ): void {
-    const progressPath = courseProgressPath(this.vaultPath, courseId)
+    const progressPath = courseProgressPath(this.projectPath, courseId)
     const progress = readJsonFile<CourseProgress>(progressPath)
     if (progress) {
       atomicWriteJson(progressPath, reconcileProgress(progress, before, after))
@@ -742,17 +742,17 @@ export class CreatorService {
 
     for (const node of deleted) {
       if (node.kind === 'exercise') {
-        rmSync(courseExerciseDir(this.vaultPath, courseId, node.id), {
+        rmSync(courseExerciseDir(this.projectPath, courseId, node.id), {
           recursive: true,
           force: true
         })
       }
       if (node.kind === 'project') {
-        rmSync(courseProjectDir(this.vaultPath, courseId, node.id), {
+        rmSync(courseProjectDir(this.projectPath, courseId, node.id), {
           recursive: true,
           force: true
         })
-        rmSync(courseProjectStatePath(this.vaultPath, courseId, node.id), { force: true })
+        rmSync(courseProjectStatePath(this.projectPath, courseId, node.id), { force: true })
       }
     }
 
@@ -785,7 +785,7 @@ export class CreatorService {
           !file.split(/[\\/]/).includes('..') &&
           !file.startsWith('/')
         ) {
-          rmSync(path.join(courseExerciseDir(this.vaultPath, courseId, old.nodeId), file), {
+          rmSync(path.join(courseExerciseDir(this.projectPath, courseId, old.nodeId), file), {
             force: true
           })
         }
@@ -819,12 +819,12 @@ export class CreatorService {
         return { status: 'confirmation-required', preview }
       }
 
-      const ocHook = getOpenCourseHook(this.vaultPath)
+      const ocHook = getOpenCourseHook(this.projectPath)
       await ocHook?.prepareCourseMutation?.(courseId)
 
       const materialized = materializeDraft(draft.manifest, () => randomUUID())
       const upgraded = currentFormat(materialized.manifest)
-      const pkgDir = coursePackageDir(this.vaultPath, courseId)
+      const pkgDir = coursePackageDir(this.projectPath, courseId)
       mkdirSync(pkgDir, { recursive: true })
       this.injectVizBridgesInDir(pkgDir, upgraded)
 
@@ -857,10 +857,10 @@ export class CreatorService {
         nodeRefMap: materialized.nodeRefMap
       }
 
-      atomicWriteJson(courseDocumentPath(this.vaultPath, courseId), next)
+      atomicWriteJson(courseDocumentPath(this.projectPath, courseId), next)
 
       // Ensure progress.json exists for newly saved courses so OpenCourse loads cleanly.
-      const progressPath = courseProgressPath(this.vaultPath, courseId)
+      const progressPath = courseProgressPath(this.projectPath, courseId)
       if (!existsSync(progressPath)) {
         atomicWriteJson(progressPath, {
           courseId,
@@ -877,7 +877,7 @@ export class CreatorService {
         const abs = resolveInside(pkgDir, rel)
         if (abs) rmSync(abs, { force: true })
       }
-      removeJournal(courseDir(this.vaultPath, courseId))
+      removeJournal(courseDir(this.projectPath, courseId))
 
       const session = this.sessions.get(courseId)
       if (session) {
@@ -908,7 +908,7 @@ export class CreatorService {
       throw new Error('The course is currently being saved.')
     }
     const session = this.sessions.get(courseId)
-    const root = courseDir(this.vaultPath, courseId)
+    const root = courseDir(this.projectPath, courseId)
     try {
       const saved = this.readSavedDocument(courseId)
       if (session?.isNew || !saved) {
@@ -919,7 +919,7 @@ export class CreatorService {
       for (const upload of session?.uploads ?? []) {
         const prefix = upload.files[0]?.split('/').slice(0, 3).join('/')
         if (prefix && UPLOAD_PREFIX.test(prefix) && !upload.files.some((f) => committed.has(f))) {
-          rmSync(path.join(coursePackageDir(this.vaultPath, courseId), prefix), {
+          rmSync(path.join(coursePackageDir(this.projectPath, courseId), prefix), {
             recursive: true,
             force: true
           })
@@ -999,9 +999,9 @@ export class CreatorService {
         ...provenance
       }
       session.uploads.push(attachment)
-      writeJournal(courseDir(this.vaultPath, courseId), session)
+      writeJournal(courseDir(this.projectPath, courseId), session)
 
-      const destination = path.join(coursePackageDir(this.vaultPath, courseId), prefix)
+      const destination = path.join(coursePackageDir(this.projectPath, courseId), prefix)
       mkdirSync(path.dirname(destination), { recursive: true })
       cpSync(staging, destination, { recursive: true })
 
@@ -1171,7 +1171,7 @@ export class CreatorService {
     }
     return exportPortableCourseZip({
       document: { ...doc, attachments: this.deriveAttachments(courseId, doc) },
-      packageDir: coursePackageDir(this.vaultPath, courseId),
+      packageDir: coursePackageDir(this.projectPath, courseId),
       enumeratePackageFiles: (root) => this.enumerateFiles(root),
       destinationPath
     })
@@ -1380,7 +1380,7 @@ export class CreatorService {
 
         const created = this.createCourse(initial)
         this.callbacks.onOpenCourse?.(created.document.courseId)
-        logCreatorActivity(this.vaultPath, {
+        logCreatorActivity(this.projectPath, {
           actor: 'agent',
           action: 'course_created',
           entityType: 'course',
@@ -1775,7 +1775,7 @@ export class CreatorService {
             version: draft.manifest.version,
             title: draft.manifest.title
           }
-          logCreatorActivity(this.vaultPath, {
+          logCreatorActivity(this.projectPath, {
             actor: 'agent',
             action: 'course_saved',
             entityType: 'course',
@@ -1814,7 +1814,7 @@ export class CreatorService {
           if (!attachments.some((a) => a.files.includes(assetPath))) {
             throw new Error('That asset is not registered to this course.')
           }
-          const file = resolveInside(coursePackageDir(this.vaultPath, courseId), assetPath)
+          const file = resolveInside(coursePackageDir(this.projectPath, courseId), assetPath)
           if (
             !file ||
             !statSync(file).isFile() ||
@@ -1831,7 +1831,7 @@ export class CreatorService {
           const imageUrl = requiredString(args.image_url, 'image_url', 2048)
           const upload = await this.importImageFromUrl(courseId, imageUrl, args.attribution, signal)
           result = upload.attachment
-          logCreatorActivity(this.vaultPath, {
+          logCreatorActivity(this.projectPath, {
             actor: 'agent',
             action: 'image_imported',
             entityType: 'asset',
@@ -1857,7 +1857,7 @@ export class CreatorService {
             : []
           const upload = await this.writeAssetBundle(courseId, kind, entry, files)
           result = upload.attachment
-          logCreatorActivity(this.vaultPath, {
+          logCreatorActivity(this.projectPath, {
             actor: 'agent',
             action: 'asset_written',
             entityType: 'asset',
@@ -1910,7 +1910,7 @@ export class CreatorService {
         const created = courseNodes(next).filter((n) => !oldRefs.has(n.id))
         if (pendingLog) {
           const firstCreated = pendingLog.action === 'element_added' ? created[0] : undefined
-          logCreatorActivity(this.vaultPath, {
+          logCreatorActivity(this.projectPath, {
             actor: 'agent',
             action: pendingLog.action,
             entityType: firstCreated ? mapNodeKindToEntityType(firstCreated.kind) : pendingLog.entityType,

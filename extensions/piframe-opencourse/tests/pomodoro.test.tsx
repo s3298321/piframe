@@ -34,7 +34,7 @@ function makeTitleBarContext(overrideRpc: ExtensionRpcApi = rpc): TitleBarItemEx
     itemId: 'pomodoro',
     windowId: 1,
     isMainWindow: true,
-    vaultPath: '/tmp/vault',
+    projectPath: '/tmp/project',
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     rpc: overrideRpc,
     settings: {
@@ -63,7 +63,7 @@ function makeSettingsContext(overrideRpc: ExtensionRpcApi = rpc): SettingsTabExt
     extensionId: EXTENSION_ID,
     tabId: 'opencourse',
     tabKey: 'ext:piframe-opencourse:opencourse',
-    vaultPath: '/tmp/vault',
+    projectPath: '/tmp/project',
     projectTrusted: true,
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     rpc: overrideRpc,

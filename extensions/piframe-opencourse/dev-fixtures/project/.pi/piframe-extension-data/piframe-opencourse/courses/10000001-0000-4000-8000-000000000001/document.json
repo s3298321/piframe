@@ -93,7 +93,7 @@
                 "nodeId": "10000001-0001-4000-8000-000000000018",
                 "id": "fc-realpath",
                 "question": "Why must macOS temp paths be canonicalized with realpathSync before comparing?",
-                "answer": "On macOS, /var is a symlink to /private/var, so uncanonicalized paths fail strict equality checks against realpath-normalized vault paths."
+                "answer": "On macOS, /var is a symlink to /private/var, so uncanonicalized paths fail strict equality checks against realpath-normalized project paths."
               }
             ]
           },
@@ -111,7 +111,7 @@
                 "nodeId": "10000001-0001-4000-8000-000000000020",
                 "slug": "python-intro",
                 "type": "markdown",
-                "content": "## Checking Path Containment\n\nEvery vault operation must normalize relative paths and reject `..` traversal attempts before touching disk."
+                "content": "## Checking Path Containment\n\nEvery project operation must normalize relative paths and reject `..` traversal attempts before touching disk."
               },
               {
                 "nodeId": "10000001-0001-4000-8000-000000000021",
@@ -124,7 +124,7 @@
                 "slug": "ex-safe-relpath",
                 "type": "exercise",
                 "id": "ex-safe-relpath",
-                "title": "Normalize Safe Vault Path",
+                "title": "Normalize Safe Project Path",
                 "prompt": "Implement `normalize_rel(raw: str) -> str` that converts backslashes to `/`, strips leading `./` and leading/trailing `/`, and raises `ValueError` if any segment is `..` or if the path is empty.",
                 "runtime": {
                   "language": "python",
@@ -197,8 +197,8 @@
               {
                 "nodeId": "10000001-0001-4000-8000-000000000035",
                 "id": "fc-two-tier",
-                "question": "Where do Pi-shared vault extension data files live?",
-                "answer": "Under <vault>/.pi/piframe-extension-data/<ext-id>/."
+                "question": "Where do Pi-shared project extension data files live?",
+                "answer": "Under <project>/.pi/piframe-extension-data/<ext-id>/."
               }
             ]
           }

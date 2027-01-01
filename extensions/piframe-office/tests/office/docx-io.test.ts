@@ -5,11 +5,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   readDocxBuffer,
   sanitizeOfficeHtml
-} from '../../src/main/vault/office/docx-reader'
+} from '../../src/main/project/office/docx-reader'
 import {
   createEmptyDocxBuffer,
   writeDocxBuffer
-} from '../../src/main/vault/office/docx-writer'
+} from '../../src/main/project/office/docx-writer'
 import {
   convertOfficeToModern,
   createEmptyOfficeFile,
@@ -18,12 +18,12 @@ import {
   readOfficeFile,
   saveOfficeCopy,
   writeOfficeDocument
-} from '../../src/main/vault/office/index'
+} from '../../src/main/project/office/index'
 import {
   convertDocToDocxBuffer,
   convertDocxBufferToDocBuffer,
   detectLegacyDocConverter
-} from '../../src/main/vault/office/legacy-doc'
+} from '../../src/main/project/office/legacy-doc'
 import {
   findChild,
   findChildren,
@@ -33,7 +33,7 @@ import {
   getText,
   parseXml,
   ZipArchive
-} from '../../src/main/vault/office/ooxml'
+} from '../../src/main/project/office/ooxml'
 
 // Valid 1x1 red PNG image (67 bytes).
 const TINY_PNG_BASE64 =
@@ -42,7 +42,7 @@ const TINY_PNG_DATA_URI = `data:image/png;base64,${TINY_PNG_BASE64}`
 
 const tempDirs: string[] = []
 
-function makeTempVault(): string {
+function makeTempProject(): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'piframe-docx-test-'))
   tempDirs.push(dir)
   return dir
@@ -253,18 +253,18 @@ describe('docx-reader and docx-writer', () => {
     expect(clean).toContain(`src="${TINY_PNG_DATA_URI}"`)
   })
 
-  it('creates a valid empty .docx buffer and vault file', async () => {
+  it('creates a valid empty .docx buffer and project file', async () => {
     const buf = await createEmptyDocxBuffer()
     const parsed = await readDocxBuffer(buf)
     expect(parsed.html).toBe('<p></p>')
     expect(parsed.warnings).toEqual([])
 
-    const vault = makeTempVault()
-    const targetAbs = path.join(vault, 'blank.docx')
+    const project = makeTempProject()
+    const targetAbs = path.join(project, 'blank.docx')
     await createEmptyOfficeFile(targetAbs)
     expect(existsSync(targetAbs)).toBe(true)
 
-    const readRes = await readOfficeFile(vault, 'blank.docx')
+    const readRes = await readOfficeFile(project, 'blank.docx')
     expect(readRes.kind).toBe('document')
     if (readRes.kind === 'document') {
       expect(readRes.format).toBe('docx')
@@ -274,8 +274,8 @@ describe('docx-reader and docx-writer', () => {
   })
 
   it('enforces SHA-256 expectedHash conflict detection and extracts Markdown text', async () => {
-    const vault = makeTempVault()
-    const firstWrite = await writeOfficeDocument(vault, 'notes/plan.docx', {
+    const project = makeTempProject()
+    const firstWrite = await writeOfficeDocument(project, 'notes/plan.docx', {
       html: '<h1>Launch Plan</h1><p>Ship <strong>v1</strong> soon.</p><table><tbody><tr><th>Owner</th><th>Status</th></tr><tr><td>Alice</td><td>Ready</td></tr></tbody></table>'
     })
     expect(firstWrite.status).toBe('ok')
@@ -284,7 +284,7 @@ describe('docx-reader and docx-writer', () => {
     }
 
     const conflict = await writeOfficeDocument(
-      vault,
+      project,
       'notes/plan.docx',
       { html: '<p>Stale overwrite</p>' },
       '0000000000000000000000000000000000000000000000000000000000000000'
@@ -292,7 +292,7 @@ describe('docx-reader and docx-writer', () => {
     expect(conflict.status).toBe('conflict')
 
     const secondWrite = await writeOfficeDocument(
-      vault,
+      project,
       'notes/plan.docx',
       {
         html: '<h1>Launch Plan</h1><p>Ship <strong>v2</strong> today.</p><blockquote><p>Check that x &lt; y and z &gt; 0.</p></blockquote><table><tbody><tr><th>Owner</th><th>Status</th></tr><tr><td>Alice</td><td>Done</td></tr></tbody></table>'
@@ -301,19 +301,19 @@ describe('docx-reader and docx-writer', () => {
     )
     expect(secondWrite.status).toBe('ok')
 
-    const extracted = await extractOfficePlainText(path.join(vault, 'notes/plan.docx'))
+    const extracted = await extractOfficePlainText(path.join(project, 'notes/plan.docx'))
     expect(extracted).toContain('# Launch Plan')
     expect(extracted).toContain('Ship **v2** today.')
     expect(extracted).toContain('> Check that x < y and z > 0.')
     expect(extracted).toContain('| **Owner** | **Status** |')
     expect(extracted).toContain('| Alice | Done |')
 
-    const copy = await saveOfficeCopy(vault, 'notes/plan.docx', {
+    const copy = await saveOfficeCopy(project, 'notes/plan.docx', {
       kind: 'document',
       payload: { html: '<p>Copied version</p>' }
     })
     expect(copy.relPath).toBe('notes/plan (copy).docx')
-    expect(existsSync(path.join(vault, copy.relPath))).toBe(true)
+    expect(existsSync(path.join(project, copy.relPath))).toBe(true)
   })
 
   it('recognizes Office extensions consistently', () => {
@@ -500,23 +500,23 @@ describe('docx-reader and docx-writer', () => {
   itWithConverter(
     `round-trips legacy .doc files via ${converter.backend} and converts to .docx`,
     async () => {
-      const vault = makeTempVault()
+      const project = makeTempProject()
       const docxBuf = await writeDocxBuffer({
         html: '<h1>Legacy Memo</h1><p>Hello from <strong>legacy Word</strong>.</p>'
       })
       const docBuf = await convertDocxBufferToDocBuffer(docxBuf)
       expect(docBuf.byteLength).toBeGreaterThan(256)
 
-      const writeRes = await writeOfficeDocument(vault, 'memo.doc', {
+      const writeRes = await writeOfficeDocument(project, 'memo.doc', {
         html: '<h1>Legacy Memo</h1><p>Hello from <strong>legacy Word</strong>.</p>'
       })
       expect(writeRes.status).toBe('ok')
 
-      const docAbs = path.join(vault, 'memo.doc')
+      const docAbs = path.join(project, 'memo.doc')
       const converted = await convertDocToDocxBuffer(docAbs)
       expect(converted.kind).toBe('docx')
 
-      const readRes = await readOfficeFile(vault, 'memo.doc')
+      const readRes = await readOfficeFile(project, 'memo.doc')
       expect(readRes.kind).toBe('document')
       if (readRes.kind === 'document') {
         expect(readRes.format).toBe('doc')
@@ -526,10 +526,10 @@ describe('docx-reader and docx-writer', () => {
         expect(readRes.warnings.some((w) => w.code === 'legacy-doc')).toBe(true)
       }
 
-      const modern = await convertOfficeToModern(vault, 'memo.doc')
+      const modern = await convertOfficeToModern(project, 'memo.doc')
       expect(modern.relPath).toBe('memo.docx')
-      expect(existsSync(path.join(vault, modern.relPath))).toBe(true)
-      expect(readFileSync(path.join(vault, modern.relPath)).byteLength).toBeGreaterThan(500)
+      expect(existsSync(path.join(project, modern.relPath))).toBe(true)
+      expect(readFileSync(path.join(project, modern.relPath)).byteLength).toBeGreaterThan(500)
 
       const text = await extractOfficePlainText(docAbs)
       expect(text).toContain('Legacy Memo')

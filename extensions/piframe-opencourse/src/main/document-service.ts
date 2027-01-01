@@ -1,5 +1,5 @@
 /**
- * Local PDF library stored purely as files under `<vault>/.pi/piframe-extension-data/piframe-opencourse/documents/<id>/`:
+ * Local PDF library stored purely as files under `<project>/.pi/piframe-extension-data/piframe-opencourse/documents/<id>/`:
  *   - `document.pdf` — original imported PDF bytes
  *   - `meta.json`    — DocumentMeta (title, pages, sections, progress, overview, index status)
  *   - `pages.json`   — extracted page text map for file-based search & Pi reading tools
@@ -49,31 +49,31 @@ export interface StoredDocumentPages {
 const MAX_PDF_BYTES = 512 * 1024 * 1024 // 512 MiB
 
 export class DocumentService {
-  private readonly vaultPath: string
+  private readonly projectPath: string
   private readonly workerScriptPath: string
   private readonly onChanged?: (documentId: string) => void
   private readonly workers = new Map<string, Worker>()
 
   constructor(options: {
-    vaultPath: string
+    projectPath: string
     workerScriptPath: string
     onChanged?: (documentId: string) => void
   }) {
-    this.vaultPath = options.vaultPath
+    this.projectPath = options.projectPath
     this.workerScriptPath = options.workerScriptPath
     this.onChanged = options.onChanged
   }
 
   private readMeta(id: string): StoredDocumentMeta | null {
-    return readJsonFile<StoredDocumentMeta>(documentMetaPath(this.vaultPath, id))
+    return readJsonFile<StoredDocumentMeta>(documentMetaPath(this.projectPath, id))
   }
 
   private writeMeta(meta: StoredDocumentMeta): void {
-    atomicWriteJson(documentMetaPath(this.vaultPath, meta.id), meta)
+    atomicWriteJson(documentMetaPath(this.projectPath, meta.id), meta)
   }
 
   private readPages(id: string): StoredDocumentPages {
-    const stored = readJsonFile<StoredDocumentPages>(documentPagesPath(this.vaultPath, id))
+    const stored = readJsonFile<StoredDocumentPages>(documentPagesPath(this.projectPath, id))
     if (stored && typeof stored.pages === 'object' && stored.pages !== null) {
       return stored
     }
@@ -99,7 +99,7 @@ export class DocumentService {
   }
 
   listDocuments(): DocumentSummary[] {
-    const root = documentsRoot(this.vaultPath)
+    const root = documentsRoot(this.projectPath)
     if (!existsSync(root)) return []
     let entries
     try {
@@ -156,10 +156,10 @@ export class DocumentService {
     }
 
     const id = randomUUID()
-    const dir = documentDir(this.vaultPath, id)
+    const dir = documentDir(this.projectPath, id)
     mkdirSync(dir, { recursive: true })
 
-    const pdfPath = documentPdfPath(this.vaultPath, id)
+    const pdfPath = documentPdfPath(this.projectPath, id)
     writeFileSync(pdfPath, bytes)
 
     const cleanTitle =
@@ -188,7 +188,7 @@ export class DocumentService {
       createdAt: new Date().toISOString()
     }
     this.writeMeta(meta)
-    atomicWriteJson(documentPagesPath(this.vaultPath, id), {
+    atomicWriteJson(documentPagesPath(this.projectPath, id), {
       version: DOCUMENT_INDEX_VERSION,
       pages: {}
     })
@@ -211,7 +211,7 @@ export class DocumentService {
       return
     }
 
-    const pdfPath = documentPdfPath(this.vaultPath, id)
+    const pdfPath = documentPdfPath(this.projectPath, id)
     meta.status = 'indexing'
     meta.error = null
     meta.indexedPages = 0
@@ -230,7 +230,7 @@ export class DocumentService {
     this.workers.set(id, worker)
 
     const isCurrent = (): boolean =>
-      this.workers.get(id) === worker && existsSync(documentMetaPath(this.vaultPath, id))
+      this.workers.get(id) === worker && existsSync(documentMetaPath(this.projectPath, id))
 
     const fail = (message: string): void => {
       if (!isCurrent() || finished) return
@@ -287,7 +287,7 @@ export class DocumentService {
             const indexedCount = Object.keys(pagesStore.pages).length
             const searchableCount = Object.values(pagesStore.pages).filter((t) => t.length > 0).length
             if (pageNum % 15 === 0 || pageNum === 1) {
-              atomicWriteJson(documentPagesPath(this.vaultPath, id), pagesStore)
+              atomicWriteJson(documentPagesPath(this.projectPath, id), pagesStore)
               const latest = this.readMeta(id)
               if (latest) {
                 latest.indexedPages = indexedCount
@@ -300,7 +300,7 @@ export class DocumentService {
             worker.postMessage('next')
           } else if (msg.type === 'done') {
             finished = true
-            atomicWriteJson(documentPagesPath(this.vaultPath, id), pagesStore)
+            atomicWriteJson(documentPagesPath(this.projectPath, id), pagesStore)
             const latest = this.readMeta(id)
             if (latest) {
               latest.indexedPages = Object.keys(pagesStore.pages).length
@@ -422,7 +422,7 @@ export class DocumentService {
       this.workers.delete(id)
       await worker.terminate()
     }
-    rmSync(documentDir(this.vaultPath, id), { recursive: true, force: true })
+    rmSync(documentDir(this.projectPath, id), { recursive: true, force: true })
     this.onChanged?.(id)
   }
 

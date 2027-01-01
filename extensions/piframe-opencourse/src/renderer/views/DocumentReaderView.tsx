@@ -129,7 +129,7 @@ export function DocumentReaderView({
   documentId,
   initialPage,
   pageJumpRequest,
-  vaultPath,
+  projectPath,
   active = true,
   client,
   onPageChange,
@@ -139,7 +139,7 @@ export function DocumentReaderView({
   documentId: string
   initialPage?: number
   pageJumpRequest?: { page: number; seq: number } | null
-  vaultPath?: string
+  projectPath?: string
   active?: boolean
   client: OpenCourseClient
   onPageChange: (page: number) => void
@@ -148,8 +148,8 @@ export function DocumentReaderView({
 }): JSX.Element {
   const routeKey = `document:${documentId}`
   const initialSaved = useMemo(
-    () => loadViewState<DocumentReaderSavedState>(vaultPath, routeKey),
-    [vaultPath, routeKey]
+    () => loadViewState<DocumentReaderSavedState>(projectPath, routeKey),
+    [projectPath, routeKey]
   )
   const [doc, setDoc] = useState<DocumentView | null>(null)
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
@@ -192,8 +192,8 @@ export function DocumentReaderView({
   }, [active])
 
   useEffect(() => {
-    saveViewState<DocumentReaderSavedState>(vaultPath, routeKey, { zoom })
-  }, [vaultPath, routeKey, zoom])
+    saveViewState<DocumentReaderSavedState>(projectPath, routeKey, { zoom })
+  }, [projectPath, routeKey, zoom])
 
   useEffect(() => {
     return () => {
@@ -331,17 +331,17 @@ export function DocumentReaderView({
       if (readerRef.current) {
         readerRef.current.scrollTop = targetTop
       }
-      saveViewState<DocumentReaderSavedState>(vaultPath, routeKey, {
+      saveViewState<DocumentReaderSavedState>(projectPath, routeKey, {
         page: clamped,
         scrollTop: targetTop
       })
     },
-    [client, count, documentId, offsets, onPageChange, pageScale, vaultPath, routeKey]
+    [client, count, documentId, offsets, onPageChange, pageScale, projectPath, routeKey]
   )
 
   useLayoutEffect(() => {
     if (positionReady || !doc || !pdf) return
-    const saved = loadViewState<DocumentReaderSavedState>(vaultPath, routeKey)
+    const saved = loadViewState<DocumentReaderSavedState>(projectPath, routeKey)
     const requestedPage = pageJumpRequest?.page ?? initialPage
     const startPage = Math.max(
       1,
@@ -364,7 +364,7 @@ export function DocumentReaderView({
       }
     }
     setPositionReady(true)
-  }, [positionReady, doc, pdf, initialPage, pageJumpRequest?.page, onPageChange, vaultPath, routeKey, offsets])
+  }, [positionReady, doc, pdf, initialPage, pageJumpRequest?.page, onPageChange, projectPath, routeKey, offsets])
 
   useEffect(() => {
     if (!pageJumpRequest) return
@@ -875,7 +875,7 @@ export function DocumentReaderView({
             }
             window.clearTimeout(scrollSaveTimer.current)
             scrollSaveTimer.current = window.setTimeout(() => {
-              saveViewState<DocumentReaderSavedState>(vaultPath, routeKey, {
+              saveViewState<DocumentReaderSavedState>(projectPath, routeKey, {
                 page: next,
                 scrollTop: top,
                 scrollLeft: left

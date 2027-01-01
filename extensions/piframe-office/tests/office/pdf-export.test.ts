@@ -7,7 +7,7 @@ import {
   defaultPdfExportPath,
   twipsToInches,
   writePdfAtomic
-} from '../../src/main/vault/office/pdf-export'
+} from '../../src/main/project/office/pdf-export'
 
 const TINY_PNG_DATA_URI =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
@@ -28,15 +28,15 @@ afterEach(() => {
 })
 
 describe('pdf-export', () => {
-  it('computes defaultPdfExportPath at the vault root for root and nested .doc/.docx files', () => {
-    const vaultRoot = path.join('/Users', 'alice', 'MyVault')
-    expect(defaultPdfExportPath(vaultRoot, 'report.docx')).toBe(path.join(vaultRoot, 'report.pdf'))
-    expect(defaultPdfExportPath(vaultRoot, 'memo.doc')).toBe(path.join(vaultRoot, 'memo.pdf'))
-    expect(defaultPdfExportPath(vaultRoot, 'notes/sub/spec.docx')).toBe(
-      path.join(vaultRoot, 'spec.pdf')
+  it('computes defaultPdfExportPath at the project root for root and nested .doc/.docx files', () => {
+    const projectRoot = path.join('/Users', 'alice', 'MyProject')
+    expect(defaultPdfExportPath(projectRoot, 'report.docx')).toBe(path.join(projectRoot, 'report.pdf'))
+    expect(defaultPdfExportPath(projectRoot, 'memo.doc')).toBe(path.join(projectRoot, 'memo.pdf'))
+    expect(defaultPdfExportPath(projectRoot, 'notes/sub/spec.docx')).toBe(
+      path.join(projectRoot, 'spec.pdf')
     )
-    expect(defaultPdfExportPath(vaultRoot, 'archive\\2026\\legacy.doc')).toBe(
-      path.join(vaultRoot, 'legacy.pdf')
+    expect(defaultPdfExportPath(projectRoot, 'archive\\2026\\legacy.doc')).toBe(
+      path.join(projectRoot, 'legacy.pdf')
     )
   })
 

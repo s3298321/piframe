@@ -176,14 +176,14 @@ function humanizeSlug(slug: string): string {
   return words.length > 0 ? words.join(' ') : slug
 }
 
-function getVaultOnlyHint(vaultPath: string | null, projectTrusted: boolean): string {
-  if (!vaultPath) {
-    return 'Email sync enablement and connected accounts are vault-only. Open a trusted vault to configure them.'
+function getProjectOnlyHint(projectPath: string | null, projectTrusted: boolean): string {
+  if (!projectPath) {
+    return 'Email sync enablement and connected accounts are project-only. Open a trusted project to configure them.'
   }
   if (!projectTrusted) {
-    return 'Trust this vault in Settings → Extensions before enabling email sync or adding connected accounts.'
+    return 'Trust this project in Settings → Extensions before enabling email sync or adding connected accounts.'
   }
-  return 'Email sync enablement and connected accounts are vault-only. Switch to This Vault to configure them.'
+  return 'Email sync enablement and connected accounts are project-only. Switch to This Project to configure them.'
 }
 
 function resolveBindingPreset(
@@ -204,11 +204,11 @@ function resolveBindingPreset(
 }
 
 export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.Element {
-  const canUseProjectScope = Boolean(ctx.vaultPath && ctx.projectTrusted)
+  const canUseProjectScope = Boolean(ctx.projectPath && ctx.projectTrusted)
   const [scope, setScope] = useState<'project' | 'user'>(() =>
     canUseProjectScope ? 'project' : 'user'
   )
-  const isVaultScopeActive = canUseProjectScope && scope === 'project'
+  const isProjectScopeActive = canUseProjectScope && scope === 'project'
 
   const mountedRef = useRef(true)
   const settingsSeqRef = useRef(0)
@@ -229,7 +229,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const [syncStatus, setSyncStatus] = useState<EmailSyncStatusSnapshot | null>(null)
   const [syncLogs, setSyncLogs] = useState<EmailSyncLogEntry[]>([])
 
-  // Vault-only sync settings (`'project'` scope strictly)
+  // Project-only sync settings (`'project'` scope strictly)
   const [syncEnabled, setSyncEnabled] = useState(false)
   const [syncAccounts, setSyncAccounts] = useState<EmailAccountSyncBinding[]>([])
   const syncAccountsRef = useRef<EmailAccountSyncBinding[]>([])
@@ -285,7 +285,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const loadSettings = useCallback(async (): Promise<void> => {
     const seq = ++settingsSeqRef.current
     try {
-      const readScope = isVaultScopeActive ? 'effective' : 'user'
+      const readScope = isProjectScopeActive ? 'effective' : 'user'
       const [all, projectEnabled, projectAccounts] = await Promise.all([
         ctx.settings.getAll(readScope),
         canUseProjectScope
@@ -358,7 +358,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
         setLoaded(true)
       }
     }
-  }, [canUseProjectScope, ctx.settings, isVaultScopeActive])
+  }, [canUseProjectScope, ctx.settings, isProjectScopeActive])
 
   const loadStaticRuntimeData = useCallback(async (): Promise<void> => {
     const seq = ++runtimeSeqRef.current
@@ -416,7 +416,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   }, [ctx.rpc, ctx.settings, loadSettings, loadStaticRuntimeData])
 
   const writeInheritable = async (key: string, value: unknown): Promise<void> => {
-    const targetScope: 'project' | 'user' = isVaultScopeActive ? 'project' : 'user'
+    const targetScope: 'project' | 'user' = isProjectScopeActive ? 'project' : 'user'
     setSaving(true)
     setErrorMsg(null)
     try {
@@ -428,11 +428,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     }
   }
 
-  const writeVaultOnly = async (
+  const writeProjectOnly = async (
     key: 'sync.enabled' | 'sync.accounts',
     value: unknown
   ): Promise<boolean> => {
-    if (!isVaultScopeActive) return false
+    if (!isProjectScopeActive) return false
     setSaving(true)
     setErrorMsg(null)
     try {
@@ -447,7 +447,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   }
 
   const handleProbeAddForm = async (): Promise<void> => {
-    if (!isVaultScopeActive) return
+    if (!isProjectScopeActive) return
     const serverName = addServerName.trim()
     if (!serverName) {
       setErrorMsg('Select an MCP server before testing.')
@@ -488,7 +488,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     connectedAccountId?: string
     customTools?: CustomEmailMcpToolMapping
   }): Promise<void> => {
-    if (!isVaultScopeActive || bindingMutationInFlightRef.current) return
+    if (!isProjectScopeActive || bindingMutationInFlightRef.current) return
     if (!input.serverName.trim()) {
       setErrorMsg('Select an MCP server before adding an account.')
       return
@@ -525,7 +525,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
         ...syncAccountsRef.current.filter((entry) => entry.accountId !== created.id),
         binding
       ]
-      const saved = await writeVaultOnly('sync.accounts', nextBindings)
+      const saved = await writeProjectOnly('sync.accounts', nextBindings)
       if (!saved) {
         try {
           await ctx.rpc.call('email.removeAccount', { id: created.id })
@@ -604,7 +604,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     account: EmailAccountView,
     enabled: boolean
   ): Promise<void> => {
-    if (!isVaultScopeActive || bindingMutationInFlightRef.current) return
+    if (!isProjectScopeActive || bindingMutationInFlightRef.current) return
     const existing = syncAccountsRef.current.find((b) => b.accountId === account.id) ?? account.binding
     if (!existing || !existing.serverName) return
     const nextBindings = syncAccountsRef.current.some((b) => b.accountId === account.id)
@@ -613,7 +613,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
     bindingMutationInFlightRef.current = true
     try {
-      const saved = await writeVaultOnly('sync.accounts', nextBindings)
+      const saved = await writeProjectOnly('sync.accounts', nextBindings)
       if (saved) {
         syncAccountsRef.current = nextBindings
         setSyncAccounts(nextBindings)
@@ -658,7 +658,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const handleConfirmRemoveAccount = async (confirmed: boolean): Promise<void> => {
     const target = pendingRemoveAccount
     setPendingRemoveAccount(null)
-    if (!confirmed || !target || !isVaultScopeActive || bindingMutationInFlightRef.current) return
+    if (!confirmed || !target || !isProjectScopeActive || bindingMutationInFlightRef.current) return
 
     bindingMutationInFlightRef.current = true
     setSaving(true)
@@ -686,7 +686,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   }
 
   const handleSyncNow = async (): Promise<void> => {
-    if (!isVaultScopeActive || !syncEnabled) return
+    if (!isProjectScopeActive || !syncEnabled) return
     setSyncingNow(true)
     setErrorMsg(null)
     try {
@@ -725,7 +725,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     return <LoadingState label="Loading Email settings…" />
   }
 
-  const vaultOnlyHint = getVaultOnlyHint(ctx.vaultPath, ctx.projectTrusted)
+  const projectOnlyHint = getProjectOnlyHint(ctx.projectPath, ctx.projectTrusted)
   const discoveredToolkits = probeResult?.discoveredToolkits ?? []
   const bindingByAccountId = new Map(syncAccounts.map((b) => [b.accountId, b]))
   const isBindingBusy = saving || addingAccountKey !== null
@@ -735,11 +735,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
       <SettingsStack>
         <SettingsHeader
           title="Email"
-          lead="Connect vault-scoped email accounts via your Pi MCP servers and configure reading and compose preferences."
+          lead="Connect project-scoped email accounts via your Pi MCP servers and configure reading and compose preferences."
           actions={
             <SettingsScopeSwitch
               value={scope}
-              vaultDisabled={!canUseProjectScope}
+              projectDisabled={!canUseProjectScope}
               onChange={setScope}
             />
           }
@@ -753,28 +753,28 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
         <SettingsSection>
           <h4>Accounts &amp; Sync</h4>
-          {!isVaultScopeActive && <Banner tone="info">{vaultOnlyHint}</Banner>}
+          {!isProjectScopeActive && <Banner tone="info">{projectOnlyHint}</Banner>}
 
           <SettingsToggleRow
             title="Enable email sync"
             description={
-              isVaultScopeActive
-                ? 'Sync this vault’s enabled email accounts using your existing Pi MCP logins.'
-                : vaultOnlyHint
+              isProjectScopeActive
+                ? 'Sync this project’s enabled email accounts using your existing Pi MCP logins.'
+                : projectOnlyHint
             }
             ariaLabel="Enable email sync"
-            checked={isVaultScopeActive ? syncEnabled : false}
-            disabled={saving || !isVaultScopeActive}
+            checked={isProjectScopeActive ? syncEnabled : false}
+            disabled={saving || !isProjectScopeActive}
             onCheckedChange={(checked) => {
               setSyncEnabled(checked)
-              void writeVaultOnly('sync.enabled', checked)
+              void writeProjectOnly('sync.enabled', checked)
             }}
           />
 
           <div className="mail-link-table">
             {accounts.length === 0 ? (
               <div className="mail-empty-inline">
-                No email accounts configured in this vault yet. Add one below using an MCP server.
+                No email accounts configured in this project yet. Add one below using an MCP server.
               </div>
             ) : (
               accounts.map((account) => {
@@ -816,7 +816,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                         </Badge>
                         <Switch
                           checked={binding?.enabled === true}
-                          disabled={!isVaultScopeActive || isBindingBusy || !binding?.serverName}
+                          disabled={!isProjectScopeActive || isBindingBusy || !binding?.serverName}
                           aria-label={`Enable ${displayName}`}
                           onCheckedChange={(checked) => {
                             void handleToggleAccountEnabled(account, checked)
@@ -858,7 +858,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                         variant="secondary"
                         size="sm"
                         icon="connect"
-                        disabled={!isVaultScopeActive || !binding?.serverName || testingAccountId === account.id}
+                        disabled={!isProjectScopeActive || !binding?.serverName || testingAccountId === account.id}
                         aria-label={`Test ${displayName}`}
                         onClick={() => void handleTestAccount(account)}
                       >
@@ -879,7 +879,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                         size="sm"
                         icon="trash"
                         className="mail-btn-danger-ghost"
-                        disabled={!isVaultScopeActive || isBindingBusy}
+                        disabled={!isProjectScopeActive || isBindingBusy}
                         aria-label={`Remove ${displayName}`}
                         onClick={() => setPendingRemoveAccount(account)}
                       >
@@ -899,7 +899,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
             <Field label="MCP Server">
               <Select
                 aria-label="MCP Server"
-                disabled={!isVaultScopeActive}
+                disabled={!isProjectScopeActive}
                 value={addServerName}
                 onChange={(e) => {
                   setAddServerName(e.target.value)
@@ -918,7 +918,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
             <Field label="Preset">
               <Select
                 aria-label="Preset"
-                disabled={!isVaultScopeActive}
+                disabled={!isProjectScopeActive}
                 value={addPreset}
                 onChange={(e) => {
                   setAddPreset(e.target.value as McpEmailPresetSetting)
@@ -936,7 +936,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
             <Field label="Toolkit slug (optional)">
               <Input
                 aria-label="Toolkit slug"
-                disabled={!isVaultScopeActive}
+                disabled={!isProjectScopeActive}
                 placeholder="e.g. gmail, outlook, zohomail"
                 value={addToolkit}
                 onChange={(e) => setAddToolkit(e.target.value)}
@@ -946,7 +946,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
             <Field label="Connected Account ID / Alias (optional)">
               <Input
                 aria-label="Connected Account ID / Alias"
-                disabled={!isVaultScopeActive}
+                disabled={!isProjectScopeActive}
                 placeholder="Optional Composio account ID"
                 value={addConnectedAccountId}
                 onChange={(e) => setAddConnectedAccountId(e.target.value)}
@@ -961,7 +961,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                   <Field key={field} label={label}>
                     <Input
                       aria-label={label}
-                      disabled={!isVaultScopeActive}
+                      disabled={!isProjectScopeActive}
                       value={addCustomTools[field] ?? ''}
                       onChange={(e) =>
                         setAddCustomTools((prev) => ({ ...prev, [field]: e.target.value }))
@@ -978,7 +978,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
               variant="secondary"
               size="sm"
               icon="connect"
-              disabled={!isVaultScopeActive || probing || !addServerName.trim()}
+              disabled={!isProjectScopeActive || probing || !addServerName.trim()}
               onClick={() => void handleProbeAddForm()}
             >
               {probing ? 'Testing…' : 'Test & Discover'}
@@ -989,7 +989,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                 size="sm"
                 icon="plus"
                 disabled={
-                  !isVaultScopeActive ||
+                  !isProjectScopeActive ||
                   !addServerName.trim() ||
                   isBindingBusy
                 }
@@ -1057,7 +1057,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                       variant="primary"
                       size="sm"
                       icon="plus"
-                      disabled={!isVaultScopeActive || isBindingBusy}
+                      disabled={!isProjectScopeActive || isBindingBusy}
                       aria-label={`Add ${tk.toolkit} account`}
                       onClick={() => void handleAddDiscoveredToolkit(tk)}
                     >
@@ -1156,7 +1156,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
               variant="primary"
               size="sm"
               icon="refresh"
-              disabled={syncingNow || !isVaultScopeActive || !syncEnabled}
+              disabled={syncingNow || !isProjectScopeActive || !syncEnabled}
               onClick={() => void handleSyncNow()}
             >
               {syncingNow ? 'Syncing…' : 'Sync Now'}
@@ -1322,7 +1322,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
         <ConfirmDialog
           request={{
             title: 'Remove account',
-            detail: `Remove "${pendingRemoveAccount.name || pendingRemoveAccount.email || pendingRemoveAccount.id}" and its cached messages and drafts from this vault? Remote emails are not affected.`,
+            detail: `Remove "${pendingRemoveAccount.name || pendingRemoveAccount.email || pendingRemoveAccount.id}" and its cached messages and drafts from this project? Remote emails are not affected.`,
             confirmLabel: 'Remove',
             cancelLabel: 'Cancel',
             confirmIcon: 'trash',

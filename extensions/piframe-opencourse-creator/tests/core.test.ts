@@ -23,6 +23,7 @@ import {
 } from '../src/core/course-editor'
 import { validateManifest } from '../src/core/schema'
 import { compareVersions, DEFAULT_COURSE_VERSION, isVersion } from '../src/core/semver'
+import { injectVizBridge } from '../src/core/vizbridge'
 import type { CourseManifest, CourseProgress } from '../src/shared/types'
 
 describe('piframe-opencourse-creator core logic', () => {
@@ -149,5 +150,16 @@ describe('piframe-opencourse-creator core logic', () => {
     expect(reconciled.completedLessons).toEqual([l2])
     expect(reconciled.lastLesson).toBeUndefined()
     expect(reconciled.lastItem).toBeUndefined()
+  })
+
+  it('upgrades legacy piframe-asset://vault viz-bridge script src to project without duplicating tags', () => {
+    const legacy =
+      '<html><body><div>viz</div><style data-opencourse-bridge>::highlight(oc-ask-quote) { background: rgba(160, 160, 168, 0.32); }</style><script data-opencourse-bridge src="piframe-asset://vault/.piframe/extension-data/piframe-opencourse/viz-bridge.js"></script></body></html>'
+    const upgraded = injectVizBridge(legacy)
+    expect(upgraded).toContain(
+      'src="piframe-asset://project/.piframe/extension-data/piframe-opencourse/viz-bridge.js"'
+    )
+    expect(upgraded).not.toContain('piframe-asset://vault/')
+    expect(upgraded.match(/<script\b[^>]*data-opencourse-bridge\b/gi)).toHaveLength(1)
   })
 })

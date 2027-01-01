@@ -1,5 +1,5 @@
 /* piframe-calendar — unified glass-shell & Bond/Panda token-based stylesheet.
-   Aligned with piframe-organizer:
+   Shared glass-shell layout:
    transparent root, floating 40px <PillBar> & glass SegmentedControl header,
    translucent glass cards (zero opaque var(--card) slabs), dark inset sheets,
    and quiet ghost controls. Zero hardcoded color literals. */

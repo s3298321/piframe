@@ -1,5 +1,5 @@
 /**
- * Main-process Office vault IO barrel: classification, reading, atomic writes with
+ * Main-process Office project IO barrel: classification, reading, atomic writes with
  * SHA-256 conflict detection, format conversion, copy creation, empty file creation,
  * and plain-text extraction for `.docx`, `.doc`, `.xlsx`, and `.xls`.
  */
@@ -18,7 +18,7 @@ import type {
   SpreadsheetWorkbookData
 } from '../../../shared/types'
 import { atomicWriteBytes, computeSha256, getFileExtension } from '../files'
-import { isInsideReservedDir, normalizeRelPath, resolveVaultPath, VaultPathError } from '../paths'
+import { isInsideReservedDir, normalizeRelPath, resolveProjectPath, ProjectPathError } from '../paths'
 import { readDocxBuffer, sanitizeOfficeHtml } from './docx-reader'
 import { createEmptyDocxBuffer, writeDocxBuffer } from './docx-writer'
 import { extractOfficePlainText, MAX_OFFICE_FILE_BYTES } from './extract-text'
@@ -55,7 +55,7 @@ export function isOfficeExtension(ext: string): boolean {
 }
 
 function existsViaHostOrDisk(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   files?: ExtensionBackendFilesApi
 ): boolean {
@@ -72,14 +72,14 @@ function existsViaHostOrDisk(
     }
   }
   try {
-    return existsSync(resolveVaultPath(vaultPath, relPath))
+    return existsSync(resolveProjectPath(projectPath, relPath))
   } catch {
     return false
   }
 }
 
 function uniqueSiblingName(
-  vaultPath: string,
+  projectPath: string,
   parentRel: string,
   stem: string,
   ext: string,
@@ -87,13 +87,13 @@ function uniqueSiblingName(
 ): string {
   const joinRel = (name: string): string => (parentRel === '.' || parentRel === '' ? name : `${parentRel}/${name}`)
   const first = `${stem}.${ext}`
-  if (!existsViaHostOrDisk(vaultPath, joinRel(first), files)) {
+  if (!existsViaHostOrDisk(projectPath, joinRel(first), files)) {
     return first
   }
   let counter = 2
   while (counter < 10_000) {
     const candidate = `${stem}-${counter}.${ext}`
-    if (!existsViaHostOrDisk(vaultPath, joinRel(candidate), files)) {
+    if (!existsViaHostOrDisk(projectPath, joinRel(candidate), files)) {
       return candidate
     }
     counter += 1
@@ -102,7 +102,7 @@ function uniqueSiblingName(
 }
 
 function uniqueCopyName(
-  vaultPath: string,
+  projectPath: string,
   parentRel: string,
   stem: string,
   ext: string,
@@ -110,13 +110,13 @@ function uniqueCopyName(
 ): string {
   const joinRel = (name: string): string => (parentRel === '.' || parentRel === '' ? name : `${parentRel}/${name}`)
   const first = `${stem} (copy).${ext}`
-  if (!existsViaHostOrDisk(vaultPath, joinRel(first), files)) {
+  if (!existsViaHostOrDisk(projectPath, joinRel(first), files)) {
     return first
   }
   let counter = 2
   while (counter < 10_000) {
     const candidate = `${stem} (copy ${counter}).${ext}`
-    if (!existsViaHostOrDisk(vaultPath, joinRel(candidate), files)) {
+    if (!existsViaHostOrDisk(projectPath, joinRel(candidate), files)) {
       return candidate
     }
     counter += 1
@@ -125,12 +125,12 @@ function uniqueCopyName(
 }
 
 /**
- * Reads an Office file (`.docx`, `.doc`, `.xlsx`, `.xls`) from the vault into
+ * Reads an Office file (`.docx`, `.doc`, `.xlsx`, `.xls`) from the project into
  * `DocumentFileContentResult`, `SpreadsheetFileContentResult`, or `BinaryWarningResult`
  * when exceeding `MAX_OFFICE_FILE_BYTES`.
  */
 export async function readOfficeFile(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   files?: ExtensionBackendFilesApi
 ): Promise<DocumentFileContentResult | SpreadsheetFileContentResult | BinaryWarningResult> {
@@ -139,7 +139,7 @@ export async function readOfficeFile(
   const ext = getFileExtension(name)
 
   if (!isOfficeExtension(ext)) {
-    throw new VaultPathError('EINVAL', `Unsupported Office extension: ${normalized}`)
+    throw new ProjectPathError('EINVAL', `Unsupported Office extension: ${normalized}`)
   }
 
   let size: number
@@ -164,7 +164,7 @@ export async function readOfficeFile(
     }
     if (ext === 'doc') {
       try {
-        const candidateAbs = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+        const candidateAbs = resolveProjectPath(projectPath, normalized, { mustExist: true })
         if (statSync(candidateAbs).isFile()) {
           plaintextAbsPath = candidateAbs
         }
@@ -172,7 +172,7 @@ export async function readOfficeFile(
         plaintextAbsPath = null
       }
       if (!plaintextAbsPath) {
-        throw new VaultPathError(
+        throw new ProjectPathError(
           'EINVAL',
           'Legacy .doc files cannot be opened while private because external converters require a plaintext disk path. Convert to .docx or make the file public first.'
         )
@@ -186,11 +186,11 @@ export async function readOfficeFile(
     )
     hash = bytesResult.hash
   } else {
-    const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+    const absPath = resolveProjectPath(projectPath, normalized, { mustExist: true })
     const stat = statSync(absPath)
 
     if (!stat.isFile()) {
-      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+      throw new ProjectPathError('EINVAL', `Not a file: ${normalized}`)
     }
 
     size = stat.size
@@ -292,11 +292,11 @@ export async function readOfficeFile(
 }
 
 /**
- * Atomically writes a Word document (`.docx` or `.doc`) to the vault with SHA-256
+ * Atomically writes a Word document (`.docx` or `.doc`) to the project with SHA-256
  * conflict detection when `expectedHash` is provided.
  */
 export async function writeOfficeDocument(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   payload: DocumentWritePayload,
   expectedHash?: string | null,
@@ -306,7 +306,7 @@ export async function writeOfficeDocument(
   const ext = getFileExtension(path.posix.basename(normalized))
 
   if (ext !== 'docx' && ext !== 'doc') {
-    throw new VaultPathError('EINVAL', `Not a Word document path: ${normalized}`)
+    throw new ProjectPathError('EINVAL', `Not a Word document path: ${normalized}`)
   }
 
   if (files) {
@@ -329,12 +329,12 @@ export async function writeOfficeDocument(
     return files.writeBytes(normalized, new Uint8Array(outBytes), expectedHash ?? null)
   }
 
-  const absPath = resolveVaultPath(vaultPath, normalized)
+  const absPath = resolveProjectPath(projectPath, normalized)
 
   if (expectedHash !== undefined && expectedHash !== null && existsSync(absPath)) {
     const diskStat = statSync(absPath)
     if (!diskStat.isFile()) {
-      throw new VaultPathError('EINVAL', `Cannot overwrite non-file: ${normalized}`)
+      throw new ProjectPathError('EINVAL', `Cannot overwrite non-file: ${normalized}`)
     }
     const diskBuf = readFileSync(absPath)
     const diskHash = computeSha256(diskBuf)
@@ -362,11 +362,11 @@ export async function writeOfficeDocument(
 }
 
 /**
- * Atomically writes a spreadsheet (`.xlsx` or `.xls`) to the vault with SHA-256
+ * Atomically writes a spreadsheet (`.xlsx` or `.xls`) to the project with SHA-256
  * conflict detection. For existing `.xlsx` files, patches the workbook in place.
  */
 export async function writeOfficeSpreadsheet(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   workbook: SpreadsheetWorkbookData,
   expectedHash?: string | null,
@@ -376,7 +376,7 @@ export async function writeOfficeSpreadsheet(
   const ext = getFileExtension(path.posix.basename(normalized))
 
   if (ext !== 'xlsx' && ext !== 'xls') {
-    throw new VaultPathError('EINVAL', `Not a spreadsheet path: ${normalized}`)
+    throw new ProjectPathError('EINVAL', `Not a spreadsheet path: ${normalized}`)
   }
 
   if (files) {
@@ -404,13 +404,13 @@ export async function writeOfficeSpreadsheet(
     return files.writeBytes(normalized, new Uint8Array(outBytes), expectedHash ?? null)
   }
 
-  const absPath = resolveVaultPath(vaultPath, normalized)
+  const absPath = resolveProjectPath(projectPath, normalized)
 
   let existingBytes: Buffer | undefined
   if (existsSync(absPath)) {
     const diskStat = statSync(absPath)
     if (!diskStat.isFile()) {
-      throw new VaultPathError('EINVAL', `Cannot overwrite non-file: ${normalized}`)
+      throw new ProjectPathError('EINVAL', `Cannot overwrite non-file: ${normalized}`)
     }
     existingBytes = readFileSync(absPath)
     if (expectedHash !== undefined && expectedHash !== null) {
@@ -440,10 +440,10 @@ export async function writeOfficeSpreadsheet(
 }
 
 /**
- * Converts a legacy `.doc` to `.docx` or `.xls` to `.xlsx` as a sibling file in the vault.
+ * Converts a legacy `.doc` to `.docx` or `.xls` to `.xlsx` as a sibling file in the project.
  */
 export async function convertOfficeToModern(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   files?: ExtensionBackendFilesApi
 ): Promise<{ relPath: string; name: string }> {
@@ -451,7 +451,7 @@ export async function convertOfficeToModern(
   const baseName = path.posix.basename(normalized)
   const ext = getFileExtension(baseName)
   if (ext !== 'doc' && ext !== 'xls') {
-    throw new VaultPathError(
+    throw new ProjectPathError(
       'EINVAL',
       `Only legacy .doc and .xls files can be converted: ${normalized}`
     )
@@ -461,14 +461,14 @@ export async function convertOfficeToModern(
   const stem = baseName.slice(0, -(ext.length + 1))
   const parentRel = path.posix.dirname(normalized)
 
-  const destName = uniqueSiblingName(vaultPath, parentRel, stem, targetExt, files)
+  const destName = uniqueSiblingName(projectPath, parentRel, stem, targetExt, files)
   const destRel = parentRel === '.' ? destName : `${parentRel}/${destName}`
 
   let outBytes: Buffer
   if (ext === 'doc') {
-    const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+    const absPath = resolveProjectPath(projectPath, normalized, { mustExist: true })
     if (!statSync(absPath).isFile()) {
-      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+      throw new ProjectPathError('EINVAL', `Not a file: ${normalized}`)
     }
     const converted = await convertDocToDocxBuffer(absPath)
     if (converted.kind === 'docx') {
@@ -482,9 +482,9 @@ export async function convertOfficeToModern(
       const read = files.readBytes(normalized)
       rawBuf = Buffer.from(read.bytes.buffer, read.bytes.byteOffset, read.bytes.byteLength)
     } else {
-      const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+      const absPath = resolveProjectPath(projectPath, normalized, { mustExist: true })
       if (!statSync(absPath).isFile()) {
-        throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+        throw new ProjectPathError('EINVAL', `Not a file: ${normalized}`)
       }
       rawBuf = readFileSync(absPath)
     }
@@ -495,17 +495,17 @@ export async function convertOfficeToModern(
   if (files) {
     files.writeBytes(destRel, new Uint8Array(outBytes), null)
   } else {
-    const destAbs = resolveVaultPath(vaultPath, destRel)
+    const destAbs = resolveProjectPath(projectPath, destRel)
     atomicWriteBytes(destAbs, outBytes)
   }
   return { relPath: destRel, name: destName }
 }
 
 /**
- * Saves a sibling copy of an Office document or spreadsheet in the vault.
+ * Saves a sibling copy of an Office document or spreadsheet in the project.
  */
 export async function saveOfficeCopy(
-  vaultPath: string,
+  projectPath: string,
   relPath: string,
   payload: OfficeSaveCopyPayload,
   files?: ExtensionBackendFilesApi
@@ -530,13 +530,13 @@ export async function saveOfficeCopy(
       copyExt === 'xls' ? writeXlsBuffer(payload.workbook) : await writeXlsxBuffer(payload.workbook)
   }
 
-  const copyName = uniqueCopyName(vaultPath, parentRel, stem, copyExt, files)
+  const copyName = uniqueCopyName(projectPath, parentRel, stem, copyExt, files)
   const copyRel = parentRel === '.' ? copyName : `${parentRel}/${copyName}`
 
   if (files) {
     files.writeBytes(copyRel, new Uint8Array(outBytes), null)
   } else {
-    const copyAbs = resolveVaultPath(vaultPath, copyRel)
+    const copyAbs = resolveProjectPath(projectPath, copyRel)
     mkdirSync(path.dirname(copyAbs), { recursive: true })
     atomicWriteBytes(copyAbs, outBytes)
   }
@@ -545,41 +545,41 @@ export async function saveOfficeCopy(
 
 /**
  * Creates a valid, minimal Office document (`Untitled.xlsx` or `Untitled.docx`,
- * auto-numbered on collision) inside `folderRelPath` (or the vault root when empty).
- * Validates vault containment, blocks `.pi`/`.piframe`, and routes writes through
+ * auto-numbered on collision) inside `folderRelPath` (or the project root when empty).
+ * Validates project containment, blocks `.pi`/`.piframe`, and routes writes through
  * `files.writeBytes` when provided so encrypted file layers work transparently.
  */
 export async function createOfficeFileInFolder(
-  vaultPath: string,
+  projectPath: string,
   folderRelPath: string,
   format: 'xlsx' | 'docx',
   files?: ExtensionBackendFilesApi
 ): Promise<{ relPath: string; name: string }> {
   const normalizedFolder = normalizeRelPath(folderRelPath, { allowEmpty: true })
   if (normalizedFolder.length > 0 && isInsideReservedDir(normalizedFolder)) {
-    throw new VaultPathError(
+    throw new ProjectPathError(
       'EACCES',
       `Cannot create Office documents inside reserved directory: ${normalizedFolder}`
     )
   }
   if (normalizedFolder.length > 0) {
-    const folderAbs = resolveVaultPath(vaultPath, normalizedFolder, {
+    const folderAbs = resolveProjectPath(projectPath, normalizedFolder, {
       mustExist: !files
     })
     if (existsSync(folderAbs) && !statSync(folderAbs).isDirectory()) {
-      throw new VaultPathError('EINVAL', `Not a folder: ${normalizedFolder}`)
+      throw new ProjectPathError('EINVAL', `Not a folder: ${normalizedFolder}`)
     }
   }
 
-  const fileName = uniqueSiblingName(vaultPath, normalizedFolder, 'Untitled', format, files)
+  const fileName = uniqueSiblingName(projectPath, normalizedFolder, 'Untitled', format, files)
   const relPath = normalizedFolder.length > 0 ? `${normalizedFolder}/${fileName}` : fileName
   const bytes = format === 'xlsx' ? await createEmptyXlsxBuffer() : await createEmptyDocxBuffer()
 
   if (files) {
-    resolveVaultPath(vaultPath, relPath)
+    resolveProjectPath(projectPath, relPath)
     files.writeBytes(relPath, new Uint8Array(bytes), null)
   } else {
-    const destAbs = resolveVaultPath(vaultPath, relPath)
+    const destAbs = resolveProjectPath(projectPath, relPath)
     mkdirSync(path.dirname(destAbs), { recursive: true })
     atomicWriteBytes(destAbs, bytes)
   }

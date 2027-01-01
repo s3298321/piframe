@@ -1,7 +1,7 @@
 import { crc32, deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { readDocxBuffer } from '../../src/main/vault/office/docx-reader'
-import { writeDocxBuffer } from '../../src/main/vault/office/docx-writer'
+import { readDocxBuffer } from '../../src/main/project/office/docx-reader'
+import { writeDocxBuffer } from '../../src/main/project/office/docx-writer'
 import {
   ZIP_COMPRESSION_DEFLATE,
   ZIP_COMPRESSION_STORE,
@@ -26,8 +26,8 @@ import {
   parseXml,
   serializeXml,
   text
-} from '../../src/main/vault/office/ooxml'
-import { readXlsxBuffer, writeXlsxBuffer } from '../../src/main/vault/office/spreadsheet-io'
+} from '../../src/main/project/office/ooxml'
+import { readXlsxBuffer, writeXlsxBuffer } from '../../src/main/project/office/spreadsheet-io'
 
 /**
  * Helper to build raw ZIP buffers with fine-grained control over low-level flags,

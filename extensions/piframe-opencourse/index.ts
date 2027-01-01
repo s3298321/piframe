@@ -112,7 +112,7 @@ interface PiExtensionAPI {
 }
 
 interface OpenCourseHostHook {
-  vaultPath?: string
+  projectPath?: string
   getActiveView?: () => Record<string, unknown>
   notifyReviewChanged?: (target: { kind: 'course' | 'document'; id: string }) => void
 }
@@ -226,24 +226,24 @@ function safeRealpath(target: string): string {
   }
 }
 
-function resolveVaultPath(ctx?: PiToolExecutionContext): string | null {
+function resolveProjectPath(ctx?: PiToolExecutionContext): string | null {
   const cwd = typeof ctx?.cwd === 'string' && ctx.cwd.trim() ? ctx.cwd.trim() : null
-  const host = (globalThis as { __PIFRAME__?: { getVaultPath?: () => string | null } }).__PIFRAME__
-  const hostVault = typeof host?.getVaultPath === 'function' ? host.getVaultPath() : null
-  if (hostVault && (!cwd || safeRealpath(cwd) === safeRealpath(hostVault))) {
-    return hostVault
+  const host = (globalThis as { __PIFRAME__?: { getProjectPath?: () => string | null } }).__PIFRAME__
+  const hostProject = typeof host?.getProjectPath === 'function' ? host.getProjectPath() : null
+  if (hostProject && (!cwd || safeRealpath(cwd) === safeRealpath(hostProject))) {
+    return hostProject
   }
   return cwd ?? process.cwd()
 }
 
-function getLiveHook(vaultPath: string): OpenCourseHostHook | null {
+function getLiveHook(projectPath: string): OpenCourseHostHook | null {
   const hook = (globalThis as { __PIFRAME_OPENCOURSE__?: OpenCourseHostHook }).__PIFRAME_OPENCOURSE__
-  if (!hook || !hook.vaultPath) return null
-  return safeRealpath(hook.vaultPath) === safeRealpath(vaultPath) ? hook : null
+  if (!hook || !hook.projectPath) return null
+  return safeRealpath(hook.projectPath) === safeRealpath(projectPath) ? hook : null
 }
 
-function ocRoot(vaultPath: string): string {
-  return path.join(vaultPath, OPENCOURSE_REL_ROOT)
+function ocRoot(projectPath: string): string {
+  return path.join(projectPath, OPENCOURSE_REL_ROOT)
 }
 
 function readJson<T>(absPath: string): T | null {
@@ -389,15 +389,15 @@ function lessonIdOf(lesson: RawLesson): string {
   return lesson.nodeId || lesson.slug
 }
 
-function loadCourseDoc(vaultPath: string, courseId: string): RawCourseDoc | null {
+function loadCourseDoc(projectPath: string, courseId: string): RawCourseDoc | null {
   const safeId = assertSafeId(courseId, 'course_id')
-  return readJson<RawCourseDoc>(path.join(ocRoot(vaultPath), 'courses', safeId, 'document.json'))
+  return readJson<RawCourseDoc>(path.join(ocRoot(projectPath), 'courses', safeId, 'document.json'))
 }
 
-function loadProgress(vaultPath: string, courseId: string): RawProgress {
+function loadProgress(projectPath: string, courseId: string): RawProgress {
   const safeId = assertSafeId(courseId, 'course_id')
   return (
-    readJson<RawProgress>(path.join(ocRoot(vaultPath), 'courses', safeId, 'progress.json')) ?? {}
+    readJson<RawProgress>(path.join(ocRoot(projectPath), 'courses', safeId, 'progress.json')) ?? {}
   )
 }
 
@@ -445,8 +445,8 @@ function buildCourseSections(doc: RawCourseDoc, progress: RawProgress) {
   return out
 }
 
-function listAllCourses(vaultPath: string) {
-  const dir = path.join(ocRoot(vaultPath), 'courses')
+function listAllCourses(projectPath: string) {
+  const dir = path.join(ocRoot(projectPath), 'courses')
   if (!existsSync(dir)) return []
   const out: Array<{
     course_id: string
@@ -462,7 +462,7 @@ function listAllCourses(vaultPath: string) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     const doc = readJson<RawCourseDoc>(path.join(dir, entry.name, 'document.json'))
     if (!doc?.manifest) continue
-    const progress = loadProgress(vaultPath, entry.name)
+    const progress = loadProgress(projectPath, entry.name)
     const sections = buildCourseSections(doc, progress)
     const lessons = sections.filter((s) => s.kind === 'lesson').length
     const projects = sections.filter((s) => s.kind === 'project').length
@@ -481,8 +481,8 @@ function listAllCourses(vaultPath: string) {
   return out
 }
 
-function listAllDocuments(vaultPath: string) {
-  const dir = path.join(ocRoot(vaultPath), 'documents')
+function listAllDocuments(projectPath: string) {
+  const dir = path.join(ocRoot(projectPath), 'documents')
   if (!existsSync(dir)) return []
   const out: Array<{
     document_id: string
@@ -531,9 +531,9 @@ function formatNotebookOutput(output: NonNullable<RawNotebookDoc['cells'][number
   return lines.join('\n')
 }
 
-/** Live piframe UI view only; vanilla `pi` (no running piframe for this vault) has no active view. */
-function readActiveView(vaultPath: string): Record<string, unknown> | null {
-  return getLiveHook(vaultPath)?.getActiveView?.() ?? null
+/** Live piframe UI view only; vanilla `pi` (no running piframe for this project) has no active view. */
+function readActiveView(projectPath: string): Record<string, unknown> | null {
+  return getLiveHook(projectPath)?.getActiveView?.() ?? null
 }
 
 function okJson(payload: unknown): PiToolResult {
@@ -567,11 +567,11 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
       annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
       executionMode: 'parallel',
       async execute(_id, _params, _sig, _onUpdate, ctx) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
-        const view = readActiveView(vaultPath)
-        const courses = listAllCourses(vaultPath)
-        const documents = listAllDocuments(vaultPath)
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
+        const view = readActiveView(projectPath)
+        const courses = listAllCourses(projectPath)
+        const documents = listAllDocuments(projectPath)
 
         if (!view) {
           return okJson({ activeView: null, courses, documents })
@@ -585,9 +585,9 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
           typeof view.courseId === 'string' &&
           typeof view.moduleId === 'string'
         ) {
-          const doc = loadCourseDoc(vaultPath, view.courseId)
+          const doc = loadCourseDoc(projectPath, view.courseId)
           if (doc?.manifest) {
-            const sections = buildCourseSections(doc, loadProgress(vaultPath, view.courseId))
+            const sections = buildCourseSections(doc, loadProgress(projectPath, view.courseId))
             const sec = sections.find(
               (s) =>
                 s.module_id === view.moduleId &&
@@ -604,7 +604,7 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
             }
           }
         } else if (view.kind === 'course' && typeof view.courseId === 'string') {
-          const doc = loadCourseDoc(vaultPath, view.courseId)
+          const doc = loadCourseDoc(projectPath, view.courseId)
           if (doc?.manifest) {
             meta = {
               courseTitle: doc.manifest.title,
@@ -613,7 +613,7 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
           }
         } else if (view.kind === 'notebook' && typeof view.courseId === 'string') {
           const nb = readJson<RawNotebookDoc>(
-            path.join(ocRoot(vaultPath), 'courses', assertSafeId(view.courseId, 'courseId'), 'notebook', 'notebook.json')
+            path.join(ocRoot(projectPath), 'courses', assertSafeId(view.courseId, 'courseId'), 'notebook', 'notebook.json')
           )
           if (nb) {
             meta = { cellCount: nb.cells.length, revision: nb.revision }
@@ -632,12 +632,12 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
         ) {
           const safeDocId = assertSafeId(view.documentId, 'documentId')
           const dmeta = readJson<RawDocMeta>(
-            path.join(ocRoot(vaultPath), 'documents', safeDocId, 'meta.json')
+            path.join(ocRoot(projectPath), 'documents', safeDocId, 'meta.json')
           )
           if (dmeta) {
             const page = typeof view.page === 'number' ? view.page : (dmeta.lastPage ?? 1)
             const pagesFile = readJson<{ pages?: Record<string, string> }>(
-              path.join(ocRoot(vaultPath), 'documents', safeDocId, 'pages.json')
+              path.join(ocRoot(projectPath), 'documents', safeDocId, 'pages.json')
             )
             const pageText = pagesFile?.pages?.[String(page)] ?? ''
             meta = {
@@ -663,17 +663,17 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
     {
       name: 'opencourse_list_library',
       label: 'List OpenCourse Library',
-      description: 'List all locally imported OpenCourse courses and PDF documents in this vault.',
+      description: 'List all locally imported OpenCourse courses and PDF documents in this project.',
       promptSnippet: 'List all courses and PDF documents imported in OpenCourse',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
       executionMode: 'parallel',
       async execute(_id, _params, _sig, _onUpdate, ctx) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
         return okJson({
-          courses: listAllCourses(vaultPath),
-          documents: listAllDocuments(vaultPath)
+          courses: listAllCourses(projectPath),
+          documents: listAllDocuments(projectPath)
         })
       }
     },
@@ -695,12 +695,12 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
       annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
       executionMode: 'parallel',
       async execute(_id, params: { course_id: string; cursor?: number }, _sig, _onUpdate, ctx) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
         try {
-          const doc = loadCourseDoc(vaultPath, params.course_id)
+          const doc = loadCourseDoc(projectPath, params.course_id)
           if (!doc?.manifest) return errResult('Course not found.')
-          const all = buildCourseSections(doc, loadProgress(vaultPath, params.course_id))
+          const all = buildCourseSections(doc, loadProgress(projectPath, params.course_id))
           const cursor = Math.max(0, Math.floor(params.cursor ?? 0))
           const slice = all.slice(cursor, cursor + 30).map(({ text: _t, ...rest }) => rest)
           return okJson({
@@ -740,14 +740,14 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
         _onUpdate,
         ctx
       ) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
         try {
-          const doc = loadCourseDoc(vaultPath, params.course_id)
+          const doc = loadCourseDoc(projectPath, params.course_id)
           if (!doc?.manifest) return errResult('Course not found.')
           const words = params.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
           if (!words.length) return okJson({ hits: [], nextCursor: null })
-          const all = buildCourseSections(doc, loadProgress(vaultPath, params.course_id))
+          const all = buildCourseSections(doc, loadProgress(projectPath, params.course_id))
           const matches = all.flatMap((section) => {
             const text = section.text()
             const lower = text.toLocaleLowerCase()
@@ -800,12 +800,12 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
         _onUpdate,
         ctx
       ) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
         try {
-          const doc = loadCourseDoc(vaultPath, params.course_id)
+          const doc = loadCourseDoc(projectPath, params.course_id)
           if (!doc?.manifest) return errResult('Course not found.')
-          const all = buildCourseSections(doc, loadProgress(vaultPath, params.course_id))
+          const all = buildCourseSections(doc, loadProgress(projectPath, params.course_id))
           const targetLesson = params.lesson_id ?? null
           const section = all.find(
             (s) => s.module_id === params.module_id && s.lesson_id === targetLesson
@@ -849,12 +849,12 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
         _onUpdate,
         ctx
       ) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
         try {
           const safeId = assertSafeId(params.course_id, 'course_id')
           const nb = readJson<RawNotebookDoc>(
-            path.join(ocRoot(vaultPath), 'courses', safeId, 'notebook', 'notebook.json')
+            path.join(ocRoot(projectPath), 'courses', safeId, 'notebook', 'notebook.json')
           )
           if (!nb || !Array.isArray(nb.cells)) return errResult('This course has no saved notebook yet.')
           const cursor = Math.max(0, Math.floor(params.cursor ?? 0))
@@ -896,11 +896,11 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
       annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
       executionMode: 'parallel',
       async execute(_id, params: { document_id: string; cursor?: number }, _sig, _onUpdate, ctx) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
         try {
           const safeId = assertSafeId(params.document_id, 'document_id')
-          const meta = readJson<RawDocMeta>(path.join(ocRoot(vaultPath), 'documents', safeId, 'meta.json'))
+          const meta = readJson<RawDocMeta>(path.join(ocRoot(projectPath), 'documents', safeId, 'meta.json'))
           if (!meta) return errResult('Document not found.')
           const all = meta.sections ?? []
           const cursor = Math.max(0, Math.floor(params.cursor ?? 0))
@@ -942,14 +942,14 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
         _onUpdate,
         ctx
       ) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
         try {
           const safeId = assertSafeId(params.document_id, 'document_id')
-          const meta = readJson<RawDocMeta>(path.join(ocRoot(vaultPath), 'documents', safeId, 'meta.json'))
+          const meta = readJson<RawDocMeta>(path.join(ocRoot(projectPath), 'documents', safeId, 'meta.json'))
           if (!meta) return errResult('Document not found.')
           const pagesFile = readJson<{ pages?: Record<string, string> }>(
-            path.join(ocRoot(vaultPath), 'documents', safeId, 'pages.json')
+            path.join(ocRoot(projectPath), 'documents', safeId, 'pages.json')
           )
           const pages = pagesFile?.pages ?? {}
           const words = params.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
@@ -1005,14 +1005,14 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
         _onUpdate,
         ctx
       ) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
         try {
           const safeId = assertSafeId(params.document_id, 'document_id')
-          const meta = readJson<RawDocMeta>(path.join(ocRoot(vaultPath), 'documents', safeId, 'meta.json'))
+          const meta = readJson<RawDocMeta>(path.join(ocRoot(projectPath), 'documents', safeId, 'meta.json'))
           if (!meta) return errResult('Document not found.')
           const pagesFile = readJson<{ pages?: Record<string, string> }>(
-            path.join(ocRoot(vaultPath), 'documents', safeId, 'pages.json')
+            path.join(ocRoot(projectPath), 'documents', safeId, 'pages.json')
           )
           const pagesMap = pagesFile?.pages ?? {}
           const start = Math.max(1, Math.floor(params.start_page))
@@ -1087,8 +1087,8 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
         _onUpdate,
         ctx
       ) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return errResult('No active project found.')
         try {
           const targetKind = params.target_kind
           if (targetKind !== 'course' && targetKind !== 'document') {
@@ -1099,17 +1099,17 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
           let targetTitle = targetId
           let flashcardsFile: string
           if (targetKind === 'course') {
-            const doc = loadCourseDoc(vaultPath, targetId)
+            const doc = loadCourseDoc(projectPath, targetId)
             if (!doc?.manifest) return errResult('Target course not found.')
             targetTitle = doc.manifest.title
-            flashcardsFile = path.join(ocRoot(vaultPath), 'courses', targetId, 'flashcards.json')
+            flashcardsFile = path.join(ocRoot(projectPath), 'courses', targetId, 'flashcards.json')
           } else {
             const meta = readJson<RawDocMeta>(
-              path.join(ocRoot(vaultPath), 'documents', targetId, 'meta.json')
+              path.join(ocRoot(projectPath), 'documents', targetId, 'meta.json')
             )
             if (!meta) return errResult('Target document not found.')
             targetTitle = meta.title
-            flashcardsFile = path.join(ocRoot(vaultPath), 'documents', targetId, 'flashcards.json')
+            flashcardsFile = path.join(ocRoot(projectPath), 'documents', targetId, 'flashcards.json')
           }
 
           if (!Array.isArray(params.cards) || params.cards.length === 0) {
@@ -1199,9 +1199,9 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
               states: store.states ?? {},
               personal
             })
-            getLiveHook(vaultPath)?.notifyReviewChanged?.({ kind: targetKind, id: targetId })
+            getLiveHook(projectPath)?.notifyReviewChanged?.({ kind: targetKind, id: targetId })
             for (const card of savedCards) {
-              logOpenCourseActivity(vaultPath, {
+              logOpenCourseActivity(projectPath, {
                 actor: 'agent',
                 action: 'flashcard_created',
                 entityType: 'flashcard',
@@ -1213,7 +1213,7 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
             }
           }
 
-          logOpenCourseActivity(vaultPath, {
+          logOpenCourseActivity(projectPath, {
             actor: 'agent',
             action: 'flashcards_proposed',
             entityType: targetKind,
@@ -1264,7 +1264,7 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
       seedEntityTypes: OPENCOURSE_LOG_ENTITY_TYPES,
       searchDescription:
         'Search and filter the OpenCourse activity log (activity.jsonl) across user and agent actions (course/document imports, lesson/exercise/project progress, quiz submissions, notebook runs, FSRS flashcard reviews, personal flashcard proposals, and Python environment changes). Supports actor, action(s), entityType, entityId, text query, date range, order, pagination, and compact output.',
-      resolveVaultPath
+      resolveProjectPath
     }),
 
     createWorkspaceNavigationTool<
@@ -1343,8 +1343,8 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
       workspaceId: 'opencourse',
       extensionLabel: 'OpenCourse',
       prepare(params, ctx) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return { error: 'No active vault found.' }
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return { error: 'No active project found.' }
 
         const rec = params && typeof params === 'object' ? params : {}
         const rawView = rec.view
@@ -1397,7 +1397,7 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
             return { error: `course_id is required for view "${view}".` }
           }
           const courseId = assertSafeId(rawCourseId, 'course_id')
-          const doc = loadCourseDoc(vaultPath, courseId)
+          const doc = loadCourseDoc(projectPath, courseId)
           if (!doc?.manifest) {
             return { error: `Course "${courseId}" not found.` }
           }
@@ -1502,7 +1502,7 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
           }
           const documentId = assertSafeId(rawDocId, 'document_id')
           const meta = readJson<RawDocMeta>(
-            path.join(ocRoot(vaultPath), 'documents', documentId, 'meta.json')
+            path.join(ocRoot(projectPath), 'documents', documentId, 'meta.json')
           )
           if (!meta) {
             return { error: `Document "${documentId}" not found.` }
@@ -1544,7 +1544,7 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
             return { error: 'course_id is required for view "review" when target_kind is "course".' }
           }
           const courseId = assertSafeId(rawCourseId, 'course_id')
-          const doc = loadCourseDoc(vaultPath, courseId)
+          const doc = loadCourseDoc(projectPath, courseId)
           if (!doc?.manifest) {
             return { error: `Course "${courseId}" not found.` }
           }
@@ -1568,7 +1568,7 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
         }
         const documentId = assertSafeId(rawDocId, 'document_id')
         const meta = readJson<RawDocMeta>(
-          path.join(ocRoot(vaultPath), 'documents', documentId, 'meta.json')
+          path.join(ocRoot(projectPath), 'documents', documentId, 'meta.json')
         )
         if (!meta) {
           return { error: `Document "${documentId}" not found.` }
@@ -1603,12 +1603,12 @@ export default function piframeOpenCourseExtension(pi: PiExtensionAPI): void {
   }
   if (typeof pi?.registerCommand === 'function') {
     pi.registerCommand('opencourse', {
-      description: 'Show OpenCourse library status in this vault',
+      description: 'Show OpenCourse library status in this project',
       handler: (_args, ctx) => {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return
-        const courses = listAllCourses(vaultPath)
-        const docs = listAllDocuments(vaultPath)
+        const projectPath = resolveProjectPath(ctx)
+        if (!projectPath) return
+        const courses = listAllCourses(projectPath)
+        const docs = listAllDocuments(projectPath)
         ctx.ui?.notify?.(
           `OpenCourse: ${courses.length} course(s), ${docs.length} document(s) in ${OPENCOURSE_REL_ROOT}`,
           'info'

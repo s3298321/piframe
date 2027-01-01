@@ -7,10 +7,10 @@ import { validateManifest } from '../src/core/schema'
 import { CreatorService } from '../src/main/creator-service'
 import type { CourseDocument } from '../src/shared/types'
 
-const CREATOR_FIXTURE_VAULT = path.resolve(import.meta.dirname, '../dev-fixtures/vault')
-const OPENCOURSE_FIXTURE_VAULT = path.resolve(
+const CREATOR_FIXTURE_PROJECT = path.resolve(import.meta.dirname, '../dev-fixtures/project')
+const OPENCOURSE_FIXTURE_PROJECT = path.resolve(
   import.meta.dirname,
-  '../../piframe-opencourse/dev-fixtures/vault'
+  '../../piframe-opencourse/dev-fixtures/project'
 )
 
 const tempDirs: string[] = []
@@ -20,15 +20,15 @@ afterEach(() => {
 
 describe('piframe-opencourse-creator dev-fixtures', () => {
   it('loads both seeded created courses with valid manifests and RFC 4122 v4 node identities', () => {
-    expect(existsSync(CREATOR_FIXTURE_VAULT)).toBe(true)
-    expect(existsSync(OPENCOURSE_FIXTURE_VAULT)).toBe(true)
+    expect(existsSync(CREATOR_FIXTURE_PROJECT)).toBe(true)
+    expect(existsSync(OPENCOURSE_FIXTURE_PROJECT)).toBe(true)
 
-    const vault = mkdtempSync(path.join(tmpdir(), 'piframe-occ-fix-'))
-    tempDirs.push(vault)
-    cpSync(OPENCOURSE_FIXTURE_VAULT, vault, { recursive: true })
-    cpSync(CREATOR_FIXTURE_VAULT, vault, { recursive: true })
+    const project = mkdtempSync(path.join(tmpdir(), 'piframe-occ-fix-'))
+    tempDirs.push(project)
+    cpSync(OPENCOURSE_FIXTURE_PROJECT, project, { recursive: true })
+    cpSync(CREATOR_FIXTURE_PROJECT, project, { recursive: true })
 
-    const service = new CreatorService(vault, path.resolve(import.meta.dirname, '../resources'))
+    const service = new CreatorService(project, path.resolve(import.meta.dirname, '../resources'))
     const courses = service.listCourses()
     const ids = courses.map((c) => c.courseId).sort()
     expect(ids).toEqual([
@@ -39,7 +39,7 @@ describe('piframe-opencourse-creator dev-fixtures', () => {
 
     for (const courseId of ids) {
       const docPath = path.join(
-        vault,
+        project,
         `.pi/piframe-extension-data/piframe-opencourse/courses/${courseId}/document.json`
       )
       const doc = JSON.parse(readFileSync(docPath, 'utf8')) as CourseDocument

@@ -171,7 +171,7 @@ describe('PomodoroTimer state machine', () => {
 })
 
 describe('OpenCourse backend Pomodoro RPCs, settings, and system resume', () => {
-  let tempVault: string | null = null
+  let tempProject: string | null = null
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -180,13 +180,13 @@ describe('OpenCourse backend Pomodoro RPCs, settings, and system resume', () => 
 
   afterEach(() => {
     vi.useRealTimers()
-    if (tempVault) {
-      rmSync(tempVault, { recursive: true, force: true })
-      tempVault = null
+    if (tempProject) {
+      rmSync(tempProject, { recursive: true, force: true })
+      tempProject = null
     }
   })
 
-  function createHarness(vaultPath: string | null) {
+  function createHarness(projectPath: string | null) {
     const rpcs = new Map<string, BackendRpcHandler>()
     const emitted: Array<{ event: string; payload?: unknown }> = []
     const userSettings = new Map<string, unknown>()
@@ -195,7 +195,7 @@ describe('OpenCourse backend Pomodoro RPCs, settings, and system resume', () => 
     const ctx: PiframeMainContext = {
       extensionId: EXTENSION_ID,
       extensionDir: '/tmp/ext',
-      vaultPath,
+      projectPath,
       registerRpc: (method, handler) => {
         rpcs.set(method, handler)
       },
@@ -236,7 +236,7 @@ describe('OpenCourse backend Pomodoro RPCs, settings, and system resume', () => 
     return { call, emitted, userSettings, resumeHandlers, triggerResume, dispose }
   }
 
-  it('registers Pomodoro settings and timer RPCs even without an open vault', async () => {
+  it('registers Pomodoro settings and timer RPCs even without an open project', async () => {
     const h = createHarness(null)
     try {
       expect(await h.call('pomodoro.getSettings')).toEqual({ studyMinutes: 40, breakMinutes: 5 })
@@ -257,8 +257,8 @@ describe('OpenCourse backend Pomodoro RPCs, settings, and system resume', () => 
   })
 
   it('broadcasts state changes, catches up on system resume, and cleans up on dispose', async () => {
-    tempVault = mkdtempSync(path.join(tmpdir(), 'oc-pomo-'))
-    const h = createHarness(tempVault)
+    tempProject = mkdtempSync(path.join(tmpdir(), 'oc-pomo-'))
+    const h = createHarness(tempProject)
     try {
       expect(h.resumeHandlers.size).toBe(1)
       await h.call('pomodoro.setSettings', { studyMinutes: 1, breakMinutes: 2 })

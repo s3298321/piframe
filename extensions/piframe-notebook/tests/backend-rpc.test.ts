@@ -32,7 +32,7 @@ const TEST_PYTHON = findTestPython()
 const EXTENSION_DIR = path.resolve(__dirname, '..')
 
 function createHarness(
-  vaultPath: string | null,
+  projectPath: string | null,
   options?: { settings?: PiframeMainContext['settings'] }
 ) {
   const handlers = new Map<string, BackendRpcHandler>()
@@ -41,7 +41,7 @@ function createHarness(
   const ctx: PiframeMainContext = {
     extensionId: 'piframe-notebook',
     extensionDir: EXTENSION_DIR,
-    vaultPath,
+    projectPath,
     registerRpc: (method, handler) => {
       handlers.set(method, handler)
     },
@@ -90,7 +90,7 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
     }
   })
 
-  it('activates cleanly with vaultPath === null without throwing', async () => {
+  it('activates cleanly with projectPath === null without throwing', async () => {
     const { call, dispose, handlers } = createHarness(null)
     disposers.push(dispose)
 
@@ -100,18 +100,18 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
     expect(handlers.has('kernel.runCell')).toBe(true)
 
     await expect(call('kernel.status', { relPath: 'demo.ipynb' })).rejects.toThrow(
-      /No active vault/
+      /No active project/
     )
   })
 
-  it('strictly validates relPath inside vaultPath (rejects traversal, absolute, .pi, .piframe, escaping symlinks)', async () => {
-    const vault = makeTempDir('pnb-rpc-sec-')
+  it('strictly validates relPath inside projectPath (rejects traversal, absolute, .pi, .piframe, escaping symlinks)', async () => {
+    const project = makeTempDir('pnb-rpc-sec-')
     const outside = makeTempDir('pnb-rpc-outside-')
     const secretFile = path.join(outside, 'secret.ipynb')
     writeFileSync(secretFile, '{}')
-    symlinkSync(secretFile, path.join(vault, 'escape.ipynb'))
+    symlinkSync(secretFile, path.join(project, 'escape.ipynb'))
 
-    const { call, dispose } = createHarness(vault)
+    const { call, dispose } = createHarness(project)
     disposers.push(dispose)
 
     await expect(call('kernel.status', { relPath: '../escape.ipynb' })).rejects.toThrow(
@@ -133,12 +133,12 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
   it.skipIf(!TEST_PYTHON)(
     'requires selecting an existing Python interpreter, runs cells, streams events, restarts, and disposes kernels',
     async () => {
-      const vault = makeTempDir('pnb-rpc-run-')
-      mkdirSync(path.join(vault, 'notes'), { recursive: true })
+      const project = makeTempDir('pnb-rpc-run-')
+      mkdirSync(path.join(project, 'notes'), { recursive: true })
       const relPath = 'notes/demo.ipynb'
-      writeFileSync(path.join(vault, relPath), '{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[]}')
+      writeFileSync(path.join(project, relPath), '{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[]}')
 
-      const { call, events, dispose } = createHarness(vault)
+      const { call, events, dispose } = createHarness(project)
       disposers.push(dispose)
 
       // Initially no environment is selected
@@ -227,11 +227,11 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
   )
 
   it.skipIf(!TEST_PYTHON)(
-    'enforces project trust via ctx.settings when reading and persisting vault Python selection',
+    'enforces project trust via ctx.settings when reading and persisting project Python selection',
     async () => {
-      const vault = makeTempDir('pnb-rpc-trust-')
+      const project = makeTempDir('pnb-rpc-trust-')
       const relPath = 'demo.ipynb'
-      writeFileSync(path.join(vault, relPath), '{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}\n')
+      writeFileSync(path.join(project, relPath), '{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}\n')
 
       let trusted = false
       const backing: Record<string, unknown> = {}
@@ -240,25 +240,25 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
         get: (key, scope) => (scope === 'project' && !trusted ? undefined : backing[key]),
         set: (key, value, scope) => {
           if (scope === 'project' && !trusted) {
-            throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+            throw new Error('Cannot save project-local extension settings: the current project is not trusted.')
           }
           backing[key] = value
         },
         delete: (key, scope) => {
           if (scope === 'project' && !trusted) {
-            throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+            throw new Error('Cannot save project-local extension settings: the current project is not trusted.')
           }
           delete backing[key]
         },
         reset: (scope) => {
           if (scope === 'project' && !trusted) {
-            throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+            throw new Error('Cannot save project-local extension settings: the current project is not trusted.')
           }
           for (const k of Object.keys(backing)) delete backing[k]
         }
       }
 
-      const { call, dispose } = createHarness(vault, { settings: mockSettings })
+      const { call, dispose } = createHarness(project, { settings: mockSettings })
       try {
         await expect(
           call('env.select', { relPath, pythonPath: TEST_PYTHON! })
@@ -267,7 +267,7 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
           call('env.addCustom', { pythonPath: TEST_PYTHON!, label: 'Local Py' })
         ).rejects.toThrow(/not trusted/i)
 
-        // Trust vault -> saving succeeds and persists via ctx.settings
+        // Trust project -> saving succeeds and persists via ctx.settings
         trusted = true
         const selected = await call<{ environment: { pythonPath: string } | null }>('env.select', {
           relPath,
@@ -279,7 +279,7 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
         expect(selTrusted.source).toBe('notebook')
         expect(selTrusted.pythonPath).toBe(selected.environment?.pythonPath)
 
-        // Revoking trust hides vault Python selection again
+        // Revoking trust hides project Python selection again
         trusted = false
         const selUntrusted = await call<{ pythonPath: string | null; source: string }>(
           'env.getSelection',

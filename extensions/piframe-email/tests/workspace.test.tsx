@@ -186,10 +186,10 @@ function createMockWorkspaceContext(options: {
     kind: 'workspace',
     extensionId: EXTENSION_ID,
     workspaceId: 'email',
-    vaultPath: '/tmp/test-vault',
+    projectPath: '/tmp/test-project',
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     textScale: 1,
-    vault: {
+    project: {
       getTree: async () => [],
       watch: () => () => {}
     },

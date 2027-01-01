@@ -19,7 +19,7 @@ import {
   readOfficeFile,
   twipsToInches,
   writeOfficeDocument
-} from '../main/vault/office/index'
+} from '../main/project/office/index'
 import type { DocumentPageMargins, OfficeFormatWarning } from '../shared/types'
 import {
   errorResult,
@@ -148,7 +148,7 @@ export function createWordReadTool(): PiToolDefinition<WordReadParams, Record<st
         const resolved = resolveToolFilePath(ctx, params?.path, WORD_EXTENSIONS, {
           mustExist: true
         })
-        const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
+        const loaded = await readOfficeFile(resolved.projectPath, resolved.relPath)
         if (loaded.kind === 'binary') {
           return errorResult(
             `Document "${resolved.relPath}" exceeds the maximum readable size (${loaded.size} bytes).`
@@ -453,7 +453,7 @@ export function createWordEditTool(): PiToolDefinition<WordEditParams, Record<st
           let warnings: OfficeFormatWarning[] = []
 
           if (existed) {
-            const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
+            const loaded = await readOfficeFile(resolved.projectPath, resolved.relPath)
             if (loaded.kind !== 'document') {
               return errorResult(`Cannot edit "${resolved.relPath}": file is not a readable Word document.`)
             }
@@ -691,7 +691,7 @@ export function createWordEditTool(): PiToolDefinition<WordEditParams, Record<st
           let nextHash = initialHash
           if (!dryRun) {
             const writeRes = await writeOfficeDocument(
-              resolved.vaultPath,
+              resolved.projectPath,
               resolved.relPath,
               { html: currentHtml, pageMargins: currentMargins },
               params.expectedHash ?? null

@@ -10,29 +10,29 @@ import { courseDocumentPath, courseExerciseDir, courseProgressPath } from '../sr
 const SPEC_DIR = path.resolve(import.meta.dirname, '..', 'resources', 'spec')
 
 describe('piframe-opencourse-creator backend service', () => {
-  let vaultDir: string
+  let projectDir: string
   let service: CreatorService
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-creator-backend-'))
-    service = new CreatorService(vaultDir, SPEC_DIR)
+    projectDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-creator-backend-'))
+    service = new CreatorService(projectDir, SPEC_DIR)
   })
 
   afterEach(() => {
     service.dispose()
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('creates, edits, validates, saves to shared OpenCourse storage with source=created, and excludes imported courses', async () => {
-    // Instantiating CreatorService on a clean vault must NOT eagerly create .piframe/ or viz-bridge.js
-    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
-    expect(existsSync(path.join(vaultDir, '.pi'))).toBe(false)
+    // Instantiating CreatorService on a clean project must NOT eagerly create .piframe/ or viz-bridge.js
+    expect(existsSync(path.join(projectDir, '.piframe'))).toBe(false)
+    expect(existsSync(path.join(projectDir, '.pi'))).toBe(false)
 
     // Seed an imported course in the shared courses folder — Creator must NOT list it.
     const importedId = '11111111-1111-4111-8111-111111111111'
-    mkdirSync(path.dirname(courseDocumentPath(vaultDir, importedId)), { recursive: true })
+    mkdirSync(path.dirname(courseDocumentPath(projectDir, importedId)), { recursive: true })
     writeFileSync(
-      courseDocumentPath(vaultDir, importedId),
+      courseDocumentPath(projectDir, importedId),
       JSON.stringify({
         version: 1,
         courseId: importedId,
@@ -55,7 +55,7 @@ describe('piframe-opencourse-creator backend service', () => {
     const notifyCoursesChanged = vi.fn()
     const prepareCourseMutation = vi.fn(async () => {})
     ;(globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE__ = {
-      vaultPath: vaultDir,
+      projectPath: projectDir,
       notifyCoursesChanged,
       prepareCourseMutation
     }
@@ -117,8 +117,8 @@ describe('piframe-opencourse-creator backend service', () => {
       expect(prepareCourseMutation).toHaveBeenCalledWith(courseId)
       expect(notifyCoursesChanged).toHaveBeenCalled()
 
-      // Saved directly in <vault>/.pi/piframe-extension-data/piframe-opencourse/courses/<courseId>/document.json
-      const savedDoc = JSON.parse(readFileSync(courseDocumentPath(vaultDir, courseId), 'utf8'))
+      // Saved directly in <project>/.pi/piframe-extension-data/piframe-opencourse/courses/<courseId>/document.json
+      const savedDoc = JSON.parse(readFileSync(courseDocumentPath(projectDir, courseId), 'utf8'))
       expect(savedDoc.source).toBe('created')
       expect(savedDoc.manifest.version).toBe('0.2.0')
       expect(savedDoc.manifest.schema_version).toBe('1.9')
@@ -130,7 +130,7 @@ describe('piframe-opencourse-creator backend service', () => {
       expect(list[0]!.source).toBe('created')
 
       // Export portable ZIP
-      const zipPath = path.join(vaultDir, 'linear-algebra.zip')
+      const zipPath = path.join(projectDir, 'linear-algebra.zip')
       const exported = await service.exportCourseZip(courseId, zipPath)
       expect(exported.saved).toBe(zipPath)
       expect(existsSync(zipPath)).toBe(true)
@@ -138,7 +138,7 @@ describe('piframe-opencourse-creator backend service', () => {
       // Deleting a lesson with learner progress requires confirmation and reconciles progress
       const savedLessonId = savedDoc.manifest.modules[0].lessons[0].nodeId as string
       writeFileSync(
-        courseProgressPath(vaultDir, courseId),
+        courseProgressPath(projectDir, courseId),
         JSON.stringify({
           courseId,
           completedLessons: [savedLessonId],
@@ -176,14 +176,14 @@ describe('piframe-opencourse-creator backend service', () => {
       )
       expect(confirmed.status).toBe('ok')
       const reconciledProgress = JSON.parse(
-        readFileSync(courseProgressPath(vaultDir, courseId), 'utf8')
+        readFileSync(courseProgressPath(projectDir, courseId), 'utf8')
       )
       expect(reconciledProgress.completedLessons).toEqual([])
 
       // Delete course
       await service.deleteCourse(courseId)
       expect(service.listCourses()).toEqual([])
-      expect(existsSync(courseDocumentPath(vaultDir, courseId))).toBe(false)
+      expect(existsSync(courseDocumentPath(projectDir, courseId))).toBe(false)
     } finally {
       delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE__
     }
@@ -198,8 +198,8 @@ describe('piframe-opencourse-creator backend service', () => {
     expect(bundle.attachment.entry).toContain('.svg')
 
     // Simulate crash: create a fresh service instance with no live sessions
-    const recovered = new CreatorService(vaultDir, SPEC_DIR)
-    expect(existsSync(courseExerciseDir(vaultDir, cid, 'x'))).toBe(false)
+    const recovered = new CreatorService(projectDir, SPEC_DIR)
+    expect(existsSync(courseExerciseDir(projectDir, cid, 'x'))).toBe(false)
     expect(recovered.listCourses()).toEqual([])
     recovered.dispose()
   })

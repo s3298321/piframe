@@ -9,7 +9,7 @@ import {
   type HtmlNode,
   parseHtmlFragment,
   sanitizeOfficeHtml
-} from '../../main/vault/office/docx-reader'
+} from '../../main/project/office/docx-reader'
 
 export type WordBlockKind =
   | 'heading'
