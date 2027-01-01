@@ -894,7 +894,25 @@ export class EmailStore {
 
   hasMessageBody(accountId: string, messageId: string): boolean {
     const msgPath = this.getMessagePath(accountId, messageId)
-    return fs.existsSync(msgPath)
+    if (!fs.existsSync(msgPath)) return false
+    try {
+      const parsed = JSON.parse(fs.readFileSync(msgPath, 'utf8')) as {
+        textBody?: unknown
+        htmlBody?: unknown
+      }
+      const text = typeof parsed.textBody === 'string' ? parsed.textBody.trim() : ''
+      const html = typeof parsed.htmlBody === 'string' ? parsed.htmlBody.trim() : ''
+      // Self-heal previously corrupted hydrations where raw HTML leaked into textBody without htmlBody.
+      if (
+        !html &&
+        /^<(?:!doctype\s+html|html|head|body|table|style|meta)\b/i.test(text)
+      ) {
+        return false
+      }
+      return text.length > 0 || html.length > 0
+    } catch {
+      return false
+    }
   }
 
   upsertRemoteMessage(
@@ -970,7 +988,7 @@ export class EmailStore {
       remote.inReplyTo !== undefined ||
       remote.references !== undefined
     const msgPath = this.getMessagePath(safeAccountId, id)
-    const bodyExists = fs.existsSync(msgPath)
+    const bodyExists = this.hasMessageBody(safeAccountId, id)
     const shouldWriteBody =
       hasBodySource && !(existing && options?.skipBodyWriteIfExists && bodyExists)
 

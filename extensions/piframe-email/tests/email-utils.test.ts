@@ -93,6 +93,10 @@ describe('email-utils', () => {
 
     expect(makeSnippet('  One\n\n  two   three  ', 12)).toBe('One two thr…')
     expect(makeSnippet('Short text', 50)).toBe('Short text')
+    expect(
+      makeSnippet('Profitez maintenant \u034f\u00ad\u200b\u200c\ufeff   didn&#39;t miss it', 80)
+    ).toBe("Profitez maintenant didn't miss it")
+    expect(htmlToPlainText('<p>Hello\u034f\u00ad\u200b world</p>')).toBe('Hello world')
   })
 
   it('normalizes Re/Fwd subject prefixes and validates safe external URLs', () => {

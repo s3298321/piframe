@@ -994,6 +994,8 @@ describe('piframe-email workspace UI', () => {
     expect(htmlBodyBlock).toContain('contain: layout paint')
     expect(htmlBodyBlock).toContain('isolation: isolate')
     expect(htmlBodyBlock).toContain('overflow-x: auto')
+    expect(htmlBodyBlock).toContain('color-scheme: light')
+    expect(htmlBodyBlock).toContain('background: rgb(255 255 255)')
   })
 
   it('clears stale Inbox selection and Archive button when archiving the open Inbox thread', async () => {
