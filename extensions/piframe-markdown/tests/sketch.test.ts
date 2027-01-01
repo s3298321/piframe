@@ -135,7 +135,7 @@ describe('relative .assets path resolution and sketch link detection', () => {
     expect(toRelativeAssetLink('notes/page.md', 'notes/assets/pic.png')).toBe('assets/pic.png')
   })
 
-  it('resolves relative asset links back to vault-relative paths and rejects escapes', () => {
+  it('resolves relative asset links back to project-relative paths and rejects escapes', () => {
     expect(resolveRelativeAssetPath('notes/sub/page.md', '../../.assets/id.sketch.svg')).toBe(
       '.assets/id.sketch.svg'
     )
@@ -146,19 +146,19 @@ describe('relative .assets path resolution and sketch link detection', () => {
   })
 
   it('builds encoded piframe-asset:// URLs', () => {
-    expect(piframeAssetUrl('.assets/my file.png')).toBe('piframe-asset://vault/.assets/my%20file.png')
+    expect(piframeAssetUrl('.assets/my file.png')).toBe('piframe-asset://project/.assets/my%20file.png')
   })
 
   it('ships a valid editable inline sketch in the sample architecture-notes.md dev fixture', () => {
-    const fixtureVault = resolve(import.meta.dirname, '../dev-fixtures/vault')
-    const md = readFileSync(resolve(fixtureVault, 'notes/architecture-notes.md'), 'utf8')
+    const fixtureProject = resolve(import.meta.dirname, '../dev-fixtures/project')
+    const md = readFileSync(resolve(fixtureProject, 'notes/architecture-notes.md'), 'utf8')
     const refs = [...sketchReferences(md)]
     expect(refs).toEqual(['../.assets/architecture-flow.sketch.svg'])
 
     const resolved = resolveRelativeAssetPath('notes/architecture-notes.md', refs[0]!)
     expect(resolved).toBe('.assets/architecture-flow.sketch.svg')
 
-    const svg = readFileSync(resolve(fixtureVault, resolved!), 'utf8').trim()
+    const svg = readFileSync(resolve(fixtureProject, resolved!), 'utf8').trim()
     const model = decodeSketch(svg)
     expect(model.width).toBe(640)
     expect(model.height).toBe(240)

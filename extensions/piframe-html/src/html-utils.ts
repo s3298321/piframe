@@ -33,11 +33,11 @@ const WEB_ASSET_EXTENSIONS = new Set([
   '.webm'
 ])
 
-function normalizeVaultRelPath(relPath: string): string {
+function normalizeProjectRelPath(relPath: string): string {
   return relPath.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
 }
 
-/** Extract the file basename from a vault-relative POSIX (or Windows) path. */
+/** Extract the file basename from a project-relative POSIX (or Windows) path. */
 export function getFileBasename(relPath: string): string {
   const normalized = relPath.replaceAll('\\', '/')
   const idx = normalized.lastIndexOf('/')
@@ -76,7 +76,7 @@ export function buildCacheBustedAssetUrl(baseAssetUrl: string, revision: number)
 }
 
 /**
- * Determine whether a vault-level change event refers to a sibling web asset
+ * Determine whether a project-level change event refers to a sibling web asset
  * that could affect the currently open HTML document's rendered output.
  */
 export function isRelevantSiblingAssetChange(
@@ -84,8 +84,8 @@ export function isRelevantSiblingAssetChange(
   changedRelPath: string | undefined
 ): boolean {
   if (!changedRelPath) return false
-  const normalizedOpen = normalizeVaultRelPath(openHtmlRelPath)
-  const normalizedChanged = normalizeVaultRelPath(changedRelPath)
+  const normalizedOpen = normalizeProjectRelPath(openHtmlRelPath)
+  const normalizedChanged = normalizeProjectRelPath(changedRelPath)
   if (!normalizedChanged || normalizedChanged === normalizedOpen) {
     return false
   }

@@ -1,6 +1,6 @@
 {
   "name": "piframe-ask-questions",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Structured interactive questions tool and inline chat card extension for Pi and piframe",
   "type": "module",
   "license": "MIT",
@@ -27,7 +27,7 @@
     ]
   },
   "piframe": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "topics": [
       "Coding",
       "Analysis",

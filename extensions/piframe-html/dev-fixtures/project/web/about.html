@@ -3,17 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Isolation Details — Vault HTML Sandbox Demo</title>
+    <title>Isolation Details — Project HTML Sandbox Demo</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <main class="page">
       <header class="hero">
         <p class="eyebrow">Local Navigation</p>
-        <h1>How Vault Isolation Works</h1>
+        <h1>How Project Isolation Works</h1>
         <p class="subtitle">
           This second page shares <code>./styles.css</code> and demonstrates relative navigation
-          between local HTML files inside the vault.
+          between local HTML files inside the project.
         </p>
         <nav class="nav" aria-label="Demo pages">
           <a class="nav-link" href="./index.html">← Back to Overview</a>
@@ -24,9 +24,9 @@
       <section class="detail-card">
         <h2>Security Boundaries</h2>
         <ul>
-          <li>Relative CSS, JS, ES modules, images, fonts, and local <code>fetch()</code> load from the current vault.</li>
+          <li>Relative CSS, JS, ES modules, images, fonts, and local <code>fetch()</code> load from the current project.</li>
           <li>All remote web URLs (<code>http:</code>, <code>https:</code>, <code>ws:</code>, <code>wss:</code>) and <code>file:</code> paths are blocked by CSP and Electron network guards.</li>
-          <li>Internal vault configuration (<code>.pi/</code>, <code>.piframe/</code>) and protected files remain isolated.</li>
+          <li>Internal project configuration (<code>.pi/</code>, <code>.piframe/</code>) and protected files remain isolated.</li>
           <li>Edit <code>styles.css</code>, <code>app.js</code>, or <code>index.html</code> to test live reload or toggle to <strong>Code</strong> view in the header.</li>
         </ul>
       </section>

@@ -3,7 +3,7 @@
     {
       "title": "Local Stylesheets",
       "category": "allowed",
-      "description": "Relative CSS files like ./styles.css resolve inside the open vault."
+      "description": "Relative CSS files like ./styles.css resolve inside the open project."
     },
     {
       "title": "ES Modules & JSON Fetch",
@@ -21,7 +21,7 @@
       "description": "External http(s):// scripts, stylesheets, fonts, images, and APIs are blocked."
     },
     {
-      "title": "Out-of-Vault Paths",
+      "title": "Out-of-Project Paths",
       "category": "blocked",
       "description": "file:// URLs, path traversal, escaping symlinks, and .pi/.piframe config are blocked."
     },

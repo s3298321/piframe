@@ -85,7 +85,7 @@ export interface FileHandlerHeaderApi {
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly filePath: string
   readonly autoFocus?: boolean
   readonly externalChangeVersion: number

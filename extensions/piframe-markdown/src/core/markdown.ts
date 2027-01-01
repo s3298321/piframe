@@ -12,7 +12,7 @@ export const ALLOWED_TAGS = [
 
 export const ALLOWED_ATTR = ['href', 'title', 'rel', 'src', 'alt', 'class', 'style', 'align', 'tabindex']
 
-/** Allow http(s), mailto, and vault asset protocol links. */
+/** Allow http(s), mailto, and project asset protocol links. */
 export const ALLOWED_URI_REGEXP = /^(?:https?|mailto|piframe-asset):/i
 
 function inlineFormula(state: StateInline, silent: boolean): boolean {

@@ -39,7 +39,7 @@ function buildSamplePdfBuffer() {
       size: 11,
       x: 72,
       y: 604,
-      text: '- piframe-home/ (PIFRAME_HOME) with one recent vault entry'
+      text: '- piframe-home/ (PIFRAME_HOME) with one recent project entry'
     },
     {
       font: 'F1',
@@ -60,7 +60,7 @@ function buildSamplePdfBuffer() {
       size: 11,
       x: 72,
       y: 550,
-      text: '- vault/ (piframe-dev-vault) seeded from optional extensions/<ext>/dev-fixtures/'
+      text: '- project/ (piframe-dev-project) seeded from optional extensions/<ext>/dev-fixtures/'
     },
     {
       font: 'F1',
@@ -106,7 +106,7 @@ function buildSamplePdfBuffer() {
       size: 11,
       x: 72,
       y: 600,
-      text: '4. Run npm run dev:reset whenever you need a clean baseline vault.'
+      text: '4. Run npm run dev:reset whenever you need a clean baseline project.'
     },
     {
       font: 'F1',
@@ -154,8 +154,8 @@ function buildSamplePdfBuffer() {
   return Buffer.from(chunks.join(''), 'latin1')
 }
 
-export async function seed({ vaultDir }) {
-  const docsDir = path.join(vaultDir, 'documents')
+export async function seed({ projectDir }) {
+  const docsDir = path.join(projectDir, 'documents')
   mkdirSync(docsDir, { recursive: true })
   writeFileSync(path.join(docsDir, 'sample-spec.pdf'), buildSamplePdfBuffer())
 }

@@ -45,7 +45,7 @@ export function normalizeSketchSettings(raw?: Partial<SketchSettings> | null): S
   }
 }
 
-/** Normalize a vault-relative assets folder path, defaulting to `.assets`. */
+/** Normalize a project-relative assets folder path, defaulting to `.assets`. */
 export function normalizeAssetsDir(dir: unknown): string {
   if (typeof dir !== 'string') return '.assets'
   const segments = dir
@@ -102,8 +102,8 @@ function normalizePosixSegments(relPath: string): string[] {
 }
 
 /**
- * Compute a clean standard Markdown relative link from a markdown file's vault-relative path
- * to a vault-relative asset path (e.g. `notes/sub/page.md` + `.assets/x.sketch.svg` -> `../../.assets/x.sketch.svg`).
+ * Compute a clean standard Markdown relative link from a markdown file's project-relative path
+ * to a project-relative asset path (e.g. `notes/sub/page.md` + `.assets/x.sketch.svg` -> `../../.assets/x.sketch.svg`).
  */
 export function toRelativeAssetLink(fromMdRelPath: string, assetRelPath: string): string {
   const mdSegments = normalizePosixSegments(fromMdRelPath)
@@ -122,8 +122,8 @@ export function toRelativeAssetLink(fromMdRelPath: string, assetRelPath: string)
 }
 
 /**
- * Resolve a relative Markdown image/sketch link from `fromMdRelPath` to a normalized vault-relative POSIX path.
- * Returns null for external URLs, absolute paths, NUL bytes, or paths that escape the vault root.
+ * Resolve a relative Markdown image/sketch link from `fromMdRelPath` to a normalized project-relative POSIX path.
+ * Returns null for external URLs, absolute paths, NUL bytes, or paths that escape the project root.
  */
 export function resolveRelativeAssetPath(fromMdRelPath: string, linkTarget: string): string | null {
   if (typeof linkTarget !== 'string') return null
@@ -163,10 +163,10 @@ export function resolveRelativeAssetPath(fromMdRelPath: string, linkTarget: stri
   return stack.length > 0 ? stack.join('/') : null
 }
 
-/** Build the Electron custom protocol URL for a vault-relative asset path. */
-export function piframeAssetUrl(vaultRelPath: string): string {
-  const encoded = normalizePosixSegments(vaultRelPath).map(encodeURIComponent).join('/')
-  return `piframe-asset://vault/${encoded}`
+/** Build the Electron custom protocol URL for a project-relative asset path. */
+export function piframeAssetUrl(projectRelPath: string): string {
+  const encoded = normalizePosixSegments(projectRelPath).map(encodeURIComponent).join('/')
+  return `piframe-asset://project/${encoded}`
 }
 
 /** Strict CSS color validation to prevent markup injection into generated SVG attributes. */

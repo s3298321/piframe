@@ -1,6 +1,6 @@
 {
   "name": "piframe-html",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "HTML file viewer and code editor extension for Pi and piframe",
   "type": "module",
   "license": "MIT",
@@ -28,7 +28,7 @@
     ]
   },
   "piframe": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "topics": [
       "Coding",
       "Writing"
