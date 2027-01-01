@@ -41,7 +41,7 @@ const EXPECTED_TOOL_NAMES = [
 
 const tmpDirs: string[] = []
 
-function makeTempVault(): string {
+function makeTempProject(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'piframe-email-pitools-'))
   tmpDirs.push(dir)
   return dir
@@ -94,14 +94,14 @@ describe('piframe-email Pi extension tools', () => {
   })
 
   it('email_create_draft and email_update_draft return structured { draft, account } details and notify bridge', async () => {
-    const vault = makeTempVault()
-    const store = new EmailStore(vault)
+    const project = makeTempProject()
+    const store = new EmailStore(project)
     const acc = store.createAccount({ id: 'acc_work', name: 'Work Gmail', email: 'me@example.com' })
     const notifyDraftChanged = vi.fn()
     const notifyChanged = vi.fn()
 
     ;(globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__ = {
-      vaultPath: vault,
+      projectPath: project,
       getActiveContext: () => null,
       listAccounts: () => [makeAccountView({ id: acc.id, name: acc.name, email: acc.email })],
       notifyChanged,
@@ -119,7 +119,7 @@ describe('piframe-email Pi extension tools', () => {
       },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
 
     expect(createRes.isError).toBeUndefined()
@@ -141,7 +141,7 @@ describe('piframe-email Pi extension tools', () => {
       },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
 
     expect(updateRes.isError).toBeUndefined()
@@ -153,8 +153,8 @@ describe('piframe-email Pi extension tools', () => {
   })
 
   it('email_send sends via bridge (draftId or direct fields) in piframe and errors cleanly in CLI mode', async () => {
-    const vault = makeTempVault()
-    const store = new EmailStore(vault)
+    const project = makeTempProject()
+    const store = new EmailStore(project)
     const draft = store.createDraft({
       accountId: 'acc_work',
       to: 'alice@example.com',
@@ -169,7 +169,7 @@ describe('piframe-email Pi extension tools', () => {
       { draftId: draft.id },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(cliRes.isError).toBe(true)
     expect(cliRes.content[0].text.toLowerCase()).toContain('piframe')
@@ -203,7 +203,7 @@ describe('piframe-email Pi extension tools', () => {
     const sendDirect = vi.fn(async () => directMessage)
 
     ;(globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__ = {
-      vaultPath: vault,
+      projectPath: project,
       getActiveContext: () => null,
       sendDraft,
       sendDirect
@@ -214,7 +214,7 @@ describe('piframe-email Pi extension tools', () => {
       { draftId: draft.id },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(byDraftRes.isError).toBeUndefined()
     expect(sendDraft).toHaveBeenCalledWith(draft.id)
@@ -229,7 +229,7 @@ describe('piframe-email Pi extension tools', () => {
       },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(directRes.isError).toBeUndefined()
     expect(sendDirect).toHaveBeenCalledTimes(1)
@@ -239,8 +239,8 @@ describe('piframe-email Pi extension tools', () => {
   })
 
   it('email_mark_read, email_toggle_star, email_archive, email_trash, and email_move update EmailStore and emit mutations', async () => {
-    const vault = makeTempVault()
-    const store = new EmailStore(vault)
+    const project = makeTempProject()
+    const store = new EmailStore(project)
     const { message } = store.upsertRemoteMessage('acc_work', {
       remoteId: 'rm_1',
       remoteThreadId: 'rt_1',
@@ -255,7 +255,7 @@ describe('piframe-email Pi extension tools', () => {
 
     const notifyMutation = vi.fn()
     ;(globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__ = {
-      vaultPath: vault,
+      projectPath: project,
       getActiveContext: () => null,
       notifyMutation
     }
@@ -267,7 +267,7 @@ describe('piframe-email Pi extension tools', () => {
       { messageIds: [message.id], isRead: true },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(store.getMessage(message.id)?.isRead).toBe(true)
     expect(notifyMutation).toHaveBeenLastCalledWith(
@@ -285,7 +285,7 @@ describe('piframe-email Pi extension tools', () => {
       { messageId: message.id, isStarred: true },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(store.getMessage(message.id)?.isStarred).toBe(true)
     expect(notifyMutation).toHaveBeenLastCalledWith(
@@ -301,7 +301,7 @@ describe('piframe-email Pi extension tools', () => {
       { threadId: message.threadId },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(store.getMessage(message.id)?.folder).toBe('archive')
     expect(notifyMutation).toHaveBeenLastCalledWith(
@@ -317,7 +317,7 @@ describe('piframe-email Pi extension tools', () => {
       { messageIds: [message.id] },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(store.getMessage(message.id)?.folder).toBe('trash')
     expect(notifyMutation).toHaveBeenLastCalledWith(
@@ -333,7 +333,7 @@ describe('piframe-email Pi extension tools', () => {
       { messageIds: [message.id], folder: 'inbox' },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(store.getMessage(message.id)?.folder).toBe('inbox')
     expect(notifyMutation).toHaveBeenLastCalledWith(
@@ -384,8 +384,8 @@ describe('piframe-email Pi extension tools', () => {
   })
 
   it('email_navigate validates folder, action, threadId, and draftId and dispatches @piframe/navigation payload', async () => {
-    const vault = makeTempVault()
-    const store = new EmailStore(vault)
+    const project = makeTempProject()
+    const store = new EmailStore(project)
     const { message } = store.upsertRemoteMessage('acc_work', {
       remoteId: 'rm_nav',
       remoteThreadId: 'rt_nav',
@@ -403,8 +403,8 @@ describe('piframe-email Pi extension tools', () => {
 
     const navigateWorkspace = vi.fn(async () => ({ ok: true, state: { ok: true } }))
     ;(globalThis as { __PIFRAME__?: unknown }).__PIFRAME__ = {
-      apiVersion: 1,
-      getVaultPath: () => vault,
+      apiVersion: 2,
+      getProjectPath: () => project,
       navigation: {
         listWorkspaces: () => [],
         getActiveWorkspace: () => null,
@@ -418,12 +418,12 @@ describe('piframe-email Pi extension tools', () => {
     const nav = tools.get('email_navigate')!
 
     const badFolder = await nav.execute('tc_bad1', { folder: 'spam' }, undefined, undefined, {
-      cwd: vault
+      cwd: project
     })
     expect(badFolder.isError).toBe(true)
 
     const badAction = await nav.execute('tc_bad2', { action: 'nuke' }, undefined, undefined, {
-      cwd: vault
+      cwd: project
     })
     expect(badAction.isError).toBe(true)
 
@@ -432,7 +432,7 @@ describe('piframe-email Pi extension tools', () => {
       { threadId: 'thr_missing' },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(missingThread.isError).toBe(true)
 
@@ -441,7 +441,7 @@ describe('piframe-email Pi extension tools', () => {
       { draftId: 'drf_missing' },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(missingDraft.isError).toBe(true)
 
@@ -452,7 +452,7 @@ describe('piframe-email Pi extension tools', () => {
       { folder: 'inbox', threadId: message.threadId, action: 'open_thread' },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(okThread.isError).toBeUndefined()
     expect(navigateWorkspace).toHaveBeenLastCalledWith(
@@ -470,7 +470,7 @@ describe('piframe-email Pi extension tools', () => {
     )
 
     const okDraft = await nav.execute('tc_ok2', { draftId: draft.id }, undefined, undefined, {
-      cwd: vault
+      cwd: project
     })
     expect(okDraft.isError).toBeUndefined()
     expect(navigateWorkspace).toHaveBeenLastCalledWith(
@@ -488,7 +488,7 @@ describe('piframe-email Pi extension tools', () => {
   })
 
   it('email_search_remote delegates to bridge inside piframe and returns isError in CLI mode', async () => {
-    const vault = makeTempVault()
+    const project = makeTempProject()
     const tools = collectTools()
     const searchRemoteTool = tools.get('email_search_remote')!
 
@@ -497,7 +497,7 @@ describe('piframe-email Pi extension tools', () => {
       { query: 'invoice' },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(cliRes.isError).toBe(true)
 
@@ -521,7 +521,7 @@ describe('piframe-email Pi extension tools', () => {
     ]
     const searchRemote = vi.fn(async () => hits)
     ;(globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__ = {
-      vaultPath: vault,
+      projectPath: project,
       getActiveContext: () => null,
       searchRemote
     }
@@ -531,7 +531,7 @@ describe('piframe-email Pi extension tools', () => {
       { query: 'invoice', limit: 10 },
       undefined,
       undefined,
-      { cwd: vault }
+      { cwd: project }
     )
     expect(hostRes.isError).toBeUndefined()
     expect(searchRemote).toHaveBeenCalledWith({ query: 'invoice', limit: 10 })

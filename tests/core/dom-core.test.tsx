@@ -15,12 +15,12 @@ import {
 describe('DOM core utilities (DOMPurify, Shiki, MathML quoting, Themes)', () => {
   it('sanitizes dangerous URIs and preserves strikethrough + piframe-asset in renderMarkdown under jsdom', () => {
     const html = renderMarkdown(
-      '[click](javascript:alert(1)) [local](file:///etc/passwd) ~~strike~~ ![ok](piframe-asset://vault/a.png)'
+      '[click](javascript:alert(1)) [local](file:///etc/passwd) ~~strike~~ ![ok](piframe-asset://project/a.png)'
     )
     expect(html).not.toContain('href="javascript:')
     expect(html).not.toContain('href="file:')
     expect(html).toContain('<s>strike</s>')
-    expect(html).toContain('<img src="piframe-asset://vault/a.png" alt="ok">')
+    expect(html).toContain('<img src="piframe-asset://project/a.png" alt="ok">')
   })
 
   it('highlights fenced code blocks via Shiki dual themes', async () => {
@@ -91,7 +91,7 @@ describe('DOM core utilities (DOMPurify, Shiki, MathML quoting, Themes)', () => 
       act(() => {
         root.render(
           <TitleBar
-            vault={{ path: '/tmp/vault', name: 'vault', lastOpenedAt: 0 }}
+            project={{ path: '/tmp/project', name: 'project', lastOpenedAt: 0 }}
             activeTitle="Doc.md"
             chatOpen={true}
             onToggleChat={() => undefined}

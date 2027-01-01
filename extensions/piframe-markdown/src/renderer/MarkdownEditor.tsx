@@ -566,11 +566,11 @@ function livePreview(filePath: string) {
           if (match) {
             const alt = match[1] ?? ''
             const rawTarget = match[2] ?? ''
-            const resolvedVaultPath = resolveRelativeAssetPath(filePath, rawTarget)
-            if (resolvedVaultPath) {
+            const resolvedProjectPath = resolveRelativeAssetPath(filePath, rawTarget)
+            if (resolvedProjectPath) {
               decorations.push(
                 Decoration.replace({
-                  widget: new ImagePreviewWidget(piframeAssetUrl(resolvedVaultPath), alt)
+                  widget: new ImagePreviewWidget(piframeAssetUrl(resolvedProjectPath), alt)
                 }).range(from, to)
               )
               excludedForMath.push({ from, to })
@@ -858,10 +858,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             const bytes = new Uint8Array(await file.arrayBuffer())
             const ext = inferImageExtension(file)
             const assetsDir = normalizeAssetsDir(callbacks.current.assetsDir)
-            const vaultRelAsset = `${assetsDir}/${crypto.randomUUID()}.${ext}`
-            await callbacks.current.files.writeBytes(vaultRelAsset, bytes, null)
+            const projectRelAsset = `${assetsDir}/${crypto.randomUUID()}.${ext}`
+            await callbacks.current.files.writeBytes(projectRelAsset, bytes, null)
             if (!alive) return
-            const relLink = toRelativeAssetLink(callbacks.current.filePath, vaultRelAsset)
+            const relLink = toRelativeAssetLink(callbacks.current.filePath, projectRelAsset)
             const alt = file.name.replace(/[\[\]\\\r\n]/g, '') || 'Image'
             const text = `![${alt}](${relLink})`
             editor.dispatch({

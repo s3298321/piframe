@@ -1,7 +1,7 @@
 /**
  * Local-first, lazy, atomic, path-validated EmailStore for `piframe-email`.
  *
- * All data lives strictly under `<vault>/.piframe/extension-data/piframe-email/`:
+ * All data lives strictly under `<project>/.piframe/extension-data/piframe-email/`:
  * - `.gitignore` (`*\n`, written lazily on first mutation)
  * - `accounts.json`
  * - `messages-index.json`
@@ -275,8 +275,8 @@ export function atomicWriteFile(
   return targetReal
 }
 
-export function ensureDataDir(vaultPath: string, rootDir: string): void {
-  assertInsideRoot(vaultPath, rootDir, false)
+export function ensureDataDir(projectPath: string, rootDir: string): void {
+  assertInsideRoot(projectPath, rootDir, false)
   fs.mkdirSync(rootDir, { recursive: true })
   const gitignorePath = path.join(rootDir, GITIGNORE_FILE_NAME)
   assertInsideRoot(rootDir, gitignorePath, false)
@@ -518,16 +518,16 @@ function matchesFolderFilter(msg: EmailMessageSummary, folder?: EmailViewFilter)
 }
 
 export class EmailStore {
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly rootDir: string
 
-  constructor(vaultPath: string) {
-    if (!vaultPath || typeof vaultPath !== 'string') {
-      throw new EmailPathError('Vault path must be a non-empty string')
+  constructor(projectPath: string) {
+    if (!projectPath || typeof projectPath !== 'string') {
+      throw new EmailPathError('Project path must be a non-empty string')
     }
-    this.vaultPath = vaultPath
-    const candidate = path.join(vaultPath, EMAIL_DATA_REL)
-    assertInsideRoot(vaultPath, candidate, false)
+    this.projectPath = projectPath
+    const candidate = path.join(projectPath, EMAIL_DATA_REL)
+    assertInsideRoot(projectPath, candidate, false)
     this.rootDir = candidate
   }
 
@@ -576,7 +576,7 @@ export class EmailStore {
   }
 
   private writeJsonFile(filePath: string, data: unknown): void {
-    ensureDataDir(this.vaultPath, this.rootDir)
+    ensureDataDir(this.projectPath, this.rootDir)
     atomicWriteFile(this.rootDir, filePath, `${JSON.stringify(data, null, 2)}\n`)
   }
 

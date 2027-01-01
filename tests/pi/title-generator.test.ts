@@ -12,7 +12,7 @@ import {
   sanitizeGeneratedTitle,
   type TitleGenerationRuntime
 } from '../../src/main/pi'
-import { VaultManager } from '../../src/main/vault'
+import { ProjectManager } from '../../src/main/project'
 import type { PiStreamEvent, ThreadTitleGenerationSettings } from '../../src/shared/types'
 
 function makeModel(overrides: Partial<Model<Api>> = {}): Model<Api> {
@@ -188,22 +188,22 @@ describe('title-generator unit tests', () => {
 describe('PiSdkService automatic thread title generation lifecycle', () => {
   let tempDir: string
   let userDataDir: string
-  let vaultDir: string
+  let projectDir: string
   let piAgentDir: string
-  let vm: VaultManager
+  let vm: ProjectManager
   let authManager: PiAuthManager
   let extManager: PiframeExtensionManager
 
   beforeEach(() => {
     tempDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-title-svc-')))
     userDataDir = path.join(tempDir, 'user-data')
-    vaultDir = path.join(tempDir, 'vault')
+    projectDir = path.join(tempDir, 'project')
     piAgentDir = path.join(tempDir, 'pi-agent')
     mkdirSync(userDataDir, { recursive: true })
-    mkdirSync(vaultDir, { recursive: true })
+    mkdirSync(projectDir, { recursive: true })
     mkdirSync(piAgentDir, { recursive: true })
-    vm = new VaultManager({ piframeHomeDir: userDataDir })
-    vm.open(vaultDir)
+    vm = new ProjectManager({ piframeHomeDir: userDataDir })
+    vm.open(projectDir)
     authManager = new PiAuthManager({ agentDir: piAgentDir })
     extManager = new PiframeExtensionManager()
   })
@@ -389,8 +389,8 @@ describe('PiSdkService automatic thread title generation lifecycle', () => {
 
   it('does not generate titles when disabled by default, and never overwrites a manual rename', async () => {
     // A denied folder cannot turn title generation on or redirect the provider.
-    vm.setProjectTrusted(vaultDir, true)
-    vm.updateSettings({ threadTitleGeneration: enabledConfig }, 'vault')
+    vm.setProjectTrusted(projectDir, true)
+    vm.updateSettings({ threadTitleGeneration: enabledConfig }, 'project')
     const generateTitle = vi.fn<() => Promise<string | null>>(async () => 'Should Not Apply')
     const service = new PiSdkService(vm, {
       authManager,
@@ -400,7 +400,7 @@ describe('PiSdkService automatic thread title generation lifecycle', () => {
     })
 
     try {
-      await service.setVaultTrust('denied')
+      await service.setProjectTrust('denied')
       const s1 = await service.createSession()
       const { managed: m1, emitAgentEvent: emit1 } = accessManaged(service, s1.id)
       m1.session.prompt = vi.fn(async () => {

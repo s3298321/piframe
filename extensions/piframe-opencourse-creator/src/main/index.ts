@@ -20,7 +20,7 @@ import { logCreatorActivity } from '../shared/activity-log'
 import { CreatorService } from './creator-service'
 
 export interface OpenCourseCreatorHostBridge {
-  vaultPath: string
+  projectPath: string
   getActiveView?: () => ActiveCreatorView
   runAuthoringTool: (
     toolName: string,
@@ -61,15 +61,15 @@ function normalizeBytes(input: unknown): Uint8Array {
 }
 
 export function activate(ctx: PiframeMainContext): () => Promise<void> {
-  const vaultPath = ctx.vaultPath
-  if (!vaultPath) {
+  const projectPath = ctx.projectPath
+  if (!projectPath) {
     ctx.registerRpc('courses.list', () => [])
     return async () => {}
   }
 
   const specDir = path.join(ctx.extensionDir, 'resources', 'spec')
 
-  const service = new CreatorService(vaultPath, specDir, {
+  const service = new CreatorService(projectPath, specDir, {
     onCoursesChanged: () => ctx.emit(EVENT_COURSES_CHANGED),
     onDraftChanged: (courseId, course, nodeRefMap) =>
       ctx.emit(EVENT_DRAFT_CHANGED, { courseId, course, ...(nodeRefMap ? { nodeRefMap } : {}) }),
@@ -79,7 +79,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
 
   const bridge: OpenCourseCreatorHostBridge = {
-    vaultPath,
+    projectPath,
     getActiveView: () => service.getActiveView(),
     runAuthoringTool: (toolName, rawArgs, signal) =>
       service.runAuthoringTool(toolName, rawArgs, signal)
@@ -118,7 +118,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
         ? (p.initial as Partial<CourseManifest>)
         : undefined
     )
-    logCreatorActivity(vaultPath, {
+    logCreatorActivity(projectPath, {
       actor: 'user',
       action: 'course_created',
       entityType: 'course',
@@ -137,7 +137,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const courseId = requireString(p, 'courseId')
     const title = courseTitle(courseId)
     await service.deleteCourse(courseId)
-    logCreatorActivity(vaultPath, {
+    logCreatorActivity(projectPath, {
       actor: 'user',
       action: 'course_deleted',
       entityType: 'course',
@@ -156,7 +156,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
       typeof p.destinationPath === 'string' ? p.destinationPath : undefined
     )
     if (res.saved || res.bytes) {
-      logCreatorActivity(vaultPath, {
+      logCreatorActivity(projectPath, {
         actor: 'user',
         action: 'course_exported',
         entityType: 'course',
@@ -207,7 +207,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     if (res.status === 'ok') {
       const overview = service.getCourseOverview(courseId)
       const title = overview?.title ?? courseTitle(courseId)
-      logCreatorActivity(vaultPath, {
+      logCreatorActivity(projectPath, {
         actor: 'user',
         action: 'course_saved',
         entityType: 'course',
@@ -228,7 +228,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const courseId = requireString(p, 'courseId')
     const title = courseTitle(courseId)
     const res = service.discardDraft(courseId)
-    logCreatorActivity(vaultPath, {
+    logCreatorActivity(projectPath, {
       actor: 'user',
       action: 'draft_discarded',
       entityType: 'course',
@@ -247,7 +247,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const kind = requireString(p, 'kind') as AttachmentKind
     const res = await service.uploadAttachmentWithDialog(courseId, kind, Boolean(p.folder))
     if (res) {
-      logCreatorActivity(vaultPath, {
+      logCreatorActivity(projectPath, {
         actor: 'user',
         action: 'asset_uploaded',
         entityType: 'asset',
@@ -272,7 +272,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
       }
     })
     const res = await service.uploadAttachmentBytes(courseId, kind, files)
-    logCreatorActivity(vaultPath, {
+    logCreatorActivity(projectPath, {
       actor: 'user',
       action: 'asset_uploaded',
       entityType: 'asset',

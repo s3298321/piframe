@@ -186,10 +186,10 @@ function createMockWorkspaceContext(options: {
     kind: 'workspace',
     extensionId: EXTENSION_ID,
     workspaceId: 'email',
-    vaultPath: '/tmp/test-vault',
+    projectPath: '/tmp/test-project',
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     textScale: 1,
-    vault: {
+    project: {
       getTree: async () => [],
       watch: () => () => {}
     },
@@ -1003,5 +1003,45 @@ describe('piframe-email workspace UI', () => {
     ).find((b) => b.textContent?.trim() === 'Archive')
     expect(staleArchiveBtn).toBeUndefined()
     expect(container.textContent).toContain('Select a conversation')
+  })
+
+  it('aligns and spaces the sync status dot inside Button .pf-btn-label without clipping', async () => {
+    const errorStatus: EmailSyncStatusSnapshot = {
+      state: 'error',
+      enabled: true,
+      lastSyncedAt: '2026-12-30T17:05:00.000Z',
+      lastError: 'Connection failed',
+      pendingOutboxCount: 0,
+      accounts: {}
+    }
+
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'email.getSnapshot') {
+          return makeSnapshot({ syncStatus: errorStatus })
+        }
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    const syncBtn = container.querySelector('.mail-sync-trigger') as HTMLButtonElement | null
+    expect(syncBtn).not.toBeNull()
+    const labelWrap = syncBtn?.querySelector('.pf-btn-label')
+    expect(labelWrap).not.toBeNull()
+    expect(labelWrap?.querySelector('.pf-status-dot.pf-status-dot--err')).not.toBeNull()
+
+    const cssPath = path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles.css')
+    const css = fs.readFileSync(cssPath, 'utf8')
+    const labelBlock = /\.mail-sync-trigger\s+\.pf-btn-label\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(labelBlock).toContain('display: inline-flex')
+    expect(labelBlock).toContain('align-items: center')
+    expect(labelBlock).toMatch(/gap:\s*\d+px/)
+    expect(labelBlock).toContain('overflow: visible')
   })
 })

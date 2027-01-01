@@ -1,6 +1,6 @@
 {
   "name": "piframe-opencourse",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "Local-only, file-backed OpenCourse workspace for Pi and piframe. Courses, PDFs, FSRS flashcards, Python notebooks, exercises, and projects",
   "type": "module",
   "license": "MIT",
@@ -29,7 +29,7 @@
     ]
   },
   "piframe": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "topics": [
       "Study",
       "Science",
@@ -92,7 +92,7 @@
     "@piframe/activity-log": "file:../../packages/piframe-activity-log",
     "@piframe/navigation": "file:../../packages/piframe-navigation",
     "@piframe/ui": "file:../../packages/piframe-ui",
-    "@types/node": "^22.20.0",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.4.0",

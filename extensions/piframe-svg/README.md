@@ -20,7 +20,7 @@ npm install
 npm run build
 ```
 
-Then install into Pi / piframe globally or per-vault:
+Then install into Pi / piframe globally or per-project:
 
 - **In piframe:** Open **Settings → Extensions** and install the local path to this directory.
 - **Via Pi CLI:**

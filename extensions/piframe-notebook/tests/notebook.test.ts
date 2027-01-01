@@ -162,7 +162,7 @@ describe('vanilla pi extension entry (index.ts)', () => {
     expect(pkg.dependencies).toBeUndefined()
     expect(pkg.pi).toEqual({ extensions: ['./index.ts'] })
     expect(pkg.piframe).toEqual({
-      apiVersion: 1,
+      apiVersion: 2,
       topics: ['Science', 'Analysis', 'Research', 'Coding', 'Study'],
       main: './dist/piframe/main.mjs',
       fileHandlers: [

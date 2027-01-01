@@ -95,7 +95,7 @@ export interface FileHandlerHeaderApi {
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
-  readonly vaultPath: string
+  readonly projectPath: string
   readonly filePath: string
   readonly externalChangeVersion: number
   readonly theme: ThemeState
@@ -127,7 +127,7 @@ export interface ExtensionBackendSettingsApi {
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
-  vaultPath: string | null
+  projectPath: string | null
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
   settings?: ExtensionBackendSettingsApi
@@ -207,7 +207,7 @@ export type PythonEnvStatus = 'ready' | 'missing' | 'invalid'
 export interface PythonEnvironment {
   /** Absolute path to the Python interpreter executable (symlinks preserved for venvs). */
   pythonPath: string
-  /** Friendly display name (e.g. ".venv (Vault)", "conda: ml", "Homebrew Python"). */
+  /** Friendly display name (e.g. ".venv (Project)", "conda: ml", "Homebrew Python"). */
   name: string
   /** Detected Python version string (e.g. "3.11.6"), or "" if unavailable. */
   pythonVersion: string
@@ -227,14 +227,14 @@ export interface PythonEnvironment {
 
 export interface NotebookEnvDiscoveryResult {
   environments: PythonEnvironment[]
-  vaultDefaultPath: string | null
+  projectDefaultPath: string | null
 }
 
 export interface NotebookEnvSelection {
   pythonPath: string | null
-  source: 'notebook' | 'vault' | 'none'
+  source: 'notebook' | 'project' | 'none'
   environment: PythonEnvironment | null
-  vaultDefaultPath: string | null
+  projectDefaultPath: string | null
 }
 
 export type NotebookKernelState = 'stopped' | 'starting' | 'idle' | 'busy' | 'error'

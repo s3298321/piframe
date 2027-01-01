@@ -13,7 +13,7 @@ import {
   type PiframeTitleBarWindowScope
 } from '../../shared/types'
 
-export const SUPPORTED_PIFRAME_API_VERSION = 1
+export const SUPPORTED_PIFRAME_API_VERSION = 2
 
 const RESERVED_SETTINGS_TAB_IDS = new Set<string>(BUILTIN_SETTINGS_TAB_IDS)
 
@@ -191,7 +191,9 @@ export function parsePiframeManifestObject(
 
   const apiVersion = raw.apiVersion === undefined ? 1 : Number(raw.apiVersion)
   if (!Number.isInteger(apiVersion) || apiVersion !== SUPPORTED_PIFRAME_API_VERSION) {
-    throw new Error(`Unsupported piframe apiVersion: ${String(raw.apiVersion)}`)
+    throw new Error(
+      `Unsupported piframe apiVersion: ${String(raw.apiVersion)}. Supported API version is ${SUPPORTED_PIFRAME_API_VERSION}; update the extension manifest to apiVersion ${SUPPORTED_PIFRAME_API_VERSION}.`
+    )
   }
 
   const description =

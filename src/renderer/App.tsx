@@ -12,15 +12,15 @@ import type {
   PiframeWorkspaceContribution,
   ThemeId,
   ThemeState,
-  VaultFileLayerStatus,
-  VaultInfo,
-  VaultSettings,
-  VaultState,
-  VaultTreeNode,
+  ProjectFileLayerStatus,
+  ProjectInfo,
+  ProjectSettings,
+  ProjectState,
+  ProjectTreeNode,
   WindowContextInfo
 } from '@shared/types'
 import { Banner } from '@piframe/ui/react'
-import { applyThemeVariables, findVaultFileNode } from '../core'
+import { applyThemeVariables, findProjectFileNode } from '../core'
 import ActionButton, { Icon } from './components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from './components/ConfirmDialog'
 import LeftRibbon, { getRibbonWorkspaceKey } from './components/LeftRibbon'
@@ -28,7 +28,7 @@ import OpenWithDialog from './components/OpenWithDialog'
 import OnboardingScreen from './components/OnboardingScreen'
 import PiframeLogo from './components/PiframeLogo'
 import TitleBar, { filterTitleBarItemsForWindow } from './components/TitleBar'
-import VaultTrustDialog from './components/VaultTrustDialog'
+import ProjectTrustDialog from './components/ProjectTrustDialog'
 import {
   createExtensionFilesApi,
   createExtensionRpcApi,
@@ -65,7 +65,7 @@ function isLockedLayerError(err: unknown): boolean {
   return err instanceof Error && err.message.includes(FILE_LAYER_LOCKED_MARKER)
 }
 
-function findNode(nodes: VaultTreeNode[], relPath: string): VaultTreeNode | null {
+function findNode(nodes: ProjectTreeNode[], relPath: string): ProjectTreeNode | null {
   for (const node of nodes) {
     if (node.path === relPath) return node
     if (node.kind === 'folder' && node.children) {
@@ -92,8 +92,8 @@ function ancestorFolders(relPath: string): string[] {
   return out
 }
 
-function vaultNameFromPath(vaultPath: string): string {
-  const trimmed = vaultPath.replace(/[\\/]+$/, '')
+function projectNameFromPath(projectPath: string): string {
+  const trimmed = projectPath.replace(/[\\/]+$/, '')
   const idx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
   return idx >= 0 ? trimmed.slice(idx + 1) : trimmed
 }
@@ -223,11 +223,11 @@ function deletePathList(paths: string[], deletedRelPath: string): string[] {
 }
 
 export function App(): JSX.Element {
-  const [vaultState, setVaultState] = useState<VaultState | null>(null)
+  const [projectState, setProjectState] = useState<ProjectState | null>(null)
   const [initialExtensions, setInitialExtensions] = useState<
     PiframeExtensionDescriptor[] | undefined
   >(undefined)
-  const [recentVaults, setRecentVaults] = useState<VaultInfo[]>([])
+  const [recentProjects, setRecentProjects] = useState<ProjectInfo[]>([])
   const [themeState, setThemeState] = useState<ThemeState>({
     theme: 'bond',
     effectiveAppearance: 'dark',
@@ -242,14 +242,14 @@ export function App(): JSX.Element {
   const [onboardingDismissed, setOnboardingDismissed] = useState(false)
   const [booting, setBooting] = useState(true)
   const [bootError, setBootError] = useState<string | null>(null)
-  const [openingVault, setOpeningVault] = useState<{ path: string; name: string } | null>(null)
+  const [openingProject, setOpeningProject] = useState<{ path: string; name: string } | null>(null)
   const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({
     open: false,
     tab: 'providers'
   })
-  const vaultStateRef = useRef<VaultState | null>(vaultState)
-  vaultStateRef.current = vaultState
-  const openingVaultRef = useRef(false)
+  const projectStateRef = useRef<ProjectState | null>(projectState)
+  projectStateRef.current = projectState
+  const openingProjectRef = useRef(false)
   const windowReadySignaledRef = useRef(false)
 
   useEffect(() => {
@@ -268,13 +268,13 @@ export function App(): JSX.Element {
       try {
         const [theme, state, recent, ctx, scopedSettings] = await Promise.all([
           window.piframe.app.getTheme(),
-          window.piframe.vault.getState(),
-          window.piframe.vault.getRecent(),
+          window.piframe.project.getState(),
+          window.piframe.project.getRecent(),
           typeof window.piframe.app.getWindowContext === 'function'
             ? window.piframe.app.getWindowContext().catch(() => null)
             : Promise.resolve(null),
-          typeof window.piframe.vault.getScopedSettings === 'function'
-            ? window.piframe.vault.getScopedSettings().catch(() => null)
+          typeof window.piframe.project.getScopedSettings === 'function'
+            ? window.piframe.project.getScopedSettings().catch(() => null)
             : Promise.resolve(null)
         ])
         const exts = state
@@ -288,8 +288,8 @@ export function App(): JSX.Element {
         setThemeState(theme)
         applyDocumentTheme(theme)
         setInitialExtensions(exts)
-        setVaultState(state)
-        setRecentVaults(recent)
+        setProjectState(state)
+        setRecentProjects(recent)
       } catch (err) {
         if (!cancelled) setBootError((err as Error).message)
       } finally {
@@ -336,93 +336,93 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if ((event.metaKey || event.ctrlKey) && event.key === ',' && vaultState !== null) {
+      if ((event.metaKey || event.ctrlKey) && event.key === ',' && projectState !== null) {
         event.preventDefault()
         setSettingsModal((current) => ({ open: !current.open, tab: current.tab }))
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [vaultState])
+  }, [projectState])
 
-  const openVault = useCallback(
+  const openProject = useCallback(
     async (
-      vaultPath: string,
+      projectPath: string,
       options?: { skipWelcomeLoader?: boolean; rethrow?: boolean }
     ): Promise<void> => {
-      if (openingVaultRef.current) return
-      openingVaultRef.current = true
+      if (openingProjectRef.current) return
+      openingProjectRef.current = true
       setBootError(null)
-      const openingFromWelcome = vaultStateRef.current === null
+      const openingFromWelcome = projectStateRef.current === null
       const showWelcomeLoader = openingFromWelcome && !options?.skipWelcomeLoader
       if (showWelcomeLoader) {
-        setOpeningVault({ path: vaultPath, name: vaultNameFromPath(vaultPath) })
+        setOpeningProject({ path: projectPath, name: projectNameFromPath(projectPath) })
       }
       try {
         if (showWelcomeLoader) {
           await waitForNextPaint()
         }
-        const opened = await window.piframe.vault.open(vaultPath)
+        const opened = await window.piframe.project.open(projectPath)
         const [recent, exts] = await Promise.all([
-          window.piframe.vault.getRecent().catch(() => null),
+          window.piframe.project.getRecent().catch(() => null),
           window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
         ])
         setInitialExtensions(exts)
         if (recent !== null) {
-          setRecentVaults(recent)
+          setRecentProjects(recent)
         }
         setWindowContext((current) => ({
           ...current,
           initialWorkspaceId: null,
           isSecondaryWindow: false
         }))
-        setVaultState(opened)
-        setOpeningVault(null)
+        setProjectState(opened)
+        setOpeningProject(null)
       } catch (err) {
-        setOpeningVault(null)
+        setOpeningProject(null)
         if (options?.rethrow) {
           throw err
         }
         setBootError((err as Error).message)
       } finally {
-        openingVaultRef.current = false
+        openingProjectRef.current = false
       }
     },
     []
   )
 
-  const pickVault = useCallback(async (): Promise<void> => {
-    if (openingVaultRef.current) return
-    const picked = await window.piframe.vault.pickFolder()
-    if (picked) await openVault(picked)
-  }, [openVault])
+  const pickProject = useCallback(async (): Promise<void> => {
+    if (openingProjectRef.current) return
+    const picked = await window.piframe.project.pickFolder()
+    if (picked) await openProject(picked)
+  }, [openProject])
 
   const handleOnboardingSkip = useCallback(async (): Promise<void> => {
     setOnboardingDismissed(true)
     setOnboardingCompleted(true)
-    await window.piframe.vault
+    await window.piframe.project
       .updateSettings({ onboardingCompleted: true }, 'global')
       .catch(() => undefined)
     void window.piframe.app.resizeWelcomeWindow?.().catch(() => undefined)
   }, [])
 
-  const handleOnboardingOpenVaultPath = useCallback(
-    async (vaultPath: string): Promise<void> => {
-      if (openingVaultRef.current) return
-      await window.piframe.vault
+  const handleOnboardingOpenProjectPath = useCallback(
+    async (projectPath: string): Promise<void> => {
+      if (openingProjectRef.current) return
+      await window.piframe.project
         .updateSettings({ onboardingCompleted: true }, 'global')
         .catch(() => undefined)
-      await openVault(vaultPath, { skipWelcomeLoader: true, rethrow: true })
+      await openProject(projectPath, { skipWelcomeLoader: true, rethrow: true })
       setOnboardingCompleted(true)
       setOnboardingDismissed(true)
     },
-    [openVault]
+    [openProject]
   )
 
-  const removeRecentVault = useCallback(async (vaultPath: string): Promise<void> => {
+  const removeRecentProject = useCallback(async (projectPath: string): Promise<void> => {
     try {
-      const updated = await window.piframe.vault.removeRecent(vaultPath)
-      setRecentVaults(updated)
+      const updated = await window.piframe.project.removeRecent(projectPath)
+      setRecentProjects(updated)
     } catch {
       // Non-fatal.
     }
@@ -431,8 +431,8 @@ export function App(): JSX.Element {
   const handleThemeChange = useCallback(
     async (theme: ThemeId, scope?: PiframeSettingsScope): Promise<void> => {
       // The update IPC already applies the effective theme to every window.
-      const { theme: effectiveTheme } = await window.piframe.vault.updateSettings({ theme }, scope)
-      setVaultState((current) =>
+      const { theme: effectiveTheme } = await window.piframe.project.updateSettings({ theme }, scope)
+      setProjectState((current) =>
         current
           ? { ...current, settings: { ...current.settings, theme: effectiveTheme } }
           : current
@@ -445,26 +445,26 @@ export function App(): JSX.Element {
     return <WelcomeLoader label="Loading workspace…" />
   }
 
-  if (!vaultState && openingVault) {
+  if (!projectState && openingProject) {
     return (
       <WelcomeLoader
-        label={openingVault.name ? `Opening ${openingVault.name}…` : 'Opening vault…'}
+        label={openingProject.name ? `Opening ${openingProject.name}…` : 'Opening project…'}
       />
     )
   }
 
-  if (!vaultState) {
+  if (!projectState) {
     const showOnboarding =
       !onboardingDismissed &&
       (Boolean(windowContext.forceOnboarding) ||
-        (!onboardingCompleted && recentVaults.length === 0))
+        (!onboardingCompleted && recentProjects.length === 0))
 
     if (showOnboarding) {
       return (
         <>
           <OnboardingScreen
             onSkip={handleOnboardingSkip}
-            onOpenVaultPath={handleOnboardingOpenVaultPath}
+            onOpenProjectPath={handleOnboardingOpenProjectPath}
             bootError={bootError}
           />
           <EditorContextMenu />
@@ -494,20 +494,20 @@ export function App(): JSX.Element {
             <ActionButton
               icon="folderOpen"
               className="welcome-primary"
-              onClick={() => void pickVault()}
+              onClick={() => void pickProject()}
             >
-              Open Vault
+              Open Project
             </ActionButton>
-            {recentVaults.length > 0 && (
+            {recentProjects.length > 0 && (
               <div className="welcome-recent">
-                <h2>Recent vaults</h2>
+                <h2>Recent projects</h2>
                 <div className="welcome-recent-list">
-                  {recentVaults.map((entry) => (
+                  {recentProjects.map((entry) => (
                     <div key={entry.path} className="welcome-recent-item">
                       <button
                         type="button"
                         className="welcome-recent-row"
-                        onClick={() => void openVault(entry.path)}
+                        onClick={() => void openProject(entry.path)}
                       >
                         <strong>{entry.name}</strong>
                         <span>{entry.path}</span>
@@ -515,9 +515,9 @@ export function App(): JSX.Element {
                       <button
                         type="button"
                         className="welcome-recent-remove"
-                        aria-label={`Remove ${entry.name} from recent vaults`}
-                        title="Remove from recent vaults"
-                        onClick={() => void removeRecentVault(entry.path)}
+                        aria-label={`Remove ${entry.name} from recent projects`}
+                        title="Remove from recent projects"
+                        onClick={() => void removeRecentProject(entry.path)}
                       >
                         <Icon name="close" />
                       </button>
@@ -536,58 +536,58 @@ export function App(): JSX.Element {
 
   return (
     <>
-      <VaultWorkspaceShell
-        key={vaultState.vault.path}
-        initialVaultState={vaultState}
+      <ProjectWorkspaceShell
+        key={projectState.project.path}
+        initialProjectState={projectState}
         initialExtensions={initialExtensions}
         windowContext={windowContext}
-        recentVaults={recentVaults}
+        recentProjects={recentProjects}
         themeState={themeState}
         settingsModal={settingsModal}
         onSetSettingsModal={setSettingsModal}
         onThemeChange={handleThemeChange}
-        onPickVault={pickVault}
-        onSelectVault={openVault}
+        onPickProject={pickProject}
+        onSelectProject={openProject}
       />
       <EditorContextMenu />
     </>
   )
 }
 
-function VaultWorkspaceShell({
-  initialVaultState,
+function ProjectWorkspaceShell({
+  initialProjectState,
   initialExtensions,
   windowContext,
-  recentVaults,
+  recentProjects,
   themeState,
   settingsModal,
   onSetSettingsModal,
   onThemeChange,
-  onPickVault,
-  onSelectVault
+  onPickProject,
+  onSelectProject
 }: {
-  initialVaultState: VaultState
+  initialProjectState: ProjectState
   initialExtensions?: PiframeExtensionDescriptor[]
   windowContext: WindowContextInfo
-  recentVaults: VaultInfo[]
+  recentProjects: ProjectInfo[]
   themeState: ThemeState
   settingsModal: { open: boolean; tab: SettingsTab }
   onSetSettingsModal: (next: { open: boolean; tab: SettingsTab }) => void
   onThemeChange: (theme: ThemeId, scope?: PiframeSettingsScope) => Promise<void>
-  onPickVault: () => Promise<void>
-  onSelectVault: (vaultPath: string) => Promise<void>
+  onPickProject: () => Promise<void>
+  onSelectProject: (projectPath: string) => Promise<void>
 }): JSX.Element {
-  const vault = initialVaultState.vault
-  const [settings, setSettings] = useState<VaultSettings>(() => ({
-    ...initialVaultState.settings,
+  const project = initialProjectState.project
+  const [settings, setSettings] = useState<ProjectSettings>(() => ({
+    ...initialProjectState.settings,
     ...(windowContext.initialWorkspaceId
       ? { activeWorkspaceId: windowContext.initialWorkspaceId }
       : {})
   }))
-  const [tree, setTree] = useState<VaultTreeNode[]>(initialVaultState.tree)
+  const [tree, setTree] = useState<ProjectTreeNode[]>(initialProjectState.tree)
   const [activeFilePath, setActiveFilePath] = useState<string | null>(() => {
-    const saved = initialVaultState.settings.activeFilePath
-    if (saved && findNode(initialVaultState.tree, saved)) return saved
+    const saved = initialProjectState.settings.activeFilePath
+    if (saved && findNode(initialProjectState.tree, saved)) return saved
     return null
   })
   const [closingCenter, setClosingCenter] = useState<{
@@ -602,15 +602,15 @@ function VaultWorkspaceShell({
   const [externalChangeVersion, setExternalChangeVersion] = useState(0)
   const [busy, setBusy] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<VaultTreeNode[] | null>(null)
-  const [pendingOpenWith, setPendingOpenWith] = useState<VaultTreeNode | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<ProjectTreeNode[] | null>(null)
+  const [pendingOpenWith, setPendingOpenWith] = useState<ProjectTreeNode | null>(null)
   const [pendingRename, setPendingRename] = useState<{
     path: string
     afterPath?: string
     initialName?: string
   } | null>(null)
   const [revealPath, setRevealPath] = useState<string | null>(null)
-  const [fileLayerStatus, setFileLayerStatus] = useState<VaultFileLayerStatus | null>(null)
+  const [fileLayerStatus, setFileLayerStatus] = useState<ProjectFileLayerStatus | null>(null)
   const [pendingFileLayerPrompt, setPendingFileLayerPrompt] = useState<{
     id: number
     mode: 'setup' | 'unlock'
@@ -651,7 +651,7 @@ function VaultWorkspaceShell({
     setPendingFileLayerPrompt(null)
     cancel?.()
   }, [])
-  const fileLayerStatusRef = useRef<VaultFileLayerStatus | null>(fileLayerStatus)
+  const fileLayerStatusRef = useRef<ProjectFileLayerStatus | null>(fileLayerStatus)
   fileLayerStatusRef.current = fileLayerStatus
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -668,7 +668,7 @@ function VaultWorkspaceShell({
   const [trustDecisionBusy, setTrustDecisionBusy] = useState(false)
 
   const widthSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const treeRef = useRef<VaultTreeNode[]>(tree)
+  const treeRef = useRef<ProjectTreeNode[]>(tree)
   treeRef.current = tree
   const activeFileRef = useRef<string | null>(activeFilePath)
   activeFileRef.current = activeFilePath
@@ -679,7 +679,7 @@ function VaultWorkspaceShell({
   const terminalOpenRef = useRef(settings.terminalOpen)
   terminalOpenRef.current = settings.terminalOpen
 
-  const extensions = useExtensions(vault.path, settings.fileHandlerOverrides, initialExtensions)
+  const extensions = useExtensions(project.path, settings.fileHandlerOverrides, initialExtensions)
   const filesApi = useMemo(() => createExtensionFilesApi(), [])
   const servicesApi = useMemo(() => createExtensionServicesApi(), [])
 
@@ -700,7 +700,7 @@ function VaultWorkspaceShell({
   const isFilesNoFile = effectiveWorkspaceId === 'files' && activeFilePath === null
   const effectiveChatOpen = isFilesNoFile ? true : settings.chatOpen
 
-  const chat = usePiChat(vault.path, effectiveChatOpen, {
+  const chat = usePiChat(project.path, effectiveChatOpen, {
     windowId: windowContext.windowId > 0 ? windowContext.windowId : null,
     isSecondaryWindow: windowContext.isSecondaryWindow
   })
@@ -731,7 +731,7 @@ function VaultWorkspaceShell({
   )
   useEffect(() => {
     setVisitedWorkspaceIds(effectiveWorkspaceId !== 'files' ? [effectiveWorkspaceId] : [])
-  }, [vault.path])
+  }, [project.path])
   useEffect(() => {
     if (effectiveWorkspaceId === 'files') return
     setVisitedWorkspaceIds((prev) =>
@@ -746,22 +746,22 @@ function VaultWorkspaceShell({
     [visitedWorkspaceIds, extensions]
   )
 
-  const refreshTree = useCallback(async (): Promise<VaultTreeNode[]> => {
-    const next = await window.piframe.vault.getTree()
+  const refreshTree = useCallback(async (): Promise<ProjectTreeNode[]> => {
+    const next = await window.piframe.project.getTree()
     treeRef.current = next
     setTree(next)
     return next
   }, [])
 
   const updateSettings = useCallback(
-    async (patch: Partial<VaultSettings>, scope?: PiframeSettingsScope): Promise<void> => {
+    async (patch: Partial<ProjectSettings>, scope?: PiframeSettingsScope): Promise<void> => {
       try {
-        const persisted = await window.piframe.vault.updateSettings(patch, scope)
+        const persisted = await window.piframe.project.updateSettings(patch, scope)
         setSettings((current) => {
           // Apply only the patched keys from the persisted effective response so per-window layout
           // fields (`activeWorkspaceId`, `activeFilePath`, etc.) are not overwritten by another window.
-          const next: VaultSettings = { ...current }
-          for (const key of Object.keys(patch) as Array<keyof VaultSettings>) {
+          const next: ProjectSettings = { ...current }
+          for (const key of Object.keys(patch) as Array<keyof ProjectSettings>) {
             if (patch[key] !== undefined) {
               ;(next as unknown as Record<string, unknown>)[key] = persisted[key]
             }
@@ -776,7 +776,7 @@ function VaultWorkspaceShell({
   )
 
   useEffect(() => {
-    const offShared = window.piframe.vault.onSettingsChanged?.((patch) => {
+    const offShared = window.piframe.project.onSettingsChanged?.((patch) => {
       setSettings((current) => ({ ...current, ...patch }))
     })
     return () => {
@@ -784,11 +784,11 @@ function VaultWorkspaceShell({
     }
   }, [])
 
-  const persistWidthDebounced = useCallback((patch: Partial<VaultSettings>): void => {
+  const persistWidthDebounced = useCallback((patch: Partial<ProjectSettings>): void => {
     setSettings((current) => ({ ...current, ...patch }))
     if (widthSaveTimer.current) clearTimeout(widthSaveTimer.current)
     widthSaveTimer.current = setTimeout(() => {
-      void window.piframe.vault.updateSettings(patch).catch(() => undefined)
+      void window.piframe.project.updateSettings(patch).catch(() => undefined)
     }, 250)
   }, [])
 
@@ -811,7 +811,7 @@ function VaultWorkspaceShell({
     return () => {
       router.clear(resolveNavCommand, 'Navigation cancelled because the workspace closed.')
     }
-  }, [vault.path, resolveNavCommand])
+  }, [project.path, resolveNavCommand])
 
   useEffect(() => {
     window.piframe.terminal?.setVisibility?.(settings.terminalOpen)
@@ -829,24 +829,24 @@ function VaultWorkspaceShell({
 
   useEffect(() => {
     let cancelled = false
-    void window.piframe.vault
+    void window.piframe.project
       .getFileLayerStatus?.()
       .then((status) => {
         if (!cancelled) setFileLayerStatus(status)
       })
       .catch(() => undefined)
 
-    const offStatus = window.piframe.vault.onFileLayerStatusChanged?.((status) => {
+    const offStatus = window.piframe.project.onFileLayerStatusChanged?.((status) => {
       if (!cancelled) setFileLayerStatus(status)
     })
     return () => {
       cancelled = true
       offStatus?.()
     }
-  }, [vault.path])
+  }, [project.path])
 
   useEffect(() => {
-    const offWatch = window.piframe.vault.watch((event) => {
+    const offWatch = window.piframe.project.watch((event) => {
       if (event.type === 'tree-changed' || event.type === 'file-removed') {
         void refreshTree().then((nextTree) => {
           const current = activeFileRef.current
@@ -854,12 +854,12 @@ function VaultWorkspaceShell({
             beginCollapseTransition(null, false)
             setAutoFocusFilePath(null)
             setActiveFilePath(null)
-            const patch: Partial<VaultSettings> = {
+            const patch: Partial<ProjectSettings> = {
               activeFilePath: null,
               ...(chatOpenRef.current ? {} : { chatOpen: true })
             }
             setSettings((prev) => ({ ...prev, ...patch }))
-            void window.piframe.vault.updateSettings(patch).catch(() => undefined)
+            void window.piframe.project.updateSettings(patch).catch(() => undefined)
           }
         })
       }
@@ -943,7 +943,7 @@ function VaultWorkspaceShell({
     const existing = findNode(treeRef.current, relPath)
     const name = fileBasename(relPath) ?? relPath
     const dot = name.lastIndexOf('.')
-    const targetNode: VaultTreeNode = existing ?? {
+    const targetNode: ProjectTreeNode = existing ?? {
       path: relPath,
       name,
       kind: 'file',
@@ -982,13 +982,13 @@ function VaultWorkspaceShell({
     [clearClosingTransition, updateSettings]
   )
 
-  const handleOpenVaultFile = useCallback(
+  const handleOpenProjectFile = useCallback(
     async (candidateRelPath: string): Promise<boolean> => {
-      let match = findVaultFileNode(treeRef.current, candidateRelPath)
+      let match = findProjectFileNode(treeRef.current, candidateRelPath)
       if (!match) {
         try {
           const latestTree = await refreshTree()
-          match = findVaultFileNode(latestTree, candidateRelPath)
+          match = findProjectFileNode(latestTree, candidateRelPath)
         } catch {
           return false
         }
@@ -1028,17 +1028,17 @@ function VaultWorkspaceShell({
           try {
             let match =
               findNode(treeRef.current, cmd.relPath) ??
-              findVaultFileNode(treeRef.current, cmd.relPath)
+              findProjectFileNode(treeRef.current, cmd.relPath)
             if (!match) {
               const latestTree = await refreshTree()
               match =
                 findNode(latestTree, cmd.relPath) ??
-                findVaultFileNode(latestTree, cmd.relPath)
+                findProjectFileNode(latestTree, cmd.relPath)
             }
             if (!match) {
               resolveNavCommand(cmd.requestId, {
                 ok: false,
-                error: `Path '${cmd.relPath}' was not found in the vault.`
+                error: `Path '${cmd.relPath}' was not found in the project.`
               })
               return
             }
@@ -1120,21 +1120,21 @@ function VaultWorkspaceShell({
       const nextHidden = settings.hiddenRibbonWorkspaces.includes(workspaceKey)
         ? settings.hiddenRibbonWorkspaces
         : [...settings.hiddenRibbonWorkspaces, workspaceKey]
-      const patch: Partial<VaultSettings> = { hiddenRibbonWorkspaces: nextHidden }
+      const patch: Partial<ProjectSettings> = { hiddenRibbonWorkspaces: nextHidden }
       if (
         activeExtensionWorkspace &&
         getRibbonWorkspaceKey(activeExtensionWorkspace) === workspaceKey
       ) {
         patch.activeWorkspaceId = 'files'
       }
-      void updateSettings(patch, 'vault')
+      void updateSettings(patch, 'project')
     },
     [settings.hiddenRibbonWorkspaces, activeExtensionWorkspace, updateSettings]
   )
 
   const handleShowAllHiddenRibbonWorkspaces = useCallback((): void => {
     if (settings.hiddenRibbonWorkspaces.length === 0) return
-    void updateSettings({ hiddenRibbonWorkspaces: [] }, 'vault')
+    void updateSettings({ hiddenRibbonWorkspaces: [] }, 'project')
   }, [settings.hiddenRibbonWorkspaces.length, updateSettings])
 
   const ribbonOrderSeqRef = useRef(0)
@@ -1145,8 +1145,8 @@ function VaultWorkspaceShell({
       previousOrder = current.ribbonWorkspaceOrder
       return { ...current, ribbonWorkspaceOrder }
     })
-    void window.piframe.vault
-      .updateSettings({ ribbonWorkspaceOrder }, 'vault')
+    void window.piframe.project
+      .updateSettings({ ribbonWorkspaceOrder }, 'project')
       .then((persisted) => {
         if (seq !== ribbonOrderSeqRef.current) return
         setSettings((current) => ({
@@ -1233,7 +1233,7 @@ function VaultWorkspaceShell({
   )
 
   const handleDuplicate = useCallback(
-    async (relPath: string): Promise<VaultTreeNode | null> => {
+    async (relPath: string): Promise<ProjectTreeNode | null> => {
       setBusy(true)
       setErrorBanner(null)
       try {
@@ -1268,11 +1268,11 @@ function VaultWorkspaceShell({
   )
 
   const handleDuplicateMany = useCallback(
-    async (relPaths: string[]): Promise<VaultTreeNode[]> => {
+    async (relPaths: string[]): Promise<ProjectTreeNode[]> => {
       if (relPaths.length === 0) return []
       setBusy(true)
       setErrorBanner(null)
-      const created: VaultTreeNode[] = []
+      const created: ProjectTreeNode[] = []
       try {
         for (let i = 0; i < relPaths.length; i += 1) {
           const relPath = relPaths[i]!
@@ -1307,11 +1307,11 @@ function VaultWorkspaceShell({
   )
 
   const handleCopyEntries = useCallback(
-    async (sourceRelPaths: string[], targetFolderRelPath: string): Promise<VaultTreeNode[]> => {
+    async (sourceRelPaths: string[], targetFolderRelPath: string): Promise<ProjectTreeNode[]> => {
       if (sourceRelPaths.length === 0) return []
       setBusy(true)
       setErrorBanner(null)
-      const copied: VaultTreeNode[] = []
+      const copied: ProjectTreeNode[] = []
       try {
         for (let i = 0; i < sourceRelPaths.length; i += 1) {
           const sourceRelPath = sourceRelPaths[i]!
@@ -1346,7 +1346,7 @@ function VaultWorkspaceShell({
   )
 
   const handleDeleteConfirmed = useCallback(
-    async (nodes: VaultTreeNode[]): Promise<void> => {
+    async (nodes: ProjectTreeNode[]): Promise<void> => {
       if (nodes.length === 0) return
       setBusy(true)
       setErrorBanner(null)
@@ -1373,12 +1373,12 @@ function VaultWorkspaceShell({
           beginCollapseTransition(null)
           setAutoFocusFilePath(null)
           setActiveFilePath(null)
-          const patch: Partial<VaultSettings> = {
+          const patch: Partial<ProjectSettings> = {
             activeFilePath: null,
             ...(chatOpenRef.current ? {} : { chatOpen: true })
           }
           setSettings((prev) => ({ ...prev, ...patch }))
-          void window.piframe.vault.updateSettings(patch).catch(() => undefined)
+          void window.piframe.project.updateSettings(patch).catch(() => undefined)
         }
       } catch (err) {
         await refreshTree()
@@ -1484,11 +1484,11 @@ function VaultWorkspaceShell({
   )
 
   const handleRunNodeContextAction = useCallback(
-    async (actionId: string, node: VaultTreeNode): Promise<void> => {
+    async (actionId: string, node: ProjectTreeNode): Promise<void> => {
       setBusy(true)
       setErrorBanner(null)
       try {
-        const result = await window.piframe.vault.runNodeContextAction(actionId, node.path)
+        const result = await window.piframe.project.runNodeContextAction(actionId, node.path)
         if (result.status === 'needs_auth') {
           openFileLayerPrompt({
             mode: result.mode,
@@ -1524,14 +1524,14 @@ function VaultWorkspaceShell({
   )
 
   const handleRunBatchNodeContextAction = useCallback(
-    async (items: Array<{ actionId: string; node: VaultTreeNode }>): Promise<void> => {
+    async (items: Array<{ actionId: string; node: ProjectTreeNode }>): Promise<void> => {
       if (items.length === 0) return
       setBusy(true)
       setErrorBanner(null)
       try {
         for (let i = 0; i < items.length; i += 1) {
           const { actionId, node } = items[i]!
-          const result = await window.piframe.vault.runNodeContextAction(actionId, node.path)
+          const result = await window.piframe.project.runNodeContextAction(actionId, node.path)
           if (result.status === 'needs_auth') {
             const remaining = items.slice(i)
             openFileLayerPrompt({
@@ -1602,7 +1602,7 @@ function VaultWorkspaceShell({
   const requestFileLayerAuth = useCallback(
     async (opts?: { mode?: 'unlock' | 'setup'; reason?: string }): Promise<boolean> => {
       const status =
-        (await window.piframe.vault.getFileLayerStatus?.().catch(() => null)) ??
+        (await window.piframe.project.getFileLayerStatus?.().catch(() => null)) ??
         fileLayerStatusRef.current
       if (!mountedRef.current) {
         return false
@@ -1647,7 +1647,7 @@ function VaultWorkspaceShell({
   const fileLayerApi = useMemo<ExtensionFileLayerApi>(
     () => ({
       getStatus: async () =>
-        (await window.piframe.vault.getFileLayerStatus?.()) ?? {
+        (await window.piframe.project.getFileLayerStatus?.()) ?? {
           registered: false,
           extensionId: null,
           label: null,
@@ -1656,10 +1656,10 @@ function VaultWorkspaceShell({
           promptEntryUrl: null,
           protectedFileCount: 0
         },
-      onStatusChanged: (cb) => window.piframe.vault.onFileLayerStatusChanged?.(cb) ?? (() => {}),
+      onStatusChanged: (cb) => window.piframe.project.onFileLayerStatusChanged?.(cb) ?? (() => {}),
       requestAuth: requestFileLayerAuth,
       lock: async () => {
-        await window.piframe.vault.lockFileLayer?.()
+        await window.piframe.project.lockFileLayer?.()
       }
     }),
     [requestFileLayerAuth]
@@ -1687,7 +1687,7 @@ function VaultWorkspaceShell({
       kind: 'fileLayerPrompt',
       extensionId: fileLayerPrompt.extensionId,
       mode: promptState.mode,
-      vaultPath: vault.path,
+      projectPath: project.path,
       targetPath: promptState.targetPath ?? null,
       ...(promptState.reason ? { reason: promptState.reason } : {}),
       theme: themeState,
@@ -1695,7 +1695,7 @@ function VaultWorkspaceShell({
       onComplete: () => {
         if (pendingFileLayerIdRef.current !== promptState.id) return
         clearFileLayerPrompt(promptState.id)
-        void window.piframe.vault
+        void window.piframe.project
           .getFileLayerStatus?.()
           .then((status) => {
             if (status) setFileLayerStatus(status)
@@ -1712,7 +1712,7 @@ function VaultWorkspaceShell({
   }, [
     pendingFileLayerPrompt,
     fileLayerPrompt,
-    vault.path,
+    project.path,
     themeState,
     clearFileLayerPrompt,
     dismissFileLayerPrompt
@@ -1744,7 +1744,7 @@ function VaultWorkspaceShell({
   )
 
   const handleOpenWithConfirm = useCallback(
-    (node: VaultTreeNode, handlerKey: string, setAsDefault: boolean): void => {
+    (node: ProjectTreeNode, handlerKey: string, setAsDefault: boolean): void => {
       const resolution = extensions.findFileHandlers(node.path)
       if (setAsDefault && resolution.overrideTarget) {
         const nextOverrides = {
@@ -1757,7 +1757,7 @@ function VaultWorkspaceShell({
           delete next[node.path]
           return next
         })
-        void updateSettings({ fileHandlerOverrides: nextOverrides }, 'vault')
+        void updateSettings({ fileHandlerOverrides: nextOverrides }, 'project')
       } else {
         setSessionFileOverrides((prev) => ({
           ...prev,
@@ -1809,12 +1809,12 @@ function VaultWorkspaceShell({
       kind: 'workspace',
       extensionId: ws.extensionId,
       workspaceId: ws.id,
-      vaultPath: vault.path,
+      projectPath: project.path,
       theme: themeState,
       textScale: settings.textScale,
-      vault: {
-        getTree: () => window.piframe.vault.getTree(),
-        watch: (handler) => window.piframe.vault.watch(handler)
+      project: {
+        getTree: () => window.piframe.project.getTree(),
+        watch: (handler) => window.piframe.project.watch(handler)
       },
       files: filesApi,
       rpc: createExtensionRpcApi(ws.extensionId),
@@ -1855,7 +1855,7 @@ function VaultWorkspaceShell({
       onOpenSettings: (tab = 'extensions') => onSetSettingsModal({ open: true, tab })
     }),
     [
-      vault.path,
+      project.path,
       themeState,
       settings.textScale,
       filesApi,
@@ -1890,7 +1890,7 @@ function VaultWorkspaceShell({
       itemId: item.id,
       windowId: windowContext.windowId,
       isMainWindow: !windowContext.isSecondaryWindow,
-      vaultPath: vault.path,
+      projectPath: project.path,
       theme: themeState,
       rpc: createExtensionRpcApi(item.extensionId),
       settings: createExtensionSettingsApi(item.extensionId),
@@ -1908,7 +1908,7 @@ function VaultWorkspaceShell({
     [
       windowContext.windowId,
       windowContext.isSecondaryWindow,
-      vault.path,
+      project.path,
       themeState,
       servicesApi,
       handleOpenWorkspace,
@@ -1926,7 +1926,7 @@ function VaultWorkspaceShell({
     async (decision: 'approved' | 'denied'): Promise<void> => {
       setTrustDecisionBusy(true)
       try {
-        await chat.setVaultTrust(decision)
+        await chat.setProjectTrust(decision)
         await extensions.refresh()
       } finally {
         setTrustDecisionBusy(false)
@@ -1968,7 +1968,7 @@ function VaultWorkspaceShell({
       style={{ '--reading-scale': settings.textScale } as CSSProperties}
     >
       <TitleBar
-        vault={vault}
+        project={project}
         activeTitle={activeTitle}
         chatOpen={effectiveChatOpen}
         chatToggleDisabled={isFilesNoFile}
@@ -2007,8 +2007,8 @@ function VaultWorkspaceShell({
           aria-hidden={effectiveWorkspaceId !== 'files'}
         >
           <FileTreeSidebar
-            vault={vault}
-            recentVaults={recentVaults}
+            project={project}
+            recentProjects={recentProjects}
             tree={tree}
             showHiddenFiles={settings.showHiddenFiles}
             expandedFolders={settings.expandedFolders}
@@ -2034,12 +2034,12 @@ function VaultWorkspaceShell({
             onMoveMany={handleMoveMany}
             onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
             onImportDropped={handleImportDropped}
-            onPickVault={() => void onPickVault()}
-            onSelectVault={(path) => void onSelectVault(path)}
+            onPickProject={() => void onPickProject()}
+            onSelectProject={(path) => void onSelectProject(path)}
             getFileHandlers={getFileHandlersForPath}
             onOpenWith={(node) => setPendingOpenWith(node)}
             onLoadNodeContextActions={(node) =>
-              window.piframe.vault.getNodeContextActions?.(node.path) ?? Promise.resolve([])
+              window.piframe.project.getNodeContextActions?.(node.path) ?? Promise.resolve([])
             }
             onRunNodeContextAction={(actionId, node) =>
               void handleRunNodeContextAction(actionId, node)
@@ -2073,13 +2073,13 @@ function VaultWorkspaceShell({
                   aria-hidden={effectiveWorkspaceId !== 'files'}
                 >
                   <WorkspaceView
-                    vaultPath={vault.path}
+                    projectPath={project.path}
                     activeFilePath={displayedFilePath}
                     autoFocus={activeFilePath !== null && autoFocusFilePath === activeFilePath}
                     activeNodeLocked={activeNodeLocked}
                     fileLayerPrompt={fileLayerPrompt}
                     onFileLayerUnlocked={() => {
-                      void window.piframe.vault
+                      void window.piframe.project
                         .getFileLayerStatus?.()
                         .then((status) => {
                           if (status) setFileLayerStatus(status)
@@ -2110,7 +2110,7 @@ function VaultWorkspaceShell({
                   const isWsActive = effectiveWorkspaceId === ws.id
                   return (
                     <div
-                      key={`space:${ws.extensionId}:${ws.id}:${vault.path}`}
+                      key={`space:${ws.extensionId}:${ws.id}:${project.path}`}
                       className="piframe-space-host"
                       data-active={String(isWsActive)}
                       inert={!isWsActive}
@@ -2124,7 +2124,7 @@ function VaultWorkspaceShell({
                           entryUrl={ws.entryUrl}
                           label={ws.label}
                           context={wsCtx}
-                          mountKey={`ws:${ws.extensionId}:${ws.id}:${vault.path}`}
+                          mountKey={`ws:${ws.extensionId}:${ws.id}:${project.path}`}
                           className="workspace-extension-mount"
                           onLoadError={(message) => {
                             navRouterRef.current!.notifyLoadError(
@@ -2150,7 +2150,7 @@ function VaultWorkspaceShell({
               aria-hidden={!effectiveChatOpen}
             >
               <SideChatPanel
-                vaultPath={vault.path}
+                projectPath={project.path}
                 visible={effectiveChatOpen}
                 width={settings.chatWidth}
                 expanded={isFilesNoFile}
@@ -2170,13 +2170,13 @@ function VaultWorkspaceShell({
                 onWidthChange={(chatWidth) => persistWidthDebounced({ chatWidth })}
                 onSessionsWidthChange={(sessionsWidth) => persistWidthDebounced({ sessionsWidth })}
                 onOpenSettings={(tab = 'providers') => onSetSettingsModal({ open: true, tab })}
-                onOpenVaultFile={handleOpenVaultFile}
+                onOpenProjectFile={handleOpenProjectFile}
               />
             </div>
           </div>
 
           <TerminalPanel
-            vaultPath={vault.path}
+            projectPath={project.path}
             visible={settings.terminalOpen}
             height={settings.terminalHeight}
             themeState={themeState}
@@ -2213,9 +2213,9 @@ function VaultWorkspaceShell({
         )}
 
       {needsInitialTrustPrompt && (
-        <VaultTrustDialog
-          vaultName={vault.name}
-          vaultPath={vault.path}
+        <ProjectTrustDialog
+          projectName={project.name}
+          projectPath={project.path}
           detectedPaths={chat.piEnvironment.trust.detectedPaths}
           busy={trustDecisionBusy}
           onTrust={() => void handleInitialTrustDecision('approved')}
@@ -2269,7 +2269,7 @@ function VaultWorkspaceShell({
       {settingsModal.open && (
         <SettingsModal
           initialTab={settingsModal.tab}
-          vaultPath={vault.path}
+          projectPath={project.path}
           settings={settings}
           theme={themeState.theme}
           themeState={themeState}

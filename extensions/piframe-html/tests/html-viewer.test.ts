@@ -9,7 +9,7 @@ import type {
   FileTextResult,
   FileWriteResult,
   ThemeState,
-  VaultWatchEvent
+  ProjectWatchEvent
 } from '../src/types'
 
 const SAMPLE_HTML = `<!doctype html>
@@ -20,8 +20,8 @@ const SAMPLE_HTML = `<!doctype html>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <h1>Hello Vault</h1>
-    <p>Vault-isolated HTML preview.</p>
+    <h1>Hello Project</h1>
+    <p>Project-isolated HTML preview.</p>
   </body>
 </html>
 `
@@ -80,10 +80,10 @@ function createMockContext(
   let diskContent = options.content ?? SAMPLE_HTML
   let diskHash = options.hash ?? 'hash-v1'
   const size = options.size ?? diskContent.length
-  const baseAssetUrl = options.assetUrl ?? `piframe-asset://vault/${filePath}`
+  const baseAssetUrl = options.assetUrl ?? `piframe-asset://project/${filePath}`
 
   const externalListeners = new Set<() => void>()
-  const vaultListeners = new Set<(event: VaultWatchEvent) => void>()
+  const projectListeners = new Set<(event: ProjectWatchEvent) => void>()
   const themeListeners = new Set<(theme: ThemeState) => void>()
   const scaleListeners = new Set<(scale: number) => void>()
 
@@ -159,7 +159,7 @@ function createMockContext(
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-html',
-    vaultPath: '/vault',
+    projectPath: '/project',
     filePath,
     autoFocus: options.autoFocus,
     externalChangeVersion: 0,
@@ -179,9 +179,9 @@ function createMockContext(
       externalListeners.add(handler)
       return () => externalListeners.delete(handler)
     },
-    onVaultChange: (handler) => {
-      vaultListeners.add(handler)
-      return () => vaultListeners.delete(handler)
+    onProjectChange: (handler) => {
+      projectListeners.add(handler)
+      return () => projectListeners.delete(handler)
     },
     onThemeChange: (handler) => {
       themeListeners.add(handler)
@@ -211,8 +211,8 @@ function createMockContext(
     emitExternalChange: () => {
       for (const listener of externalListeners) listener()
     },
-    emitVaultChange: (event: VaultWatchEvent) => {
-      for (const listener of vaultListeners) listener(event)
+    emitProjectChange: (event: ProjectWatchEvent) => {
+      for (const listener of projectListeners) listener(event)
     },
     emitThemeChange: (nextTheme: ThemeState) => {
       for (const listener of themeListeners) listener(nextTheme)
@@ -266,7 +266,7 @@ describe('piframe-html viewer', () => {
 
     const iframe = container.querySelector('iframe.piframe-html-frame') as HTMLIFrameElement
     expect(iframe).not.toBeNull()
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
     expect(iframe.getAttribute('sandbox')).toBe(
       'allow-scripts allow-same-origin allow-forms allow-modals'
     )
@@ -322,9 +322,9 @@ describe('piframe-html viewer', () => {
       'button[data-mode="rendered"]'
     ) as HTMLButtonElement
 
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
     reloadBtn.click()
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=2')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=2')
 
     codeTab.click()
     await flushMicrotasks()
@@ -393,7 +393,7 @@ describe('piframe-html viewer', () => {
 
     const iframe = container.querySelector('iframe.piframe-html-frame') as HTMLIFrameElement
     expect(iframe).not.toBeNull()
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
     expect(mock.readText).not.toHaveBeenCalled()
 
     const codeTab = mock.header.actionsEl.querySelector(
@@ -449,7 +449,7 @@ describe('piframe-html viewer', () => {
     await flushMicrotasks()
 
     const iframe = container.querySelector('iframe.piframe-html-frame') as HTMLIFrameElement
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
 
     const codeTab = mock.header.actionsEl.querySelector(
       'button[data-mode="code"]'
@@ -472,12 +472,12 @@ describe('piframe-html viewer', () => {
     expect(mock.writeText).toHaveBeenCalledTimes(1)
     expect(mock.writeText).toHaveBeenCalledWith('site/index.html', UPDATED_HTML, 'hash-v1')
     expect(events).toEqual([`writeText:hash-v1:${UPDATED_HTML.length}`])
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
 
     writeDeferred.resolve({ status: 'ok', mtimeMs: 2000, hash: 'hash-v2' })
     await flushMicrotasks()
 
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=2')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=2')
     expect((container.querySelector('.piframe-html-root') as HTMLElement).dataset.viewMode).toBe(
       'rendered'
     )
@@ -535,7 +535,7 @@ describe('piframe-html viewer', () => {
     expect(mock.writeText).toHaveBeenCalledTimes(1)
     expect(mock.writeText).toHaveBeenCalledWith('site/index.html', localEdit, 'hash-v1')
     expect(root.dataset.viewMode).toBe('code')
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
     expect(codeTab.getAttribute('aria-checked')).toBe('true')
 
     const conflictBanner = container.querySelector('.html-conflict-banner') as HTMLElement
@@ -577,7 +577,7 @@ describe('piframe-html viewer', () => {
     await flushMicrotasks()
 
     expect(root.dataset.viewMode).toBe('code')
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
     const errorBanner = container.querySelector('.html-error-banner') as HTMLElement
     expect(errorBanner.style.display).not.toBe('none')
     expect(errorBanner.textContent).toContain('Disk full')
@@ -591,13 +591,13 @@ describe('piframe-html viewer', () => {
     await flushMicrotasks()
 
     const iframe = container.querySelector('iframe.piframe-html-frame') as HTMLIFrameElement
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
 
     mock.setDiskContent(UPDATED_HTML, 'hash-v2')
     mock.emitExternalChange()
     await flushMicrotasks()
 
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=2')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=2')
 
     const codeTab = mock.header.actionsEl.querySelector(
       'button[data-mode="code"]'
@@ -629,31 +629,31 @@ describe('piframe-html viewer', () => {
     await vi.runAllTimersAsync()
 
     const iframe = container.querySelector('iframe.piframe-html-frame') as HTMLIFrameElement
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
 
     // Ignored paths
-    mock.emitVaultChange({ type: 'file-changed', path: 'site/index.html' })
-    mock.emitVaultChange({ type: 'file-changed', path: 'site-other/styles.css' })
-    mock.emitVaultChange({ type: 'file-changed', path: '.pi/settings.json' })
+    mock.emitProjectChange({ type: 'file-changed', path: 'site/index.html' })
+    mock.emitProjectChange({ type: 'file-changed', path: 'site-other/styles.css' })
+    mock.emitProjectChange({ type: 'file-changed', path: '.pi/settings.json' })
     await vi.advanceTimersByTimeAsync(400)
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
 
     // Ignored when parked inside [inert]
     container.setAttribute('inert', '')
-    mock.emitVaultChange({ type: 'file-changed', path: 'site/styles.css' })
+    mock.emitProjectChange({ type: 'file-changed', path: 'site/styles.css' })
     await vi.advanceTimersByTimeAsync(400)
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
     container.removeAttribute('inert')
 
     // Debounced reload for sibling CSS change
-    mock.emitVaultChange({ type: 'file-changed', path: 'site/styles.css' })
+    mock.emitProjectChange({ type: 'file-changed', path: 'site/styles.css' })
     await vi.advanceTimersByTimeAsync(150)
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
-    mock.emitVaultChange({ type: 'file-changed', path: 'site/app.js' })
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
+    mock.emitProjectChange({ type: 'file-changed', path: 'site/app.js' })
     await vi.advanceTimersByTimeAsync(150)
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
     await vi.advanceTimersByTimeAsync(110)
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=2')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=2')
 
     cleanup()
   })
@@ -702,7 +702,7 @@ describe('piframe-html viewer', () => {
     window.dispatchEvent(reloadEvent)
     await flushMicrotasks()
     expect(reloadEvent.defaultPrevented).toBe(false)
-    expect(iframe.src).toBe('piframe-asset://vault/site/index.html?v=1')
+    expect(iframe.src).toBe('piframe-asset://project/site/index.html?v=1')
 
     cleanup()
   })
@@ -770,7 +770,7 @@ describe('piframe-html viewer', () => {
       mtimeMs: 1000,
       hash: 'hash-v1'
     })
-    assetDeferred.resolve('piframe-asset://vault/site/index.html')
+    assetDeferred.resolve('piframe-asset://project/site/index.html')
     readDeferred.resolve({
       path: 'site/index.html',
       name: 'index.html',

@@ -1,6 +1,6 @@
 /**
  * PiSdkService — manages embedded `@earendil-works/pi-coding-agent` AgentSession instances
- * directly in Electron Main, sharing standard `~/.pi/agent/` and `<vault>/.pi/` state
+ * directly in Electron Main, sharing standard `~/.pi/agent/` and `<project>/.pi/` state
  * with regular `pi` CLI installations while providing `piframe` extension hooks.
  */
 
@@ -109,11 +109,11 @@ import {
   SubscriptionLimitsTracker
 } from './subscription-limits'
 import { generateThreadTitle } from './title-generator'
-import { evaluateVaultTrust, setVaultTrustDecision } from './trust'
-import type { PiImageNormalizer, VaultAccessPort } from './types'
+import { evaluateProjectTrust, setProjectTrustDecision } from './trust'
+import type { PiImageNormalizer, ProjectAccessPort } from './types'
 
 export interface PiframeSessionUiHook {
-  readonly apiVersion: 1
+  readonly apiVersion: 2
   readonly sessionId: string
   requestChatBlock: <T = unknown>(options: {
     requestType: string
@@ -155,7 +155,7 @@ export interface PiSdkServiceOptions {
 }
 
 export interface PiVoiceContext {
-  vaultName: string
+  projectName: string
   loadedExtensions: string[]
   loadedSkills: string[]
   recentTurns: Array<{ role: 'user' | 'assistant'; text: string }>
@@ -518,7 +518,7 @@ function formatAssistantResponseForTitle(pending: PendingAutoTitle): string {
 }
 
 export class PiSdkService {
-  private readonly vault: VaultAccessPort
+  private readonly project: ProjectAccessPort
   private readonly authManager: PiAuthManager
   private readonly extensionManager: PiframeExtensionManager
   private readonly agentDir: string
@@ -532,7 +532,7 @@ export class PiSdkService {
 
   private packageService: PiPackageService | null = null
   private resourceLoader: DefaultResourceLoader | null = null
-  private resourceLoaderVaultPath: string | null = null
+  private resourceLoaderProjectPath: string | null = null
   private pendingExtensionCacheReset = false
   private resourceEpoch = 0
   private resourcesReadyPromise: Promise<void> | null = null
@@ -551,8 +551,8 @@ export class PiSdkService {
   private packageMutationQueue: Promise<unknown> = Promise.resolve()
   private disposed = false
 
-  constructor(vault: VaultAccessPort, options: PiSdkServiceOptions) {
-    this.vault = vault
+  constructor(project: ProjectAccessPort, options: PiSdkServiceOptions) {
+    this.project = project
     this.authManager = options.authManager
     this.extensionManager = options.extensionManager
     this.agentDir = ensurePiAgentPaths(options.agentDir).agentDir
@@ -585,11 +585,11 @@ export class PiSdkService {
         }
       }
     })
-    const resolveMcpCallContext = (): { vaultPath: string | null; projectTrusted: boolean } => {
-      const vaultPath = this.vault.getVaultPath()
+    const resolveMcpCallContext = (): { projectPath: string | null; projectTrusted: boolean } => {
+      const projectPath = this.project.getProjectPath()
       const projectTrusted =
-        evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir }).state === 'approved'
-      return { vaultPath, projectTrusted }
+        evaluateProjectTrust(projectPath, { piAgentDir: this.agentDir }).state === 'approved'
+      return { projectPath, projectTrusted }
     }
     this.extensionManager.setMcpPort({
       listServers: () => this.mcpService.listConfiguredServers(resolveMcpCallContext()),
@@ -598,9 +598,9 @@ export class PiSdkService {
       callTool: (serverName, toolName, args, options) =>
         this.mcpService.callToolOnServer(resolveMcpCallContext(), serverName, toolName, args, options)
     })
-    this.extensionManager.getSettingsStore().setProjectTrustEnsurer((vaultPath) => {
-      if (this.vault.getVaultPath() !== vaultPath) return false
-      return this.ensureVaultTrustForExplicitWrite('project')
+    this.extensionManager.getSettingsStore().setProjectTrustEnsurer((projectPath) => {
+      if (this.project.getProjectPath() !== projectPath) return false
+      return this.ensureProjectTrustForExplicitWrite('project')
     })
   }
 
@@ -635,21 +635,21 @@ export class PiSdkService {
     }
   }
 
-  private requireVaultPath(): string {
-    const vaultPath = this.vault.getVaultPath()
-    if (!vaultPath) {
-      throw new Error('No vault is currently open.')
+  private requireProjectPath(): string {
+    const projectPath = this.project.getProjectPath()
+    if (!projectPath) {
+      throw new Error('No project is currently open.')
     }
-    return vaultPath
+    return projectPath
   }
 
   private ensurePackageService(): PiPackageService {
-    const cwd = this.vault.getVaultPath() ?? this.agentDir
+    const cwd = this.project.getProjectPath() ?? this.agentDir
     if (this.packageService && this.packageService.cwd === cwd) {
       return this.packageService
     }
     this.unsubPkgProgress?.()
-    const trust = evaluateVaultTrust(this.vault.getVaultPath(), { piAgentDir: this.agentDir })
+    const trust = evaluateProjectTrust(this.project.getProjectPath(), { piAgentDir: this.agentDir })
     const svc = new PiPackageService({
       cwd,
       agentDir: this.agentDir,
@@ -690,12 +690,12 @@ export class PiSdkService {
   }
 
   private createResourceLoader(
-    vaultPath: string,
+    projectPath: string,
     settingsManager: SettingsManager
   ): DefaultResourceLoader {
     this.ensureHostPath()
     return new DefaultResourceLoader({
-      cwd: vaultPath,
+      cwd: projectPath,
       agentDir: this.agentDir,
       settingsManager,
       packageCommandOutput: 'capture',
@@ -713,10 +713,10 @@ export class PiSdkService {
 
   private async loadResourcesInternal(): Promise<void> {
     if (this.disposed) return
-    const vaultPath = this.vault.getVaultPath()
-    const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+    const projectPath = this.project.getProjectPath()
+    const trust = evaluateProjectTrust(projectPath, { piAgentDir: this.agentDir })
     const projectTrusted = trust.state === 'approved'
-    if (vaultPath) this.vault.setProjectTrusted?.(vaultPath, projectTrusted)
+    if (projectPath) this.project.setProjectTrusted?.(projectPath, projectTrusted)
 
     const pkgSvc = this.ensurePackageService()
     pkgSvc.setProjectTrusted(projectTrusted)
@@ -730,23 +730,23 @@ export class PiSdkService {
     ensurePiExtensionReloadHookInstalled()
     registerPiExtensionReloadRoots([
       this.agentDir,
-      vaultPath ? path.join(vaultPath, '.pi') : null,
+      projectPath ? path.join(projectPath, '.pi') : null,
       ...configuredPackages.flatMap((pkg) => [pkg.installedPath, pkg.resolvedPath]),
       ...(resolvedPaths?.extensions.map((res) => res.path) ?? [])
     ])
 
     const extensions = await this.extensionManager.reload({
       agentDir: this.agentDir,
-      vaultPath,
+      projectPath,
       projectTrusted,
       configuredPackages,
       resolvedPaths
     })
     if (this.disposed) return
 
-    if (vaultPath) {
+    if (projectPath) {
       const canReuseLoader =
-        this.resourceLoader !== null && this.resourceLoaderVaultPath === vaultPath
+        this.resourceLoader !== null && this.resourceLoaderProjectPath === projectPath
       if (canReuseLoader && this.resourceLoader) {
         // Reusing the loaded DefaultResourceLoader ensures `reload()` invokes Pi SDK's
         // `clearExtensionCache()` (which only runs when `this.loaded === true`), so updated
@@ -756,23 +756,23 @@ export class PiSdkService {
         if (this.disposed) return
         this.pendingExtensionCacheReset = false
       } else {
-        const loader = this.createResourceLoader(vaultPath, pkgSvc.getSettingsManager())
+        const loader = this.createResourceLoader(projectPath, pkgSvc.getSettingsManager())
         await loader.reload()
         if (this.disposed) return
         if (this.pendingExtensionCacheReset) {
-          // A global package may have been updated while no vault was open; a second reload
+          // A global package may have been updated while no project was open; a second reload
           // now that `loader.loaded === true` guarantees Pi SDK's `extensionCache` is flushed.
           await loader.reload()
           if (this.disposed) return
           this.pendingExtensionCacheReset = false
         }
         this.resourceLoader = loader
-        this.resourceLoaderVaultPath = vaultPath
+        this.resourceLoaderProjectPath = projectPath
       }
-      this.repository.configure(vaultPath)
+      this.repository.configure(projectPath)
     } else {
       this.resourceLoader = null
-      this.resourceLoaderVaultPath = null
+      this.resourceLoaderProjectPath = null
       this.repository.stop()
     }
 
@@ -781,9 +781,9 @@ export class PiSdkService {
 
   async getEnvironment(): Promise<PiEnvironmentInfo> {
     await this.ensureResourcesLoaded()
-    const vaultPath = this.vault.getVaultPath()
-    const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
-    if (vaultPath) this.vault.setProjectTrusted?.(vaultPath, trust.state === 'approved')
+    const projectPath = this.project.getProjectPath()
+    const trust = evaluateProjectTrust(projectPath, { piAgentDir: this.agentDir })
+    if (projectPath) this.project.setProjectTrusted?.(projectPath, trust.state === 'approved')
     const loader = this.resourceLoader
     const extRes = loader?.getExtensions()
     const skillsRes = loader?.getSkills()
@@ -816,10 +816,10 @@ export class PiSdkService {
     }
   }
 
-  async setVaultTrust(decision: 'approved' | 'denied' | null): Promise<PiEnvironmentInfo> {
-    const vaultPath = this.requireVaultPath()
-    setVaultTrustDecision(vaultPath, decision, { piAgentDir: this.agentDir })
-    this.vault.setProjectTrusted?.(vaultPath, decision === 'approved')
+  async setProjectTrust(decision: 'approved' | 'denied' | null): Promise<PiEnvironmentInfo> {
+    const projectPath = this.requireProjectPath()
+    setProjectTrustDecision(projectPath, decision, { piAgentDir: this.agentDir })
+    this.project.setProjectTrusted?.(projectPath, decision === 'approved')
     return this.reloadResources({ forceDisposeBusySessions: decision !== 'approved' })
   }
 
@@ -840,7 +840,7 @@ export class PiSdkService {
   }
 
   // ===========================================================================
-  // Packages & Extensions (Global ~/.pi/agent + Vault-local <vault>/.pi)
+  // Packages & Extensions (Global ~/.pi/agent + Project-local <project>/.pi)
   // ===========================================================================
 
   private enqueuePackageMutation<T>(task: () => Promise<T>): Promise<T> {
@@ -871,12 +871,12 @@ export class PiSdkService {
       if (this.disposed) return []
       const pkgSvc = this.ensurePackageService()
       if (scope === 'project') {
-        const vaultPath = this.requireVaultPath()
-        const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+        const projectPath = this.requireProjectPath()
+        const trust = evaluateProjectTrust(projectPath, { piAgentDir: this.agentDir })
         if (trust.state === 'not_needed') {
-          // Clean vault with no pre-existing untrusted .pi/ resources: installing into
-          // "This Vault (.pi/)" explicitly initializes and trusts this vault's .pi/ folder.
-          setVaultTrustDecision(vaultPath, 'approved', { piAgentDir: this.agentDir })
+          // Clean project with no pre-existing untrusted .pi/ resources: installing into
+          // "This Project (.pi/)" explicitly initializes and trusts this project's .pi/ folder.
+          setProjectTrustDecision(projectPath, 'approved', { piAgentDir: this.agentDir })
           pkgSvc.setProjectTrusted(true)
         }
       }
@@ -909,22 +909,22 @@ export class PiSdkService {
     })
   }
 
-  ensureVaultTrustForExplicitWrite(scope: PiPackageScope): boolean {
-    const vaultPath = this.vault.getVaultPath()
-    if (!vaultPath) {
+  ensureProjectTrustForExplicitWrite(scope: PiPackageScope): boolean {
+    const projectPath = this.project.getProjectPath()
+    if (!projectPath) {
       if (scope === 'project') {
-        throw new Error('No vault is currently open.')
+        throw new Error('No project is currently open.')
       }
       return false
     }
-    const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+    const trust = evaluateProjectTrust(projectPath, { piAgentDir: this.agentDir })
     if (scope === 'project' && trust.state === 'not_needed') {
-      setVaultTrustDecision(vaultPath, 'approved', { piAgentDir: this.agentDir })
+      setProjectTrustDecision(projectPath, 'approved', { piAgentDir: this.agentDir })
       this.ensurePackageService().setProjectTrusted(true)
-      this.vault.setProjectTrusted?.(vaultPath, true)
+      this.project.setProjectTrusted?.(projectPath, true)
       this.extensionManager.getSettingsStore().updateContext({
         agentDir: this.agentDir,
-        vaultPath,
+        projectPath,
         projectTrusted: true
       })
       return true
@@ -948,7 +948,7 @@ export class PiSdkService {
     scope: PiPackageScope,
     state: PiExtensionOverrideState
   ): Promise<PiBuiltinExtensionStatus[]> {
-    this.ensureVaultTrustForExplicitWrite(scope)
+    this.ensureProjectTrustForExplicitWrite(scope)
     const pkgSvc = this.ensurePackageService()
     await pkgSvc.getSettingsManager().reload()
     await setBuiltinExtensionState(pkgSvc.getSettingsManager(), id, scope, state)
@@ -961,7 +961,7 @@ export class PiSdkService {
     scope: PiPackageScope,
     enabled: boolean
   ): Promise<PiframeExtensionDescriptor[]> {
-    this.ensureVaultTrustForExplicitWrite(scope)
+    this.ensureProjectTrustForExplicitWrite(scope)
     await this.ensureResourcesLoaded()
     const pkgSvc = this.ensurePackageService()
     await pkgSvc.getSettingsManager().reload()
@@ -988,9 +988,9 @@ export class PiSdkService {
     await this.ensureResourcesLoaded()
     const pkgSvc = this.ensurePackageService()
     const resolvedPaths = await pkgSvc.resolveResources().catch(() => null)
-    const vaultPath = this.vault.getVaultPath()
+    const projectPath = this.project.getProjectPath()
     const projectTrusted =
-      evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir }).state === 'approved'
+      evaluateProjectTrust(projectPath, { piAgentDir: this.agentDir }).state === 'approved'
     return listDiscoveredSkills(resolvedPaths, projectTrusted)
   }
 
@@ -999,7 +999,7 @@ export class PiSdkService {
     scope: PiPackageScope,
     enabled: boolean
   ): Promise<PiSkillDescriptor[]> {
-    this.ensureVaultTrustForExplicitWrite(scope)
+    this.ensureProjectTrustForExplicitWrite(scope)
     await this.ensureResourcesLoaded()
     const pkgSvc = this.ensurePackageService()
     await pkgSvc.getSettingsManager().reload()
@@ -1021,20 +1021,20 @@ export class PiSdkService {
     await this.ensureResourcesLoaded()
     const pkgSvc = this.ensurePackageService()
     await pkgSvc.getSettingsManager().reload()
-    return getCodemodeSettings(pkgSvc.getSettingsManager(), this.vault.getVaultPath() !== null)
+    return getCodemodeSettings(pkgSvc.getSettingsManager(), this.project.getProjectPath() !== null)
   }
 
   async updateCodemodeSettings(
     scope: PiPackageScope,
     patch: PiCodemodeSettingsPatch
   ): Promise<PiCodemodeSettingsState> {
-    this.ensureVaultTrustForExplicitWrite(scope)
+    this.ensureProjectTrustForExplicitWrite(scope)
     const pkgSvc = this.ensurePackageService()
     await pkgSvc.getSettingsManager().reload()
     const next = await updateCodemodeSettings({
       settingsManager: pkgSvc.getSettingsManager(),
       agentDir: this.agentDir,
-      vaultPath: this.vault.getVaultPath(),
+      projectPath: this.project.getProjectPath(),
       scope,
       patch
     })
@@ -1047,20 +1047,20 @@ export class PiSdkService {
   // ===========================================================================
 
   private async getMcpContext(): Promise<{
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
     builtinMcpEnabled: boolean
     replacedBy?: string
   }> {
     await this.ensureResourcesLoaded()
-    const vaultPath = this.vault.getVaultPath()
-    const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+    const projectPath = this.project.getProjectPath()
+    const trust = evaluateProjectTrust(projectPath, { piAgentDir: this.agentDir })
     const pkgSvc = this.ensurePackageService()
     await pkgSvc.getSettingsManager().reload()
     const builtins = listBuiltinExtensions(pkgSvc.getSettingsManager(), this.resourceLoader)
     const mcp = builtins.find((b) => b.id === 'mcp')
     return {
-      vaultPath,
+      projectPath,
       projectTrusted: trust.state === 'approved',
       builtinMcpEnabled: mcp?.effectiveEnabled ?? true,
       ...(mcp?.replacedBy ? { replacedBy: mcp.replacedBy } : {})
@@ -1087,9 +1087,9 @@ export class PiSdkService {
     config: PiMcpServerConfigInput,
     previousName?: string
   ): Promise<PiMcpState> {
-    const projectTrusted = this.ensureVaultTrustForExplicitWrite(scope)
+    const projectTrusted = this.ensureProjectTrustForExplicitWrite(scope)
     this.mcpService.saveServer({
-      vaultPath: this.vault.getVaultPath(),
+      projectPath: this.project.getProjectPath(),
       projectTrusted,
       name,
       scope,
@@ -1101,9 +1101,9 @@ export class PiSdkService {
   }
 
   async removeMcpServer(name: string, scope: PiPackageScope): Promise<PiMcpState> {
-    const projectTrusted = this.ensureVaultTrustForExplicitWrite(scope)
+    const projectTrusted = this.ensureProjectTrustForExplicitWrite(scope)
     this.mcpService.removeServer({
-      vaultPath: this.vault.getVaultPath(),
+      projectPath: this.project.getProjectPath(),
       projectTrusted,
       name,
       scope
@@ -1118,11 +1118,11 @@ export class PiSdkService {
     asProjectOverride = false
   ): Promise<PiMcpState> {
     const projectTrusted = asProjectOverride
-      ? this.ensureVaultTrustForExplicitWrite('project')
-      : evaluateVaultTrust(this.vault.getVaultPath(), { piAgentDir: this.agentDir }).state ===
+      ? this.ensureProjectTrustForExplicitWrite('project')
+      : evaluateProjectTrust(this.project.getProjectPath(), { piAgentDir: this.agentDir }).state ===
         'approved'
     this.mcpService.patchServer({
-      vaultPath: this.vault.getVaultPath(),
+      projectPath: this.project.getProjectPath(),
       projectTrusted,
       name,
       patch,
@@ -1136,9 +1136,9 @@ export class PiSdkService {
     scope: PiPackageScope,
     value: boolean | null
   ): Promise<PiMcpState> {
-    const projectTrusted = this.ensureVaultTrustForExplicitWrite(scope)
+    const projectTrusted = this.ensureProjectTrustForExplicitWrite(scope)
     this.mcpService.setAutoEnableCodemode({
-      vaultPath: this.vault.getVaultPath(),
+      projectPath: this.project.getProjectPath(),
       projectTrusted,
       scope,
       value
@@ -1150,7 +1150,7 @@ export class PiSdkService {
   async startMcpOAuthLogin(serverName: string): Promise<{ flowId: string }> {
     const context = await this.getMcpContext()
     return this.mcpService.startOAuthLogin({
-      vaultPath: context.vaultPath,
+      projectPath: context.projectPath,
       projectTrusted: context.projectTrusted,
       serverName
     })
@@ -1167,7 +1167,7 @@ export class PiSdkService {
   async logoutMcpServer(serverName: string): Promise<PiMcpState> {
     const context = await this.getMcpContext()
     this.mcpService.logoutServer({
-      vaultPath: context.vaultPath,
+      projectPath: context.projectPath,
       projectTrusted: context.projectTrusted,
       serverName
     })
@@ -1184,8 +1184,8 @@ export class PiSdkService {
   // ===========================================================================
 
   async listSessions(): Promise<PiSessionSummary[]> {
-    if (!this.vault.getVaultPath()) return []
-    const unreadSet = new Set(this.vault.getUnreadSessionIds())
+    if (!this.project.getProjectPath()) return []
+    const unreadSet = new Set(this.project.getUnreadSessionIds())
     const { summaries: scanned, incomplete } = this.scanSessions(unreadSet, false)
     const result: PiSessionSummary[] = []
     const validSessionIds = new Set<string>()
@@ -1221,7 +1221,7 @@ export class PiSdkService {
     }
 
     // Prune stale unread ids that are neither on disk nor active in memory (I1).
-    if (!incomplete) this.vault.pruneUnreadSessions(validSessionIds)
+    if (!incomplete) this.project.pruneUnreadSessions(validSessionIds)
 
     return result
   }
@@ -1289,9 +1289,9 @@ export class PiSdkService {
   }
 
   async createSession(title?: string, ownerWindowId?: number): Promise<PiSessionSummary> {
-    const vaultPath = this.requireVaultPath()
-    const sessionsDir = this.repository.configure(vaultPath, true)
-    const sessionManager = SessionManager.create(vaultPath, sessionsDir)
+    const projectPath = this.requireProjectPath()
+    const sessionsDir = this.repository.configure(projectPath, true)
+    const sessionManager = SessionManager.create(projectPath, sessionsDir)
     const sessionId = sessionManager.getSessionId()
     const sessionFile = sessionManager.getSessionFile()
     if (!sessionFile) {
@@ -1347,17 +1347,17 @@ export class PiSdkService {
     this.assertSessionAccessible(sessionId, windowId)
     const file = this.resolveSessionFile(sessionId)
     if (!file) return []
-    const vaultPath = this.requireVaultPath()
+    const projectPath = this.requireProjectPath()
     const manager = this.sessions.get(sessionId)?.sessionManager ?? this.registry.opened.get(sessionId)
     const messages = manager
       ? buildMessagesFromBranch(manager.getBranch() as unknown as RawSessionEntry[], {
-          vaultPath,
+          projectPath,
           piframeHomeDir: this.piframeHomeDir,
           checkDisk: true
         })
       : readSessionMessagesFromDisk(file, {
           id: sessionId,
-          vault: vaultPath,
+          project: projectPath,
           piframeHomeDir: this.piframeHomeDir
         })
     if (this.thinkingDurations.size === 0) return messages
@@ -1394,7 +1394,7 @@ export class PiSdkService {
     if (!file) return null
     return readToolResultOutputFromDisk(file, toolCallId, {
       id: sessionId,
-      vault: this.requireVaultPath()
+      project: this.requireProjectPath()
     })
   }
 
@@ -1405,7 +1405,7 @@ export class PiSdkService {
     this.sessionLastWindow.delete(id)
     this.repository.forget(id)
     this.searchIndex.invalidate(id)
-    this.vault.setSessionUnread(id, false)
+    this.project.setSessionUnread(id, false)
     this.emit({ sessionId: id, type: 'session_deleted' })
   }
 
@@ -1452,10 +1452,10 @@ export class PiSdkService {
   }
 
   async searchSessions(query: string): Promise<PiSessionSearchMatch[]> {
-    const vaultPath = this.vault.getVaultPath()
-    if (!vaultPath) return []
+    const projectPath = this.project.getProjectPath()
+    if (!projectPath) return []
     const sessions = await this.listSessions()
-    return this.searchIndex.search(query, sessions, vaultPath)
+    return this.searchIndex.search(query, sessions, projectPath)
   }
 
   async setViewedSession(sessionId: string | null, windowId = 0): Promise<void> {
@@ -1463,8 +1463,8 @@ export class PiSdkService {
     if (windowId > 0) {
       this.sessionLastWindow.set(sessionId, windowId)
     }
-    if (this.vault.isSessionUnread(sessionId)) {
-      this.vault.setSessionUnread(sessionId, false)
+    if (this.project.isSessionUnread(sessionId)) {
+      this.project.setSessionUnread(sessionId, false)
       const updated = this.refreshSessionSummary(sessionId, { status: 'idle' })
       this.emit({ sessionId, type: 'session_updated', session: updated })
     }
@@ -1474,25 +1474,25 @@ export class PiSdkService {
   // Chat Media & File Attachment Staging / Cleanup
   // ===========================================================================
 
-  private getAttachmentVaultContext(): {
-    vaultPath: string | null
-    isProtectedVaultPath: (relPath: string) => boolean
+  private getAttachmentProjectContext(): {
+    projectPath: string | null
+    isProtectedProjectPath: (relPath: string) => boolean
   } {
     return {
-      vaultPath: this.vault.getVaultPath(),
-      isProtectedVaultPath: (relPath: string) =>
-        Boolean(this.vault.isProtectedDiskPath?.(relPath) || this.vault.isProtectedPath?.(relPath))
+      projectPath: this.project.getProjectPath(),
+      isProtectedProjectPath: (relPath: string) =>
+        Boolean(this.project.isProtectedDiskPath?.(relPath) || this.project.isProtectedPath?.(relPath))
     }
   }
 
   async stageChatMedia(entries: MediaStagingInput[]): Promise<StagedChatMediaResult> {
-    return this.media.stage(entries, this.getAttachmentVaultContext())
+    return this.media.stage(entries, this.getAttachmentProjectContext())
   }
 
-  async stageVaultChatMedia(relPath: string): Promise<StagedChatMediaResult> {
-    const vaultPath = this.requireVaultPath()
-    return this.media.stageVault(vaultPath, relPath, (rel) =>
-      Boolean(this.vault.isProtectedPath?.(rel) || this.vault.isProtectedDiskPath?.(rel))
+  async stageProjectChatMedia(relPath: string): Promise<StagedChatMediaResult> {
+    const projectPath = this.requireProjectPath()
+    return this.media.stageProject(projectPath, relPath, (rel) =>
+      Boolean(this.project.isProtectedPath?.(rel) || this.project.isProtectedDiskPath?.(rel))
     )
   }
 
@@ -1547,7 +1547,7 @@ export class PiSdkService {
     if (windowId !== undefined && this.registry.owner(sessionId) === null) {
       this.claimSession(windowId, sessionId)
     }
-    this.requireVaultPath()
+    this.requireProjectPath()
     const managed = await this.ensureManagedSession(sessionId)
 
     this.assertSessionAccessible(sessionId, windowId)
@@ -1575,7 +1575,7 @@ export class PiSdkService {
     const images = imageAttachments.length > 0 ? this.media.prepare(imageAttachments) : undefined
     const preparedFiles =
       fileAttachments.length > 0
-        ? this.media.commitFiles(sessionId, fileAttachments, this.getAttachmentVaultContext())
+        ? this.media.commitFiles(sessionId, fileAttachments, this.getAttachmentProjectContext())
         : null
 
     const filesPrefix =
@@ -1782,7 +1782,7 @@ export class PiSdkService {
   }
 
   async getLiveState(sessionId?: string): Promise<PiLiveState | null> {
-    if (!this.vault.getVaultPath()) return null
+    if (!this.project.getProjectPath()) return null
     const pkgSvc = this.ensurePackageService()
     const settings = pkgSvc.getSettingsManager()
     const rt = await this.authManager.getRuntime()
@@ -2145,7 +2145,7 @@ export class PiSdkService {
     if (windowId !== undefined && windowId > 0 && this.resolveSessionFile(sessionId)) {
       this.sessionLastWindow.set(sessionId, windowId)
     }
-    const vaultPath = this.requireVaultPath()
+    const projectPath = this.requireProjectPath()
     const managed = await this.ensureManagedSession(sessionId)
     this.assertSessionAccessible(sessionId, windowId)
     this.requireSessionFile(sessionId)
@@ -2188,7 +2188,7 @@ export class PiSdkService {
       .filter(Boolean)
 
     return {
-      vaultName: path.basename(vaultPath) || vaultPath,
+      projectName: path.basename(projectPath) || projectPath,
       loadedExtensions,
       loadedSkills,
       recentTurns,
@@ -2202,7 +2202,7 @@ export class PiSdkService {
     callId: string,
     task: string
   ): Promise<VoiceDelegationResult> {
-    const vaultPath = this.requireVaultPath()
+    const projectPath = this.requireProjectPath()
     const managed = await this.ensureManagedSession(sessionId)
     await this.ensureResourcesLoaded()
 
@@ -2210,7 +2210,7 @@ export class PiSdkService {
     const settingsManager = pkgSvc.getSettingsManager()
     const modelRuntime = await this.authManager.getRuntime()
 
-    const childSessionManager = SessionManager.inMemory(vaultPath)
+    const childSessionManager = SessionManager.inMemory(projectPath)
     const seedMessages = managed.sessionManager.buildSessionContext().messages
     for (const msg of seedMessages) {
       const raw = msg as unknown as { role?: unknown }
@@ -2227,11 +2227,11 @@ export class PiSdkService {
       }
     }
 
-    const childResourceLoader = this.createResourceLoader(vaultPath, settingsManager)
+    const childResourceLoader = this.createResourceLoader(projectPath, settingsManager)
     await childResourceLoader.reload()
 
     const { session: childSession } = await createAgentSession({
-      cwd: vaultPath,
+      cwd: projectPath,
       agentDir: this.agentDir,
       modelRuntime,
       model: managed.session.model,
@@ -2618,7 +2618,7 @@ export class PiSdkService {
     }
 
     const unread = !this.isSessionViewed(sessionId) ? 'unread' : 'idle'
-    this.vault.setSessionUnread(sessionId, unread === 'unread')
+    this.project.setSessionUnread(sessionId, unread === 'unread')
     if (userText) {
       managed.lastUserMessageAt = baseTs
     }
@@ -2656,7 +2656,7 @@ export class PiSdkService {
     await Promise.allSettled([...this.recyclingSessions.values()])
     this.recyclingSessions.clear()
     this.resourceLoader = null
-    this.resourceLoaderVaultPath = null
+    this.resourceLoaderProjectPath = null
     this.pendingExtensionCacheReset = false
     this.packageService = null
     this.resourcesReadyPromise = null
@@ -2667,9 +2667,9 @@ export class PiSdkService {
   // ===========================================================================
 
   private resolveSessionFile(id: string): string | null {
-    const vault = this.vault.getVaultPath()
-    if (!vault) return null
-    this.repository.configure(vault)
+    const project = this.project.getProjectPath()
+    if (!project) return null
+    this.repository.configure(project)
     const managed = this.sessions.get(id)
     const file = managed?.sessionFile ?? this.registry.opened.get(id)?.getSessionFile()
     if (!file) return this.repository.find(id)
@@ -2688,7 +2688,7 @@ export class PiSdkService {
 
   private requireSessionFile(id: string): string {
     const file = this.resolveSessionFile(id)
-    if (!file) throw new Error('Session is missing or does not belong to this vault.')
+    if (!file) throw new Error('Session is missing or does not belong to this project.')
     return file
   }
 
@@ -2733,12 +2733,12 @@ export class PiSdkService {
   ): Promise<ManagedSession> {
     await this.ensureResourcesLoaded()
     const resourceEpoch = this.resourceEpoch
-    const vaultPath = this.requireVaultPath()
+    const projectPath = this.requireProjectPath()
     const pkgSvc = this.ensurePackageService()
     const settingsManager = pkgSvc.getSettingsManager()
     const modelRuntime = await this.authManager.getRuntime()
 
-    const sessionResourceLoader = this.createResourceLoader(vaultPath, settingsManager)
+    const sessionResourceLoader = this.createResourceLoader(projectPath, settingsManager)
     await sessionResourceLoader.reload()
 
     const sessionChanged = (): boolean => {
@@ -2752,7 +2752,7 @@ export class PiSdkService {
       throw new Error('Session changed while loading resources.')
     }
     const { session } = await createAgentSession({
-      cwd: vaultPath,
+      cwd: projectPath,
       agentDir: this.agentDir,
       modelRuntime,
       resourceLoader: sessionResourceLoader,
@@ -2882,7 +2882,7 @@ export class PiSdkService {
     }
 
     const piframeHook: PiframeSessionUiHook = {
-      apiVersion: 1,
+      apiVersion: 2,
       sessionId,
       requestChatBlock: async <T = unknown>(options: {
         requestType: string
@@ -3073,7 +3073,7 @@ export class PiSdkService {
         this.cancelPendingPrompts(managed)
         this.emit({ sessionId, type: 'agent_end' })
         const unread = !this.isSessionViewed(sessionId) ? 'unread' : 'idle'
-        this.vault.setSessionUnread(sessionId, unread === 'unread')
+        this.project.setSessionUnread(sessionId, unread === 'unread')
         const updated = this.refreshSessionSummary(sessionId, { status: unread })
         this.emit({ sessionId, type: 'session_updated', session: updated })
         this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
@@ -3320,7 +3320,7 @@ export class PiSdkService {
     activeTools?: ReadonlyMap<string, PiToolActivity>
   ): PiChatMessage | null {
     return mapAgentMessage(raw, activeTools, {
-      vaultPath: this.vault.getVaultPath(),
+      projectPath: this.project.getProjectPath(),
       piframeHomeDir: this.piframeHomeDir,
       checkDisk: true
     })
@@ -3397,7 +3397,7 @@ export class PiSdkService {
         ? 'awaiting_input'
         : managed.busy || this.hasActiveVoiceDelegation(managed.id)
           ? 'working'
-          : this.vault.isSessionUnread(managed.id)
+          : this.project.isSessionUnread(managed.id)
             ? 'unread'
             : 'idle'
     return {
@@ -3435,7 +3435,7 @@ export class PiSdkService {
   }
 
   private scanSessions(unread: ReadonlySet<string>, fromWatcher: boolean) {
-    this.repository.configure(this.requireVaultPath())
+    this.repository.configure(this.requireProjectPath())
     const scan = this.repository.scan(unread)
     const seen = new Set(scan.summaries.map(item => item.id))
     this.registry.reconcile(seen, scan.missing, (id, previousFile) => {
@@ -3462,8 +3462,8 @@ export class PiSdkService {
   }
 
   private handleExternalSessionsChange(): void {
-    if (this.disposed || !this.vault.getVaultPath()) return
-    this.scanSessions(new Set(this.vault.getUnreadSessionIds()), true)
+    if (this.disposed || !this.project.getProjectPath()) return
+    this.scanSessions(new Set(this.project.getUnreadSessionIds()), true)
   }
 
   private refreshSessionSummary(
@@ -3475,7 +3475,7 @@ export class PiSdkService {
     const disk = sessionFile ? this.repository.summary(sessionId, sessionFile) : null
     const now = Date.now()
 
-    const unreadStatus: PiSessionStatus = this.vault.isSessionUnread(sessionId) ? 'unread' : 'idle'
+    const unreadStatus: PiSessionStatus = this.project.isSessionUnread(sessionId) ? 'unread' : 'idle'
     const liveStatus: PiSessionStatus = managed
       ? managed.pendingDialog || managed.pendingChatBlock
         ? 'awaiting_input'
@@ -3545,12 +3545,12 @@ export class PiSdkService {
 
     if (this.disposed || managed.userRenamed) return
 
-    const vaultPath = this.vault.getVaultPath()
-    if (vaultPath && this.vault.setProjectTrusted) {
-      const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
-      this.vault.setProjectTrusted(vaultPath, trust.state === 'approved')
+    const projectPath = this.project.getProjectPath()
+    if (projectPath && this.project.setProjectTrusted) {
+      const trust = evaluateProjectTrust(projectPath, { piAgentDir: this.agentDir })
+      this.project.setProjectTrusted(projectPath, trust.state === 'approved')
     }
-    const config = this.vault.getSettings().threadTitleGeneration
+    const config = this.project.getSettings().threadTitleGeneration
     if (!config?.enabled || !config.provider || !config.modelId) return
 
     if (promptError && promptError.trim().length > 0) {
@@ -3680,7 +3680,7 @@ export class PiSdkService {
       this.emit({ sessionId: managed.id, type: 'agent_end' })
       if (sessionFile) {
         const unread = !this.isSessionViewed(managed.id) ? 'unread' : 'idle'
-        this.vault.setSessionUnread(managed.id, unread === 'unread')
+        this.project.setSessionUnread(managed.id, unread === 'unread')
         const updated = this.refreshSessionSummary(managed.id, { status: unread })
         this.emit({ sessionId: managed.id, type: 'session_updated', session: updated })
         const live = await this.getLiveState(managed.id).catch(() => null)

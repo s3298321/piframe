@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -146,7 +146,7 @@ function walkFiles(dir: string): string[] {
 }
 
 describe('piframe-opencourse file-backed backend integration', () => {
-  let vaultDir: string
+  let projectDir: string
   let rpcMap: Map<string, (params: unknown) => Promise<unknown> | unknown>
   let dispose: () => Promise<void>
 
@@ -157,12 +157,12 @@ describe('piframe-opencourse file-backed backend integration', () => {
   }
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-vault-'))
+    projectDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-project-'))
     rpcMap = new Map()
     const ctx: PiframeMainContext = {
       extensionId: 'piframe-opencourse',
       extensionDir: path.resolve(import.meta.dirname, '..'),
-      vaultPath: vaultDir,
+      projectPath: projectDir,
       registerRpc: (method, handler) => {
         rpcMap.set(method, handler)
       },
@@ -173,13 +173,13 @@ describe('piframe-opencourse file-backed backend integration', () => {
 
   afterEach(async () => {
     await dispose()
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(projectDir, { recursive: true, force: true })
   })
 
   it('imports a course ZIP into plain files (zero DB), grades quizzes, enforces Python env gate, runs Python, scaffolds projects, and runs FSRS review', async () => {
-    // Opening a clean vault must NOT eagerly create .piframe/ or viz-bridge.js
-    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
-    expect(existsSync(path.join(vaultDir, '.pi'))).toBe(false)
+    // Opening a clean project must NOT eagerly create .piframe/ or viz-bridge.js
+    expect(existsSync(path.join(projectDir, '.piframe'))).toBe(false)
+    expect(existsSync(path.join(projectDir, '.pi'))).toBe(false)
 
     const manifest = {
       schema_version: '1.9',
@@ -261,23 +261,23 @@ describe('piframe-opencourse file-backed backend integration', () => {
     if (imported.status !== 'ok') return
     const courseId = imported.courseId
 
-    // Verify zero SQLite/DB files exist anywhere in the vault!
-    const allFiles = walkFiles(vaultDir)
+    // Verify zero SQLite/DB files exist anywhere in the project!
+    const allFiles = walkFiles(projectDir)
     expect(allFiles.some((f) => f.endsWith('.db') || f.endsWith('.sqlite'))).toBe(false)
 
     // Verify viz-bridge was lazily written with a .gitignore covering it
     expect(
-      existsSync(path.join(vaultDir, '.piframe/extension-data/piframe-opencourse/viz-bridge.js'))
+      existsSync(path.join(projectDir, '.piframe/extension-data/piframe-opencourse/viz-bridge.js'))
     ).toBe(true)
     expect(
       readFileSync(
-        path.join(vaultDir, '.piframe/extension-data/piframe-opencourse/.gitignore'),
+        path.join(projectDir, '.piframe/extension-data/piframe-opencourse/.gitignore'),
         'utf8'
       )
     ).toBe('viz-bridge.js\n')
     const vizHtml = readFileSync(
       path.join(
-        vaultDir,
+        projectDir,
         '.pi/piframe-extension-data/piframe-opencourse/courses',
         courseId,
         'package/assets/viz/demo/index.html'
@@ -337,7 +337,7 @@ describe('piframe-opencourse file-backed backend integration', () => {
     // Select an existing system Python 3 (if installed) and execute notebook, lesson cell, and exercise!
     const sysPy = findSystemPython3()
     if (sysPy) {
-      await call('env.select', { courseId, pythonPath: sysPy, setAsVaultDefault: true })
+      await call('env.select', { courseId, pythonPath: sysPy, setAsProjectDefault: true })
 
       // Persistent course notebook execution across two cells
       const saveRes = await call<{ ok: boolean; document: NotebookDocument }>('notebook.save', {
@@ -487,7 +487,7 @@ describe('piframe-opencourse file-backed backend integration', () => {
   })
 
   it('enforces project trust via ctx.settings when reading and persisting Python interpreter config', async () => {
-    const trustedVault = mkdtempSync(path.join(tmpdir(), 'piframe-oc-trust-'))
+    const trustedProject = mkdtempSync(path.join(tmpdir(), 'piframe-oc-trust-'))
     const localRpc = new Map<string, (params: unknown) => Promise<unknown> | unknown>()
     let trusted = false
     const backing: Record<string, unknown> = {}
@@ -496,19 +496,19 @@ describe('piframe-opencourse file-backed backend integration', () => {
       get: (key, scope) => (scope === 'project' && !trusted ? undefined : backing[key]),
       set: (key, value, scope) => {
         if (scope === 'project' && !trusted) {
-          throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+          throw new Error('Cannot save project-local extension settings: the current project is not trusted.')
         }
         backing[key] = value
       },
       delete: (key, scope) => {
         if (scope === 'project' && !trusted) {
-          throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+          throw new Error('Cannot save project-local extension settings: the current project is not trusted.')
         }
         delete backing[key]
       },
       reset: (scope) => {
         if (scope === 'project' && !trusted) {
-          throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+          throw new Error('Cannot save project-local extension settings: the current project is not trusted.')
         }
         for (const k of Object.keys(backing)) delete backing[k]
       }
@@ -517,7 +517,7 @@ describe('piframe-opencourse file-backed backend integration', () => {
     const localDispose = activate({
       extensionId: 'piframe-opencourse',
       extensionDir: path.resolve(import.meta.dirname, '..'),
-      vaultPath: trustedVault,
+      projectPath: trustedProject,
       registerRpc: (method, handler) => {
         localRpc.set(method, handler)
       },
@@ -539,13 +539,13 @@ describe('piframe-opencourse file-backed backend integration', () => {
       if (!readyPy) return
 
       await expect(
-        localCall('env.select', { pythonPath: readyPy, setAsVaultDefault: true })
+        localCall('env.select', { pythonPath: readyPy, setAsProjectDefault: true })
       ).rejects.toThrow(/not trusted/i)
 
       trusted = true
-      await localCall('env.select', { pythonPath: readyPy, setAsVaultDefault: true })
+      await localCall('env.select', { pythonPath: readyPy, setAsProjectDefault: true })
       const selTrusted = await localCall<{ pythonPath: string | null; source: string }>('env.getSelection', {})
-      expect(selTrusted.source).toBe('vault')
+      expect(selTrusted.source).toBe('project')
       expect(selTrusted.pythonPath).toBeTruthy()
 
       trusted = false
@@ -554,7 +554,74 @@ describe('piframe-opencourse file-backed backend integration', () => {
       expect(selUntrusted.pythonPath).toBeNull()
     } finally {
       await localDispose()
-      rmSync(trustedVault, { recursive: true, force: true })
+      rmSync(trustedProject, { recursive: true, force: true })
     }
+  })
+
+  it('upgrades legacy piframe-asset://vault/ viz-bridge script tags when opening an already-imported course', async () => {
+    const courseId = '22222222-2222-4222-8222-222222222222'
+    const courseRoot = path.join(
+      projectDir,
+      '.pi/piframe-extension-data/piframe-opencourse/courses',
+      courseId
+    )
+    const vizRel = 'assets/viz/legacy/index.html'
+    const vizPath = path.join(courseRoot, 'package', vizRel)
+    mkdirSync(path.dirname(vizPath), { recursive: true })
+    writeFileSync(
+      vizPath,
+      '<!doctype html><html><body><p>Legacy Viz</p><style data-opencourse-bridge>::highlight(oc-ask-quote) { background: rgba(160, 160, 168, 0.32); }</style><script data-opencourse-bridge src="piframe-asset://vault/.piframe/extension-data/piframe-opencourse/viz-bridge.js"></script></body></html>',
+      'utf8'
+    )
+    writeFileSync(
+      path.join(courseRoot, 'document.json'),
+      JSON.stringify({
+        version: 1,
+        courseId,
+        revision: 1,
+        source: 'imported',
+        importedAt: new Date().toISOString(),
+        manifest: {
+          schema_version: '1.9',
+          slug: 'legacy-course',
+          title: 'Legacy Course',
+          version: '1.0.0',
+          modules: [
+            {
+              slug: 'basics',
+              title: 'Basics',
+              lessons: [
+                {
+                  slug: 'l1',
+                  title: 'Lesson One',
+                  blocks: [
+                    { type: 'visualization', slug: 'v1', src: vizRel, title: 'Legacy Viz' }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    const view = await call<CourseView>('courses.get', { courseId })
+    expect(view.courseId).toBe(courseId)
+
+    const upgraded = readFileSync(vizPath, 'utf8')
+    expect(upgraded).toContain(
+      'src="piframe-asset://project/.piframe/extension-data/piframe-opencourse/viz-bridge.js"'
+    )
+    expect(upgraded).not.toContain('piframe-asset://vault/')
+    expect(upgraded.match(/<script\b[^>]*\bdata-opencourse-bridge\b[^>]*>/gi)).toHaveLength(1)
+    expect(
+      existsSync(path.join(projectDir, '.piframe/extension-data/piframe-opencourse/viz-bridge.js'))
+    ).toBe(true)
+
+    await call<CourseView>('courses.get', { courseId })
+    const secondRead = readFileSync(vizPath, 'utf8')
+    expect(secondRead).toBe(upgraded)
+    expect(secondRead.match(/<script\b[^>]*\bdata-opencourse-bridge\b[^>]*>/gi)).toHaveLength(1)
   })
 })

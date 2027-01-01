@@ -81,7 +81,7 @@ describe('WorkspaceView core-owned FilePaneHeader & ctx.header', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="folder/note.md"
           themeState={THEME}
           fileHandler={NOTE_HANDLER}
@@ -174,7 +174,7 @@ describe('WorkspaceView core-owned FilePaneHeader & ctx.header', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="art/diagram.svg"
           themeState={THEME}
           fileHandler={SVG_HANDLER}
@@ -229,7 +229,7 @@ describe('WorkspaceView core-owned FilePaneHeader & ctx.header', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="code.ts"
           themeState={THEME}
           fileHandler={NOTE_HANDLER}
@@ -289,7 +289,7 @@ describe('WorkspaceView core-owned FilePaneHeader & ctx.header', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="diagram.svg"
           themeState={THEME}
           fileHandler={SVG_HANDLER}
@@ -311,7 +311,7 @@ describe('WorkspaceView core-owned FilePaneHeader & ctx.header', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="archive.bin"
           themeState={THEME}
           fileHandler={null}
@@ -350,7 +350,7 @@ describe('WorkspaceView core-owned FilePaneHeader & ctx.header', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="secret.md"
           activeNodeLocked={true}
           themeState={THEME}
@@ -400,7 +400,7 @@ describe('WorkspaceView core-owned FilePaneHeader & ctx.header', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="art/diagram.svg"
           themeState={THEME}
           fileHandler={SVG_HANDLER}
@@ -421,7 +421,7 @@ describe('WorkspaceView core-owned FilePaneHeader & ctx.header', () => {
     act(() => {
       root.render(
         <WorkspaceView
-          vaultPath="/vault"
+          projectPath="/project"
           activeFilePath="notes/doc.md"
           themeState={THEME}
           fileHandler={NOTE_HANDLER}

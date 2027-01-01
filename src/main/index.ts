@@ -18,7 +18,7 @@ import {
 import { IPC_CHANNELS } from '../shared/ipc'
 import {
   PROVIDER_SETTING_KEYS,
-  SHARED_VAULT_SETTING_KEYS,
+  SHARED_PROJECT_SETTING_KEYS,
   type ChatAttachment,
   type ChatBlockResponse,
   type ChatQuote,
@@ -45,13 +45,14 @@ import {
   type TerminalCreateOptions,
   type ThemeId,
   type ThemeState,
-  type VaultSettings,
-  type VaultState,
-  type VaultTreeNode,
+  type ProjectSettings,
+  type ProjectState,
+  type ProjectTreeNode,
   type WindowContextInfo
 } from '../shared/types'
 import { DictationService } from './dictation'
 import { createApplicationMenuController, type ApplicationMenuController } from './menu'
+import { allowSessionPermission } from './permissions'
 import {
   PIFRAME_EXT_SCHEME_PRIVILEGE,
   PiframeExtensionManager,
@@ -71,15 +72,15 @@ import { TerminalManager } from './terminal'
 import {
   PIFRAME_ASSET_SCHEME_PRIVILEGE,
   registerPiframeAssetProtocol,
-  scaffoldExampleVault,
-  shouldBlockVaultFrameNavigation,
-  shouldBlockVaultFrameRequest,
+  scaffoldExampleProject,
+  shouldBlockProjectFrameNavigation,
+  shouldBlockProjectFrameRequest,
   UNREGISTERED_FILE_LAYER_STATUS,
-  VAULT_ASSET_ORIGIN,
-  VaultFrameTrustTracker,
-  VaultManager,
-  VaultPathError
-} from './vault'
+  PROJECT_ASSET_ORIGIN,
+  ProjectFrameTrustTracker,
+  ProjectManager,
+  ProjectPathError
+} from './project'
 import { VoiceService, wantsMic } from './voice'
 import { createShutdownController } from './shutdown'
 import { createElectronAppUpdater, type AppUpdater } from './updates'
@@ -136,13 +137,13 @@ protocol.registerSchemesAsPrivileged([
 const windows = new Set<BrowserWindow>()
 const windowContexts = new Map<number, WindowContextInfo>()
 const terminalOpenByWindow = new Map<number, boolean>()
-const vaultFrameTrustTracker = new VaultFrameTrustTracker()
+const projectFrameTrustTracker = new ProjectFrameTrustTracker()
 let transitioningWelcomeWindow: BrowserWindow | null = null
 const opaqueWindows = new WeakSet<BrowserWindow>()
-let vaultOpenInFlight: Promise<VaultState> | null = null
+let projectOpenInFlight: Promise<ProjectState> | null = null
 const pendingWindowReadyCallbacks = new Map<number, () => void>()
 let currentTheme: ThemeId = 'bond'
-let vaultManager: VaultManager | null = null
+let projectManager: ProjectManager | null = null
 let navigationCoordinator: NavigationCoordinator | null = null
 let authManager: PiAuthManager | null = null
 let extensionManager: PiframeExtensionManager | null = null
@@ -165,26 +166,6 @@ let unsubSettingsEvents: (() => void) | null = null
 let unsubFileLayerStatus: (() => void) | null = null
 let shutdownPromise: Promise<void> | null = null
 const isDev = Boolean(process.env['ELECTRON_RENDERER_URL'])
-
-/**
- * Deny by default. Allow `'media'` ONLY when the request comes from the main frame,
- * requests audio-only media, and that WebContents currently holds the single-owner mic lease.
- */
-function allowPermission(permission: string, details: unknown, senderId?: number): boolean {
-  if (permission !== 'media') return false
-  const d = (details ?? {}) as { mediaTypes?: unknown; mediaType?: unknown }
-  const types = Array.isArray(d.mediaTypes)
-    ? (d.mediaTypes as unknown[])
-    : typeof d.mediaType === 'string'
-      ? [d.mediaType]
-      : []
-  return (
-    senderId !== undefined &&
-    wantsMic(senderId) &&
-    types.length > 0 &&
-    types.every((t) => t === 'audio')
-  )
-}
 
 function broadcastToWindows(
   channel: string,
@@ -225,7 +206,7 @@ function isWorkspaceWindow(win: BrowserWindow | null): win is BrowserWindow {
       !win.isDestroyed() &&
       !opaqueWindows.has(win) &&
       win !== transitioningWelcomeWindow &&
-      vaultManager?.getVaultPath() !== null
+      projectManager?.getProjectPath() !== null
   )
 }
 
@@ -270,9 +251,9 @@ function requireNavigationCoordinator(): NavigationCoordinator {
       },
       getSessionTargetWindowId: (sessionId) =>
         piService?.getSessionTargetWindowId(sessionId) ?? { windowId: null, wasBound: false },
-      getVaultPath: () => vaultManager?.getVaultPath() ?? null,
-      resolveExistingVaultEntry: (relPath) =>
-        requireVaultManager().validateExistingVaultPath(relPath),
+      getProjectPath: () => projectManager?.getProjectPath() ?? null,
+      resolveExistingProjectEntry: (relPath) =>
+        requireProjectManager().validateExistingProjectPath(relPath),
       getInstalledWorkspaces: () => {
         const exts = extensionManager?.getExtensions() ?? []
         const out: InstalledWorkspaceDescriptor[] = []
@@ -292,21 +273,21 @@ function requireNavigationCoordinator(): NavigationCoordinator {
         return out
       },
       getHiddenRibbonWorkspaces: () =>
-        vaultManager?.getVaultPath() !== null
-          ? (vaultManager?.getSettings().hiddenRibbonWorkspaces ?? [])
+        projectManager?.getProjectPath() !== null
+          ? (projectManager?.getSettings().hiddenRibbonWorkspaces ?? [])
           : [],
-      getFallbackActiveFile: () => vaultManager?.getActiveFile() ?? null
+      getFallbackActiveFile: () => projectManager?.getActiveFile() ?? null
     })
   }
   return navigationCoordinator
 }
 
 function extractSharedSettingsPatch(
-  patch: Partial<VaultSettings>,
-  updated: VaultSettings
-): Partial<VaultSettings> {
-  const shared: Partial<VaultSettings> = {}
-  for (const key of SHARED_VAULT_SETTING_KEYS) {
+  patch: Partial<ProjectSettings>,
+  updated: ProjectSettings
+): Partial<ProjectSettings> {
+  const shared: Partial<ProjectSettings> = {}
+  for (const key of SHARED_PROJECT_SETTING_KEYS) {
     if (patch[key] !== undefined) {
       ;(shared as Record<string, unknown>)[key] = updated[key]
     }
@@ -366,7 +347,7 @@ function syncWindowAppearance(win: BrowserWindow | null, state: ThemeState): voi
 
 function applyTheme(
   theme: ThemeId,
-  persistToVault: boolean,
+  persistToProject: boolean,
   options?: { syncWindows?: boolean }
 ): ThemeState {
   currentTheme = theme
@@ -383,12 +364,12 @@ function applyTheme(
   }
 
   if (
-    persistToVault &&
-    vaultManager !== null &&
-    vaultManager.getVaultPath() !== null &&
-    vaultManager.getSettings().theme !== theme
+    persistToProject &&
+    projectManager !== null &&
+    projectManager.getProjectPath() !== null &&
+    projectManager.getSettings().theme !== theme
   ) {
-    vaultManager.updateSettings({ theme })
+    projectManager.updateSettings({ theme })
   }
 
   if (shouldSyncWindows) {
@@ -397,19 +378,19 @@ function applyTheme(
   return state
 }
 
-function requireVaultManager(): VaultManager {
-  if (!vaultManager) {
-    throw new Error('VaultManager is not initialized.')
+function requireProjectManager(): ProjectManager {
+  if (!projectManager) {
+    throw new Error('ProjectManager is not initialized.')
   }
-  return vaultManager
+  return projectManager
 }
 
-async function clearVaultAssetOriginStorage(): Promise<void> {
+async function clearProjectAssetOriginStorage(): Promise<void> {
   try {
     if (!app.isReady()) return
     const defaultSession = session?.defaultSession
     if (!defaultSession || typeof defaultSession.clearStorageData !== 'function') return
-    await defaultSession.clearStorageData({ origin: VAULT_ASSET_ORIGIN })
+    await defaultSession.clearStorageData({ origin: PROJECT_ASSET_ORIGIN })
   } catch {
     // Best-effort storage clearing.
   }
@@ -433,37 +414,37 @@ function requireExtensionManager(): PiframeExtensionManager {
     extensionManager = new PiframeExtensionManager({
       navigation: {
         getActiveFile: (options) => nav.getActiveFile(options),
-        getNavigationHistory: (limit) => vaultManager?.getNavigationHistory(limit) ?? [],
+        getNavigationHistory: (limit) => projectManager?.getNavigationHistory(limit) ?? [],
         listWorkspaces: (options) => nav.listWorkspaces(options),
         getActiveWorkspace: (options) => nav.getActiveWorkspace(options),
         openFile: (relPath, options) => nav.openFile(relPath, options),
         openWorkspace: (target, options) => nav.openWorkspace(target, options),
         navigateWorkspace: (req, options) => nav.navigateWorkspace(req, options)
       },
-      vault: {
+      project: {
         files: {
-          stat: (relPath) => requireVaultManager().statFile(relPath),
-          readText: (relPath) => requireVaultManager().readText(relPath),
-          readBytes: (relPath) => requireVaultManager().readBytes(relPath),
+          stat: (relPath) => requireProjectManager().statFile(relPath),
+          readText: (relPath) => requireProjectManager().readText(relPath),
+          readBytes: (relPath) => requireProjectManager().readBytes(relPath),
           writeText: (relPath, content, expectedHash) =>
-            requireVaultManager().writeText(relPath, content, expectedHash),
+            requireProjectManager().writeText(relPath, content, expectedHash),
           writeBytes: (relPath, bytes, expectedHash) =>
-            requireVaultManager().writeBytes(relPath, bytes, expectedHash)
+            requireProjectManager().writeBytes(relPath, bytes, expectedHash)
         },
         setFileLayer: (layer) => {
-          vaultManager?.setFileLayer(layer)
+          projectManager?.setFileLayer(layer)
         },
         getFileLayerStatus: () =>
-          vaultManager?.getFileLayerStatus() ?? { ...UNREGISTERED_FILE_LAYER_STATUS },
+          projectManager?.getFileLayerStatus() ?? { ...UNREGISTERED_FILE_LAYER_STATUS },
         onFileLayerStatusChanged: (listener) =>
-          vaultManager?.onFileLayerStatusChanged(listener) ?? (() => {}),
+          projectManager?.onFileLayerStatusChanged(listener) ?? (() => {}),
         lockFileLayer: () => {
-          vaultManager?.lockFileLayer()
-          vaultFrameTrustTracker.clearAll()
-          void clearVaultAssetOriginStorage()
+          projectManager?.lockFileLayer()
+          projectFrameTrustTracker.clearAll()
+          void clearProjectAssetOriginStorage()
         },
         registerContextActionProvider: (extensionId, provider) =>
-          requireVaultManager().registerContextActionProvider(extensionId, provider)
+          requireProjectManager().registerContextActionProvider(extensionId, provider)
       },
       system: {
         onResume: (handler) => {
@@ -540,7 +521,7 @@ function normalizeImageWithElectron(
   }
 }
 
-function createPiService(vm: VaultManager): PiSdkService {
+function createPiService(vm: ProjectManager): PiSdkService {
   const service = new PiSdkService(vm, {
     authManager: requireAuthManager(),
     extensionManager: requireExtensionManager(),
@@ -580,7 +561,7 @@ async function disposePiService(): Promise<void> {
 }
 
 function ensurePiService(): PiSdkService {
-  const vm = requireVaultManager()
+  const vm = requireProjectManager()
   if (!piService) {
     piService = createPiService(vm)
   }
@@ -671,9 +652,9 @@ function computeCascadedWorkspaceBounds(
 }
 
 function openWorkspaceWindow(sourceWin: BrowserWindow | null, workspaceId: string): void {
-  const vm = requireVaultManager()
-  if (vm.getVaultPath() === null) {
-    throw new Error('No vault is currently open.')
+  const vm = requireProjectManager()
+  if (vm.getProjectPath() === null) {
+    throw new Error('No project is currently open.')
   }
   const cleanWorkspaceId =
     typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : 'files'
@@ -692,26 +673,26 @@ function openWorkspaceWindow(sourceWin: BrowserWindow | null, workspaceId: strin
   })
 }
 
-async function openVaultWithLifecycleInner(
-  vaultPath: string,
+async function openProjectWithLifecycleInner(
+  projectPath: string,
   requestingWindow?: BrowserWindow | null
-): Promise<VaultState> {
-  const vm = requireVaultManager()
-  if (typeof vaultPath !== 'string' || vaultPath.trim().length === 0) {
-    throw new VaultPathError('EINVAL', 'Vault path must not be empty.')
+): Promise<ProjectState> {
+  const vm = requireProjectManager()
+  if (typeof projectPath !== 'string' || projectPath.trim().length === 0) {
+    throw new ProjectPathError('EINVAL', 'Project path must not be empty.')
   }
-  if (!existsSync(vaultPath) || !statSync(vaultPath).isDirectory()) {
-    throw new VaultPathError('ENOENT', `Vault directory does not exist: ${vaultPath}`)
+  if (!existsSync(projectPath) || !statSync(projectPath).isDirectory()) {
+    throw new ProjectPathError('ENOENT', `Project directory does not exist: ${projectPath}`)
   }
 
-  const hadVaultOpen = vm.getVaultPath() !== null
+  const hadProjectOpen = vm.getProjectPath() !== null
   const targetWin =
     requestingWindow && !requestingWindow.isDestroyed()
       ? requestingWindow
       : [...windows].find((w) => !w.isDestroyed()) ?? null
 
-  if (hadVaultOpen) {
-    // Option B: switching vaults switches the requesting window and closes all other windows from the previous vault.
+  if (hadProjectOpen) {
+    // Option B: switching projects switches the requesting window and closes all other windows from the previous project.
     for (const win of [...windows]) {
       if (win !== targetWin && !win.isDestroyed()) {
         win.close()
@@ -727,24 +708,24 @@ async function openVaultWithLifecycleInner(
       windowContexts.set(targetWcId, nextContext)
       sendToWindow(targetWcId, IPC_CHANNELS.app.onWindowContextChanged, nextContext)
     }
-    navigationCoordinator?.handleVaultChanged()
+    navigationCoordinator?.handleProjectChanged()
   }
 
   dictationService?.stop(true)
   await voiceService?.stopAllVoice(true)
   terminalManager?.disposeAll()
   terminalOpenByWindow.clear()
-  if (!hadVaultOpen && piService) {
+  if (!hadProjectOpen && piService) {
     // Allow any in-flight onboarding extension install to finish persisting before switching to workspace.
     await piService.waitForPackageMutations().catch(() => undefined)
   }
   await disposePiService()
-  vaultFrameTrustTracker.clearAll()
-  await clearVaultAssetOriginStorage()
+  projectFrameTrustTracker.clearAll()
+  await clearProjectAssetOriginStorage()
 
-  let state: VaultState
+  let state: ProjectState
   try {
-    state = vm.open(vaultPath)
+    state = vm.open(projectPath)
   } finally {
     piService = createPiService(vm)
   }
@@ -754,7 +735,7 @@ async function openVaultWithLifecycleInner(
   // Re-read state so `state.tree` reflects any registered file layer (e.g. lock badges, suffix mapping).
   state = vm.getState() ?? state
 
-  if (!hadVaultOpen && targetWin && !targetWin.isDestroyed()) {
+  if (!hadProjectOpen && targetWin && !targetWin.isDestroyed()) {
     const welcomeWin = targetWin
     transitioningWelcomeWindow = welcomeWin
     try {
@@ -767,7 +748,7 @@ async function openVaultWithLifecycleInner(
     }
   } else {
     applyTheme(state.settings.theme, false)
-    if (!hadVaultOpen && (!targetWin || targetWin.isDestroyed())) {
+    if (!hadProjectOpen && (!targetWin || targetWin.isDestroyed())) {
       createWindow({ mode: 'workspace' })
     }
   }
@@ -777,19 +758,19 @@ async function openVaultWithLifecycleInner(
   return state
 }
 
-async function openVaultWithLifecycle(
-  vaultPath: string,
+async function openProjectWithLifecycle(
+  projectPath: string,
   requestingWindow?: BrowserWindow | null
-): Promise<VaultState> {
-  if (vaultOpenInFlight) {
-    return vaultOpenInFlight
+): Promise<ProjectState> {
+  if (projectOpenInFlight) {
+    return projectOpenInFlight
   }
-  const run = openVaultWithLifecycleInner(vaultPath, requestingWindow).finally(() => {
-    if (vaultOpenInFlight === run) {
-      vaultOpenInFlight = null
+  const run = openProjectWithLifecycleInner(projectPath, requestingWindow).finally(() => {
+    if (projectOpenInFlight === run) {
+      projectOpenInFlight = null
     }
   })
-  vaultOpenInFlight = run
+  projectOpenInFlight = run
   return run
 }
 
@@ -804,10 +785,10 @@ function normalizeBytesInput(input: Uint8Array | ArrayBuffer): Uint8Array {
 }
 
 function handleImportDropped(
-  vm: VaultManager,
+  vm: ProjectManager,
   targetFolderRelPath: string,
   entries: Array<string | DroppedFilePayload>
-): VaultTreeNode[] {
+): ProjectTreeNode[] {
   if (!Array.isArray(entries) || entries.length === 0) {
     return []
   }
@@ -862,30 +843,30 @@ function handleImportDropped(
 }
 
 function initializeServices(): void {
-  const vm = new VaultManager({
+  const vm = new ProjectManager({
     showItemInFolder: (fullPath) => {
       shell.showItemInFolder(fullPath)
     }
   })
-  vaultManager = vm
+  projectManager = vm
 
   unsubWatchEvents = vm.onWatchEvent((event) => {
-    broadcastToWindows(IPC_CHANNELS.vault.onWatchEvent, event)
+    broadcastToWindows(IPC_CHANNELS.project.onWatchEvent, event)
   })
   unsubSettingsEvents = vm.onSettingsChanged(({ settings }) => {
     applyTheme(settings.theme, false)
-    const sharedPatch: Partial<VaultSettings> = {}
-    for (const key of SHARED_VAULT_SETTING_KEYS) {
+    const sharedPatch: Partial<ProjectSettings> = {}
+    for (const key of SHARED_PROJECT_SETTING_KEYS) {
       ;(sharedPatch as Record<string, unknown>)[key] = settings[key]
     }
-    broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, sharedPatch)
+    broadcastToWindows(IPC_CHANNELS.project.onSettingsChanged, sharedPatch)
   })
   unsubFileLayerStatus = vm.onFileLayerStatusChanged((status) => {
     if (status.registered && status.locked) {
-      vaultFrameTrustTracker.clearAll()
-      void clearVaultAssetOriginStorage()
+      projectFrameTrustTracker.clearAll()
+      void clearProjectAssetOriginStorage()
     }
-    broadcastToWindows(IPC_CHANNELS.vault.onFileLayerStatusChanged, status)
+    broadcastToWindows(IPC_CHANNELS.project.onFileLayerStatusChanged, status)
   })
 
   requireAuthManager()
@@ -895,7 +876,7 @@ function initializeServices(): void {
 
   voiceService = new VoiceService({
     getAuth: async () => requireAuthManager(),
-    getSettings: () => (vm.getVaultPath() === null ? null : vm.getSettings()),
+    getSettings: () => (vm.getProjectPath() === null ? null : vm.getSettings()),
     getVoiceContext: (sessionId, windowId) => ensurePiService().getVoiceContext(sessionId, windowId),
     runDelegation: (sessionId, callId, task) =>
       ensurePiService().runVoiceDelegation(sessionId, callId, task),
@@ -906,7 +887,7 @@ function initializeServices(): void {
 
   dictationService = new DictationService({
     getAuth: async () => requireAuthManager(),
-    getSettings: () => (vm.getVaultPath() === null ? null : vm.getSettings())
+    getSettings: () => (vm.getProjectPath() === null ? null : vm.getSettings())
   })
 
   spellcheckService = new SpellcheckService({
@@ -914,7 +895,7 @@ function initializeServices(): void {
     getEnabled: () => vm.getScopedSettings().globalSettings.spellcheckEnabled ?? true,
     setEnabled: (enabled) => {
       vm.updateSettings({ spellcheckEnabled: enabled }, 'global')
-      broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, { spellcheckEnabled: enabled })
+      broadcastToWindows(IPC_CHANNELS.project.onSettingsChanged, { spellcheckEnabled: enabled })
     },
     onChanged: (state) => {
       broadcastToWindows(IPC_CHANNELS.spellcheck.onChanged, state)
@@ -922,7 +903,7 @@ function initializeServices(): void {
   })
 
   terminalManager = new TerminalManager({
-    getVaultPath: () => vaultManager?.getVaultPath() ?? null,
+    getProjectPath: () => projectManager?.getProjectPath() ?? null,
     onData: (ownerWindowId, event) => {
       sendToWindow(ownerWindowId, IPC_CHANNELS.terminal.onData, event)
     },
@@ -1024,17 +1005,17 @@ async function shutdownServices(): Promise<void> {
       unsubFileLayerStatus = null
     }
     try {
-      vaultManager?.close()
+      projectManager?.close()
     } catch {
       // Best-effort cleanup during shutdown.
     }
     try {
-      vaultFrameTrustTracker.clearAll()
+      projectFrameTrustTracker.clearAll()
     } catch {
       // Best-effort cleanup during shutdown.
     }
     try {
-      await clearVaultAssetOriginStorage()
+      await clearProjectAssetOriginStorage()
     } catch {
       // Best-effort cleanup during shutdown.
     }
@@ -1044,8 +1025,8 @@ async function shutdownServices(): Promise<void> {
 }
 
 function registerIpcHandlers(): void {
-  // --- vault.* ---
-  ipcMain.handle(IPC_CHANNELS.vault.pickFolder, async (event) => {
+  // --- project.* ---
+  ipcMain.handle(IPC_CHANNELS.project.pickFolder, async (event) => {
     const options: Electron.OpenDialogOptions = {
       properties: ['openDirectory', 'createDirectory']
     }
@@ -1057,7 +1038,7 @@ function registerIpcHandlers(): void {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
-  ipcMain.handle(IPC_CHANNELS.vault.createExampleVault, async () => {
+  ipcMain.handle(IPC_CHANNELS.project.createExampleProject, async () => {
     const svc = ensurePiService()
     await svc.waitForPackageMutations().catch(() => undefined)
     await svc.ensureResourcesLoaded(true).catch(() => undefined)
@@ -1065,31 +1046,31 @@ function registerIpcHandlers(): void {
       .getExtensions()
       .filter((ext) => ext.enabled !== false)
       .map((ext) => ({ id: ext.id, rootDir: ext.rootDir }))
-    const result = await scaffoldExampleVault({ extensions })
-    return result.vaultPath
+    const result = await scaffoldExampleProject({ extensions })
+    return result.projectPath
   })
 
-  ipcMain.handle(IPC_CHANNELS.vault.open, async (event, vaultPath: string) =>
-    openVaultWithLifecycle(vaultPath, BrowserWindow.fromWebContents(event.sender))
+  ipcMain.handle(IPC_CHANNELS.project.open, async (event, projectPath: string) =>
+    openProjectWithLifecycle(projectPath, BrowserWindow.fromWebContents(event.sender))
   )
-  ipcMain.handle(IPC_CHANNELS.vault.getRecent, () => requireVaultManager().getRecent())
-  ipcMain.handle(IPC_CHANNELS.vault.removeRecent, (_event, vaultPath: string) =>
-    requireVaultManager().removeRecent(vaultPath)
+  ipcMain.handle(IPC_CHANNELS.project.getRecent, () => requireProjectManager().getRecent())
+  ipcMain.handle(IPC_CHANNELS.project.removeRecent, (_event, projectPath: string) =>
+    requireProjectManager().removeRecent(projectPath)
   )
-  ipcMain.handle(IPC_CHANNELS.vault.getState, () => requireVaultManager().getState())
-  ipcMain.handle(IPC_CHANNELS.vault.getScopedSettings, () =>
-    requireVaultManager().getScopedSettings()
+  ipcMain.handle(IPC_CHANNELS.project.getState, () => requireProjectManager().getState())
+  ipcMain.handle(IPC_CHANNELS.project.getScopedSettings, () =>
+    requireProjectManager().getScopedSettings()
   )
   ipcMain.handle(
-    IPC_CHANNELS.vault.updateSettings,
-    (event, patch: Partial<VaultSettings>, scope?: PiframeSettingsScope) => {
+    IPC_CHANNELS.project.updateSettings,
+    (event, patch: Partial<ProjectSettings>, scope?: PiframeSettingsScope) => {
       if (
-        scope === 'vault' &&
+        scope === 'project' &&
         PROVIDER_SETTING_KEYS.some((key) => patch[key] !== undefined)
       ) {
-        ensurePiService().ensureVaultTrustForExplicitWrite('project')
+        ensurePiService().ensureProjectTrustForExplicitWrite('project')
       }
-      const updated = requireVaultManager().updateSettings(patch, scope)
+      const updated = requireProjectManager().updateSettings(patch, scope)
       if (patch.theme !== undefined) {
         applyTheme(updated.theme, false)
       }
@@ -1101,7 +1082,7 @@ function registerIpcHandlers(): void {
       }
       const sharedPatch = extractSharedSettingsPatch(patch, updated)
       if (Object.keys(sharedPatch).length > 0) {
-        broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, sharedPatch, {
+        broadcastToWindows(IPC_CHANNELS.project.onSettingsChanged, sharedPatch, {
           excludeSenderId: event.sender.id
         })
       }
@@ -1109,9 +1090,9 @@ function registerIpcHandlers(): void {
     }
   )
   ipcMain.handle(
-    IPC_CHANNELS.vault.resetVaultSettingOverride,
+    IPC_CHANNELS.project.resetProjectSettingOverride,
     (_event, keys: PiframeSettingKey | PiframeSettingKey[]) => {
-      const resolved = requireVaultManager().resetVaultSettingOverride(keys)
+      const resolved = requireProjectManager().resetProjectSettingOverride(keys)
       const keyList = Array.isArray(keys) ? keys : [keys]
       if (keyList.includes('theme')) {
         applyTheme(resolved.settings.theme, false)
@@ -1119,43 +1100,43 @@ function registerIpcHandlers(): void {
       if (keyList.includes('dictationProvider') || keyList.includes('dictationModel')) {
         dictationService?.stop(true)
       }
-      const sharedPatch: Partial<VaultSettings> = {}
+      const sharedPatch: Partial<ProjectSettings> = {}
       for (const key of keyList) {
         ;(sharedPatch as Record<string, unknown>)[key] = resolved.settings[key]
       }
       if (Object.keys(sharedPatch).length > 0) {
-        broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, sharedPatch)
+        broadcastToWindows(IPC_CHANNELS.project.onSettingsChanged, sharedPatch)
       }
       return resolved
     }
   )
-  ipcMain.handle(IPC_CHANNELS.vault.getTree, () => requireVaultManager().getTree())
-  ipcMain.handle(IPC_CHANNELS.vault.getFileLayerStatus, () =>
-    requireVaultManager().getFileLayerStatus()
+  ipcMain.handle(IPC_CHANNELS.project.getTree, () => requireProjectManager().getTree())
+  ipcMain.handle(IPC_CHANNELS.project.getFileLayerStatus, () =>
+    requireProjectManager().getFileLayerStatus()
   )
-  ipcMain.handle(IPC_CHANNELS.vault.lockFileLayer, async () => {
-    requireVaultManager().lockFileLayer()
-    vaultFrameTrustTracker.clearAll()
-    await clearVaultAssetOriginStorage()
+  ipcMain.handle(IPC_CHANNELS.project.lockFileLayer, async () => {
+    requireProjectManager().lockFileLayer()
+    projectFrameTrustTracker.clearAll()
+    await clearProjectAssetOriginStorage()
   })
-  ipcMain.handle(IPC_CHANNELS.vault.getNodeContextActions, async (_event, relPath: string) =>
-    requireVaultManager().getNodeContextActions(relPath)
+  ipcMain.handle(IPC_CHANNELS.project.getNodeContextActions, async (_event, relPath: string) =>
+    requireProjectManager().getNodeContextActions(relPath)
   )
   ipcMain.handle(
-    IPC_CHANNELS.vault.runNodeContextAction,
+    IPC_CHANNELS.project.runNodeContextAction,
     async (_event, actionId: string, relPath: string) =>
-      requireVaultManager().runNodeContextAction(actionId, relPath)
+      requireProjectManager().runNodeContextAction(actionId, relPath)
   )
 
   // --- files.* ---
   ipcMain.handle(IPC_CHANNELS.files.stat, (_event, relPath: string) =>
-    requireVaultManager().statFile(relPath)
+    requireProjectManager().statFile(relPath)
   )
   ipcMain.handle(IPC_CHANNELS.files.readText, (_event, relPath: string) =>
-    requireVaultManager().readText(relPath)
+    requireProjectManager().readText(relPath)
   )
   ipcMain.handle(IPC_CHANNELS.files.readBytes, (_event, relPath: string) =>
-    requireVaultManager().readBytes(relPath)
+    requireProjectManager().readBytes(relPath)
   )
   ipcMain.handle(
     IPC_CHANNELS.files.writeText,
@@ -1165,7 +1146,7 @@ function registerIpcHandlers(): void {
       content: string,
       expectedHash?: string | null,
       context?: FileWriteContext
-    ) => requireVaultManager().writeText(relPath, content, expectedHash ?? null, context)
+    ) => requireProjectManager().writeText(relPath, content, expectedHash ?? null, context)
   )
   ipcMain.handle(
     IPC_CHANNELS.files.writeBytes,
@@ -1176,7 +1157,7 @@ function registerIpcHandlers(): void {
       expectedHash?: string | null,
       context?: FileWriteContext
     ) =>
-      requireVaultManager().writeBytes(
+      requireProjectManager().writeBytes(
         relPath,
         normalizeBytesInput(bytes),
         expectedHash ?? null,
@@ -1184,62 +1165,62 @@ function registerIpcHandlers(): void {
       )
   )
   ipcMain.handle(IPC_CHANNELS.files.getAssetUrl, (_event, relPath: string) =>
-    requireVaultManager().getAssetUrl(relPath)
+    requireProjectManager().getAssetUrl(relPath)
   )
   ipcMain.handle(
     IPC_CHANNELS.files.createFile,
     (_event, parentRelPath: string, name: string, initialContent?: string) =>
-      requireVaultManager().createFile(parentRelPath, name, initialContent)
+      requireProjectManager().createFile(parentRelPath, name, initialContent)
   )
   ipcMain.handle(
     IPC_CHANNELS.files.createFolder,
     (_event, parentRelPath: string, name: string) =>
-      requireVaultManager().createFolder(parentRelPath, name)
+      requireProjectManager().createFolder(parentRelPath, name)
   )
   ipcMain.handle(IPC_CHANNELS.files.rename, (_event, relPath: string, newName: string) =>
-    requireVaultManager().rename(relPath, newName)
+    requireProjectManager().rename(relPath, newName)
   )
   ipcMain.handle(IPC_CHANNELS.files.duplicate, (_event, relPath: string) =>
-    requireVaultManager().duplicate(relPath)
+    requireProjectManager().duplicate(relPath)
   )
   ipcMain.handle(
     IPC_CHANNELS.files.copy,
     (_event, sourceRelPath: string, targetFolderRelPath: string) =>
-      requireVaultManager().copy(sourceRelPath, targetFolderRelPath)
+      requireProjectManager().copy(sourceRelPath, targetFolderRelPath)
   )
   ipcMain.handle(IPC_CHANNELS.files.delete, (_event, relPath: string) => {
-    requireVaultManager().delete(relPath)
+    requireProjectManager().delete(relPath)
   })
   ipcMain.handle(
     IPC_CHANNELS.files.move,
     (_event, sourceRelPath: string, targetFolderRelPath: string) =>
-      requireVaultManager().move(sourceRelPath, targetFolderRelPath)
+      requireProjectManager().move(sourceRelPath, targetFolderRelPath)
   )
   ipcMain.handle(IPC_CHANNELS.files.revealInFinder, (_event, relPath: string) => {
-    requireVaultManager().revealInFinder(relPath)
+    requireProjectManager().revealInFinder(relPath)
   })
   ipcMain.handle(
     IPC_CHANNELS.files.importDropped,
     (_event, targetFolderRelPath: string, entries: Array<string | DroppedFilePayload>) =>
-      handleImportDropped(requireVaultManager(), targetFolderRelPath, entries)
+      handleImportDropped(requireProjectManager(), targetFolderRelPath, entries)
   )
 
   // --- nav.* ---
   ipcMain.handle(IPC_CHANNELS.nav.setActiveFile, (event, relPath: string | null) => {
-    const vm = requireVaultManager()
-    if (vm.getVaultPath() === null) return
+    const vm = requireProjectManager()
+    if (vm.getProjectPath() === null) return
     vm.setActiveFile(relPath)
     const normalized = relPath === null ? null : (vm.getActiveFile()?.path ?? relPath)
     requireNavigationCoordinator().setWindowActiveFile(event.sender.id, normalized)
   })
   ipcMain.handle(IPC_CHANNELS.nav.setActiveWorkspace, (event, workspaceId: string) => {
-    const vm = requireVaultManager()
-    if (vm.getVaultPath() === null) return
+    const vm = requireProjectManager()
+    if (vm.getProjectPath() === null) return
     if (typeof workspaceId !== 'string' || workspaceId.trim().length === 0) return
     requireNavigationCoordinator().setWindowActiveWorkspace(event.sender.id, workspaceId.trim())
   })
   ipcMain.handle(IPC_CHANNELS.nav.getHistory, (_event, limit?: number) =>
-    requireVaultManager().getNavigationHistory(limit)
+    requireProjectManager().getNavigationHistory(limit)
   )
   ipcMain.handle(
     IPC_CHANNELS.nav.resolveCommand,
@@ -1252,9 +1233,9 @@ function registerIpcHandlers(): void {
   // --- pi.* ---
   ipcMain.handle(IPC_CHANNELS.pi.getEnvironment, async () => ensurePiService().getEnvironment())
   ipcMain.handle(
-    IPC_CHANNELS.pi.setVaultTrust,
+    IPC_CHANNELS.pi.setProjectTrust,
     async (_event, decision: 'approved' | 'denied' | null) =>
-      ensurePiService().setVaultTrust(decision)
+      ensurePiService().setProjectTrust(decision)
   )
   ipcMain.handle(IPC_CHANNELS.pi.reloadResources, async () =>
     ensurePiService().reloadResources()
@@ -1397,7 +1378,7 @@ function registerIpcHandlers(): void {
 
   // Sessions & chat
   ipcMain.handle(IPC_CHANNELS.pi.listSessions, async () => {
-    if (requireVaultManager().getVaultPath() === null) return []
+    if (requireProjectManager().getProjectPath() === null) return []
     return ensurePiService().listSessions()
   })
   ipcMain.handle(IPC_CHANNELS.pi.createSession, async (event, title?: string) =>
@@ -1418,24 +1399,24 @@ function registerIpcHandlers(): void {
     ensurePiService().renameSession(sessionId, title, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.searchSessions, async (_event, query: string) => {
-    if (requireVaultManager().getVaultPath() === null) return []
+    if (requireProjectManager().getProjectPath() === null) return []
     return ensurePiService().searchSessions(query)
   })
   ipcMain.handle(IPC_CHANNELS.pi.claimSession, (event, sessionId: string | null) => {
-    if (requireVaultManager().getVaultPath() === null) {
+    if (requireProjectManager().getProjectPath() === null) {
       return { claimed: false, ownerWindowId: null }
     }
     return ensurePiService().claimSession(event.sender.id, sessionId)
   })
   ipcMain.handle(IPC_CHANNELS.pi.setViewedSession, async (event, sessionId: string | null) => {
-    if (requireVaultManager().getVaultPath() === null) return
+    if (requireProjectManager().getProjectPath() === null) return
     await ensurePiService().setViewedSession(sessionId, event.sender.id)
   })
   ipcMain.handle(IPC_CHANNELS.pi.stageMedia, async (_event, entries: DroppedFilePayload[]) =>
     ensurePiService().stageChatMedia(Array.isArray(entries) ? entries : [])
   )
-  ipcMain.handle(IPC_CHANNELS.pi.stageVaultMedia, async (_event, relPath: string) => {
-    if (requireVaultManager().isProtectedPath(relPath)) {
+  ipcMain.handle(IPC_CHANNELS.pi.stageProjectMedia, async (_event, relPath: string) => {
+    if (requireProjectManager().isProtectedPath(relPath)) {
       return {
         attachments: [],
         rejected: [
@@ -1446,7 +1427,7 @@ function registerIpcHandlers(): void {
         ]
       }
     }
-    return ensurePiService().stageVaultChatMedia(relPath)
+    return ensurePiService().stageProjectChatMedia(relPath)
   })
   ipcMain.handle(IPC_CHANNELS.pi.discardMedia, async (_event, storageName: string) =>
     ensurePiService().discardChatMedia(storageName)
@@ -1514,7 +1495,7 @@ function registerIpcHandlers(): void {
     ensurePiService().clearQueue(sessionId, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.getPendingExtensionDialog, (_event, sessionId: string) => {
-    if (requireVaultManager().getVaultPath() === null) return null
+    if (requireProjectManager().getProjectPath() === null) return null
     return ensurePiService().getPendingExtensionDialog(sessionId)
   })
   ipcMain.handle(
@@ -1523,7 +1504,7 @@ function registerIpcHandlers(): void {
       ensurePiService().respondExtensionDialog(sessionId, requestId, response, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.getPendingChatBlockRequest, (_event, sessionId: string) => {
-    if (requireVaultManager().getVaultPath() === null) return null
+    if (requireProjectManager().getProjectPath() === null) return null
     return ensurePiService().getPendingChatBlockRequest(sessionId)
   })
   ipcMain.handle(
@@ -1532,13 +1513,13 @@ function registerIpcHandlers(): void {
       ensurePiService().respondChatBlockRequest(sessionId, requestId, response, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.getLiveState, async (_event, sessionId?: string) => {
-    if (requireVaultManager().getVaultPath() === null) return null
+    if (requireProjectManager().getProjectPath() === null) return null
     return ensurePiService().getLiveState(sessionId)
   })
   ipcMain.handle(
     IPC_CHANNELS.pi.refreshSubscriptionLimits,
     async (_event, providerId?: string, force?: boolean) => {
-      if (requireVaultManager().getVaultPath() === null) return null
+      if (requireProjectManager().getProjectPath() === null) return null
       return ensurePiService().refreshSubscriptionLimits(providerId, Boolean(force))
     }
   )
@@ -1574,7 +1555,7 @@ function registerIpcHandlers(): void {
       ensurePiService().compact(sessionId, customInstructions, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.listCommands, async (_event, sessionId?: string) => {
-    if (requireVaultManager().getVaultPath() === null) return []
+    if (requireProjectManager().getProjectPath() === null) return []
     return ensurePiService().listCommands(sessionId)
   })
 
@@ -1697,11 +1678,11 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle(IPC_CHANNELS.app.resizeWelcomeWindow, (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win || win.isDestroyed() || !opaqueWindows.has(win) || vaultManager?.getVaultPath() !== null) {
+    if (!win || win.isDestroyed() || !opaqueWindows.has(win) || projectManager?.getProjectPath() !== null) {
       return
     }
     const { workArea } = screen.getDisplayMatching(win.getBounds())
-    const recentCount = vaultManager?.getRecent().length ?? 0
+    const recentCount = projectManager?.getRecent().length ?? 0
     const minSize = computeWelcomeMinimumSize(workArea)
     const bounds = computeWelcomeWindowBounds(workArea, recentCount)
     win.setMinimumSize(minSize.width, minSize.height)
@@ -1709,7 +1690,7 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle(IPC_CHANNELS.app.fitOnboardingWindow, (event, contentHeight: number) => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win || win.isDestroyed() || !opaqueWindows.has(win) || vaultManager?.getVaultPath() !== null) {
+    if (!win || win.isDestroyed() || !opaqueWindows.has(win) || projectManager?.getProjectPath() !== null) {
       return
     }
     if (typeof contentHeight !== 'number' || !Number.isFinite(contentHeight) || contentHeight <= 0) {
@@ -1824,12 +1805,12 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   const isWorkspace =
     options?.mode !== undefined
       ? options.mode === 'workspace'
-      : vaultManager?.getVaultPath() !== null
+      : projectManager?.getProjectPath() !== null
   const mode: WindowMode = isWorkspace ? 'workspace' : 'welcome'
-  const recentCount = isWorkspace ? 0 : (vaultManager?.getRecent().length ?? 0)
+  const recentCount = isWorkspace ? 0 : (projectManager?.getRecent().length ?? 0)
   const forceOnboarding = !isWorkspace && process.env['PIFRAME_SHOW_ONBOARDING'] === '1'
   const onboardingCompleted =
-    vaultManager?.getScopedSettings().globalSettings.onboardingCompleted ?? false
+    projectManager?.getScopedSettings().globalSettings.onboardingCompleted ?? false
   const shouldShowOnboarding =
     !isWorkspace && (forceOnboarding || (!onboardingCompleted && recentCount === 0))
   const initialBounds = isWorkspace
@@ -1888,8 +1869,8 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   if (isWorkspace) {
     const initialWsId =
       options?.initialWorkspaceId ??
-      (vaultManager?.getVaultPath() !== null
-        ? vaultManager?.getSettings().activeWorkspaceId
+      (projectManager?.getProjectPath() !== null
+        ? projectManager?.getSettings().activeWorkspaceId
         : undefined) ??
       'files'
     requireNavigationCoordinator().setWindowActiveWorkspace(wcId, initialWsId)
@@ -1974,8 +1955,8 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     'did-frame-navigate',
     (_event, url, _code, _status, isMainFrame, frameProcessId, frameRoutingId) => {
       if (!isMainFrame) {
-        vaultFrameTrustTracker.recordCommittedNavigation(frameProcessId, frameRoutingId, url, {
-          isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false
+        projectFrameTrustTracker.recordCommittedNavigation(frameProcessId, frameRoutingId, url, {
+          isProtectedPath: (relPath) => projectManager?.isProtectedPath(relPath) ?? false
         })
       }
     }
@@ -1983,9 +1964,9 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
 
   win.webContents.on('will-frame-navigate', (details) => {
     if (
-      shouldBlockVaultFrameNavigation(details, {
-        isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false,
-        trustTracker: vaultFrameTrustTracker
+      shouldBlockProjectFrameNavigation(details, {
+        isProtectedPath: (relPath) => projectManager?.isProtectedPath(relPath) ?? false,
+        trustTracker: projectFrameTrustTracker
       })
     ) {
       details.preventDefault()
@@ -2031,30 +2012,26 @@ app.whenReady().then(async () => {
   }
 
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
-    const reqDetails = details as { isMainFrame?: boolean } | undefined
-    const isMain = reqDetails?.isMainFrame !== false
-    callback(isMain && allowPermission(permission, details, wc.id))
+    callback(allowSessionPermission(permission, details, wc.id, wantsMic))
   })
   session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
-    const checkDetails = details as { isMainFrame?: boolean } | undefined
-    const isMain = checkDetails?.isMainFrame !== false
-    return isMain && allowPermission(permission, details, wc?.id)
+    return allowSessionPermission(permission, details, wc?.id, wantsMic)
   })
 
   initializeServices()
   void spellcheckService?.init().catch(() => undefined)
 
-  registerPiframeAssetProtocol(() => vaultManager?.getVaultPath() ?? null, undefined, {
-    readProtectedAsset: (relPath) => vaultManager?.readAssetForProtocol(relPath) ?? null,
-    isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false
+  registerPiframeAssetProtocol(() => projectManager?.getProjectPath() ?? null, undefined, {
+    readProtectedAsset: (relPath) => projectManager?.readAssetForProtocol(relPath) ?? null,
+    isProtectedPath: (relPath) => projectManager?.isProtectedPath(relPath) ?? false
   })
   registerPiframeExtProtocol((extId) => requireExtensionManager().getExtensionRootDir(extId))
 
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     callback({
-      cancel: shouldBlockVaultFrameRequest(details, {
-        isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false,
-        trustTracker: vaultFrameTrustTracker
+      cancel: shouldBlockProjectFrameRequest(details, {
+        isProtectedPath: (relPath) => projectManager?.isProtectedPath(relPath) ?? false,
+        trustTracker: projectFrameTrustTracker
       })
     })
   })
@@ -2090,7 +2067,7 @@ app.whenReady().then(async () => {
     broadcastToWindows(IPC_CHANNELS.app.onThemeChanged, state)
   })
 
-  await clearVaultAssetOriginStorage()
+  await clearProjectAssetOriginStorage()
   createWindow()
 
   app.on('activate', (_event, hasVisibleWindows) => {

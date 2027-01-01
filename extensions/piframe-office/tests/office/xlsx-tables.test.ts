@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { SpreadsheetTable, SpreadsheetWorkbookData } from '@shared/types'
 import { recalculateWorkbook } from '../../src/core/spreadsheet/formulas'
-import { ZipArchive, getLocalName, parseXml, serializeXml } from '../../src/main/vault/office/ooxml'
-import { readXlsxWorkbook, writeXlsxWorkbook } from '../../src/main/vault/office/xlsx'
-import { findChildLocal, findChildrenLocal, getAttrLocal } from '../../src/main/vault/office/xlsx/types'
+import { ZipArchive, getLocalName, parseXml, serializeXml } from '../../src/main/project/office/ooxml'
+import { readXlsxWorkbook, writeXlsxWorkbook } from '../../src/main/project/office/xlsx'
+import { findChildLocal, findChildrenLocal, getAttrLocal } from '../../src/main/project/office/xlsx/types'
 
 function makeSalesTable(): SpreadsheetTable {
   return {

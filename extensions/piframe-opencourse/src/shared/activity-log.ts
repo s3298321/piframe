@@ -70,7 +70,7 @@ export const opencourseActivityLogger = createActivityLogger<
 })
 
 export function logOpenCourseActivity(
-  vaultPath: string,
+  projectPath: string,
   input: {
     actor: ActivityLogActor
     action: OpenCourseLogAction
@@ -83,7 +83,7 @@ export function logOpenCourseActivity(
   }
 ): void {
   try {
-    opencourseActivityLogger.log(vaultPath, input)
+    opencourseActivityLogger.log(projectPath, input)
   } catch {
     // Do not fail a committed user/agent operation if logging encounters an IO error.
   }

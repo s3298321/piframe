@@ -2,7 +2,7 @@
 
 piframe embeds [`@earendil-works/pi-coding-agent`](https://github.com/earendil-works/pi) directly inside the Electron main process. It does not spawn headless `pi` RPC child processes or maintain a forked agent runtime. The goal is 100% bidirectional compatibility with `pi` CLI: anything you configure, install, or run in `pi` works in piframe, and vice versa (except piframe-only GUI or TUI-only extensions).
 
-## Shared configuration (`~/.pi/agent/` and `<vault>/.pi/`)
+## Shared configuration (`~/.pi/agent/` and `<project>/.pi/`)
 
 piframe reads and writes Pi's own directories using Pi's own `ModelRuntime`, `DefaultPackageManager`, `SettingsManager`, and `ProjectTrustStore`:
 
@@ -13,17 +13,17 @@ piframe reads and writes Pi's own directories using Pi's own `ModelRuntime`, `De
   - `trust.json`. Approved project folders
   - `mcp.json` / `mcp-auth.json`. MCP servers and auth
   - `extensions/` and `skills/`. Global Pi extensions and skills
-- **Project directory:** `<vault>/.pi/`
+- **Project directory:** `<project>/.pi/`
   - `settings.json`, `mcp.json`, `extensions/`, `skills/`
 
-piframe-only UI preferences and window state live separately in `~/.piframe/` and `<vault>/.piframe/` so they never pollute Pi's files. See [Storage and privacy](./storage-and-privacy.md) for the full map.
+piframe-only UI preferences and window state live separately in `~/.piframe/` and `<project>/.piframe/` so they never pollute Pi's files. See [Storage and privacy](./storage-and-privacy.md) for the full map.
 
 ## Tools and built-in extensions
 
 Every piframe session is created with `createAgentSession` using:
 
 - **Pi's seven base tools:** `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`. Core never silently intercepts or wraps base tools on behalf of extensions.
-- **Pi's built-in replaceable extensions:** `mcp`, `codemode`, and `tool-search` (`{ builtin: true, replaceable: true }`), honoring `~/.pi/agent/mcp.json`, trusted `<vault>/.pi/mcp.json`, and `-builtin:*` overrides in `settings.json`.
+- **Pi's built-in replaceable extensions:** `mcp`, `codemode`, and `tool-search` (`{ builtin: true, replaceable: true }`), honoring `~/.pi/agent/mcp.json`, trusted `<project>/.pi/mcp.json`, and `-builtin:*` overrides in `settings.json`.
 - **Installed extensions and skills:** Loaded via an isolated `DefaultResourceLoader` per session so concurrent chats and voice delegations never collide on MCP servers.
 
 In **Settings → MCP**, the tab stays static when opened. piframe never auto-probes or spawns MCP servers until you click **Check** or **Connect**.

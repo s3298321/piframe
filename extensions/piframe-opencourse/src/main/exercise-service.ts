@@ -48,19 +48,19 @@ interface ActiveExerciseRun {
 }
 
 export class ExerciseService {
-  private readonly vaultPath: string
+  private readonly projectPath: string
   private readonly courses: CourseService
   private readonly notebooks: NotebookService
   private readonly onRunData: (event: RunDataEvent) => void
   private activeRun: ActiveExerciseRun | null = null
 
   constructor(options: {
-    vaultPath: string
+    projectPath: string
     courses: CourseService
     notebooks: NotebookService
     onRunData: (event: RunDataEvent) => void
   }) {
-    this.vaultPath = options.vaultPath
+    this.projectPath = options.projectPath
     this.courses = options.courses
     this.notebooks = options.notebooks
     this.onRunData = options.onRunData
@@ -68,14 +68,14 @@ export class ExerciseService {
 
   private learnerFilePath(target: ExerciseTarget): string {
     return path.join(
-      courseExerciseDir(this.vaultPath, target.courseId, target.blockId),
+      courseExerciseDir(this.projectPath, target.courseId, target.blockId),
       PYTHON_LAYOUT.learnerFile
     )
   }
 
   openExercise(target: ExerciseTarget): ExerciseSession {
     const { lessonTitle, exercise } = this.courses.findExercise(target.courseId, target.blockId)
-    const dir = courseExerciseDir(this.vaultPath, target.courseId, target.blockId)
+    const dir = courseExerciseDir(this.projectPath, target.courseId, target.blockId)
     mkdirSync(dir, { recursive: true })
 
     const plan = planExerciseScaffold(exercise, lessonTitle)
@@ -261,7 +261,7 @@ export class ExerciseService {
     // Re-scaffold read-only test/extra files so checks always match the course.
     this.openExercise(target)
 
-    const cwd = courseExerciseDir(this.vaultPath, target.courseId, target.blockId)
+    const cwd = courseExerciseDir(this.projectPath, target.courseId, target.blockId)
     for (const artifact of PYTHON_LAYOUT.staleArtifacts) {
       rmSync(path.join(cwd, artifact), { recursive: true, force: true })
     }

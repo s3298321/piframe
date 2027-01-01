@@ -111,7 +111,7 @@ function createMockContext(options: {
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-svg',
-    vaultPath: '/vault',
+    projectPath: '/project',
     filePath,
     externalChangeVersion: 0,
     theme: DEFAULT_THEME,

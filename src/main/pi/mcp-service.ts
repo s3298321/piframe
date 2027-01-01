@@ -1,7 +1,7 @@
 /**
  * Main-process MCP configuration, on-demand server probing, and Pi-compatible OAuth service.
  *
- * - `getState()` is strictly static: reads `~/.pi/agent/mcp.json`, trusted `<vault>/.pi/mcp.json`,
+ * - `getState()` is strictly static: reads `~/.pi/agent/mcp.json`, trusted `<project>/.pi/mcp.json`,
  *   and `~/.pi/agent/mcp-auth.json` without spawning stdio processes or making network calls.
  * - `probeServers()` connects on explicit user request, inspects live state, tools, resources,
  *   and errors/stderr, then immediately closes temporary probe transports so no child processes leak.
@@ -610,12 +610,12 @@ export class PiMcpService {
 
   /** Static summary of configured MCP servers for extensions (spawns zero processes). */
   listConfiguredServers(context: {
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
   }): ExtensionMcpServerSummary[] {
     const loaded = loadPiMcpConfig({
       agentDir: this.agentDir,
-      vaultPath: context.vaultPath,
+      projectPath: context.projectPath,
       projectTrusted: context.projectTrusted
     })
 
@@ -641,12 +641,12 @@ export class PiMcpService {
 
   /** Lists tools exposed by a configured, enabled MCP server using the idle-pooled client. */
   async listToolsForServer(
-    context: { vaultPath: string | null; projectTrusted: boolean },
+    context: { projectPath: string | null; projectTrusted: boolean },
     serverName: string,
     options?: ExtensionMcpCallOptions
   ): Promise<ExtensionMcpToolDescriptor[]> {
     const entry = this.resolveEnabledServerEntry(context, serverName)
-    const cwd = context.vaultPath ?? this.agentDir
+    const cwd = context.projectPath ?? this.agentDir
     return this.withPooledClient(entry, cwd, options, async (client, timeoutMs, signal) => {
       if (client.serverCapabilities?.tools === undefined) return []
       const tools = await client.listTools({ signal, timeoutMs })
@@ -661,14 +661,14 @@ export class PiMcpService {
 
   /** Invokes a tool on a configured, enabled MCP server using the idle-pooled client. */
   async callToolOnServer(
-    context: { vaultPath: string | null; projectTrusted: boolean },
+    context: { projectPath: string | null; projectTrusted: boolean },
     serverName: string,
     toolName: string,
     args?: Record<string, unknown>,
     options?: ExtensionMcpCallOptions
   ): Promise<ExtensionMcpToolCallResult> {
     const entry = this.resolveEnabledServerEntry(context, serverName)
-    const cwd = context.vaultPath ?? this.agentDir
+    const cwd = context.projectPath ?? this.agentDir
     return this.withPooledClient(entry, cwd, options, async (client, timeoutMs, signal) => {
       const result = await client.callTool(toolName, args, { signal, timeoutMs })
       return {
@@ -682,12 +682,12 @@ export class PiMcpService {
   }
 
   private resolveEnabledServerEntry(
-    context: { vaultPath: string | null; projectTrusted: boolean },
+    context: { projectPath: string | null; projectTrusted: boolean },
     serverName: string
   ): LoadedMcpServerEntry {
     const loaded = loadPiMcpConfig({
       agentDir: this.agentDir,
-      vaultPath: context.vaultPath,
+      projectPath: context.projectPath,
       projectTrusted: context.projectTrusted
     })
     const entry = loaded.servers.find((s) => s.name === serverName)
@@ -962,14 +962,14 @@ export class PiMcpService {
 
   /** Purely static snapshot of MCP config & stored OAuth state (spawns zero processes). */
   getState(context: {
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
     builtinMcpEnabled: boolean
     replacedBy?: string
   }): PiMcpState {
     const loaded = loadPiMcpConfig({
       agentDir: this.agentDir,
-      vaultPath: context.vaultPath,
+      projectPath: context.projectPath,
       projectTrusted: context.projectTrusted
     })
 
@@ -1023,7 +1023,7 @@ export class PiMcpService {
     return {
       globalConfigPath: loaded.globalConfigPath,
       ...(loaded.projectConfigPath ? { projectConfigPath: loaded.projectConfigPath } : {}),
-      hasVault: Boolean(context.vaultPath),
+      hasProject: Boolean(context.projectPath),
       projectTrusted: context.projectTrusted,
       builtinMcpEnabled: context.builtinMcpEnabled,
       ...(context.replacedBy ? { replacedBy: context.replacedBy } : {}),
@@ -1035,7 +1035,7 @@ export class PiMcpService {
 
   /** Connects on explicit user click to check status, tools, resources, and errors. */
   async probeServers(context: {
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
     builtinMcpEnabled: boolean
     replacedBy?: string
@@ -1044,7 +1044,7 @@ export class PiMcpService {
     this.ensureHostPath()
     const loaded = loadPiMcpConfig({
       agentDir: this.agentDir,
-      vaultPath: context.vaultPath,
+      projectPath: context.projectPath,
       projectTrusted: context.projectTrusted
     })
 
@@ -1054,7 +1054,7 @@ export class PiMcpService {
       return true
     })
 
-    const cwd = context.vaultPath ?? this.agentDir
+    const cwd = context.projectPath ?? this.agentDir
     await Promise.all(targets.map((entry) => this.probeSingleServer(entry, cwd)))
 
     return this.getState(context)
@@ -1249,7 +1249,7 @@ export class PiMcpService {
   }
 
   saveServer(options: {
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
     name: string
     scope: PiPackageScope
@@ -1257,14 +1257,14 @@ export class PiMcpService {
     previousName?: string
   }): void {
     if (options.scope === 'project') {
-      if (!options.vaultPath) throw new Error('No vault is currently open.')
+      if (!options.projectPath) throw new Error('No project is currently open.')
       if (!options.projectTrusted) {
-        throw new Error('Trust this vault’s .pi/ folder before editing vault MCP servers.')
+        throw new Error('Trust this project’s .pi/ folder before editing project MCP servers.')
       }
     }
     const filePath =
       options.scope === 'project'
-        ? path.join(options.vaultPath!, '.pi', 'mcp.json')
+        ? path.join(options.projectPath!, '.pi', 'mcp.json')
         : path.join(this.agentDir, 'mcp.json')
 
     savePiMcpServer({
@@ -1279,20 +1279,20 @@ export class PiMcpService {
   }
 
   removeServer(options: {
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
     name: string
     scope: PiPackageScope
   }): boolean {
     if (options.scope === 'project') {
-      if (!options.vaultPath) throw new Error('No vault is currently open.')
+      if (!options.projectPath) throw new Error('No project is currently open.')
       if (!options.projectTrusted) {
-        throw new Error('Trust this vault’s .pi/ folder before editing vault MCP servers.')
+        throw new Error('Trust this project’s .pi/ folder before editing project MCP servers.')
       }
     }
     const filePath =
       options.scope === 'project'
-        ? path.join(options.vaultPath!, '.pi', 'mcp.json')
+        ? path.join(options.projectPath!, '.pi', 'mcp.json')
         : path.join(this.agentDir, 'mcp.json')
 
     const removed = removePiMcpServer(filePath, options.name)
@@ -1301,7 +1301,7 @@ export class PiMcpService {
   }
 
   patchServer(options: {
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
     name: string
     patch: PiMcpServerPatch
@@ -1309,7 +1309,7 @@ export class PiMcpService {
   }): void {
     const loaded = loadPiMcpConfig({
       agentDir: this.agentDir,
-      vaultPath: options.vaultPath,
+      projectPath: options.projectPath,
       projectTrusted: options.projectTrusted
     })
     const entry = loaded.servers.find((s) => s.name === options.name)
@@ -1318,10 +1318,10 @@ export class PiMcpService {
     }
 
     if (options.asProjectOverride) {
-      if (!options.vaultPath || !options.projectTrusted) {
-        throw new Error('Trust this vault’s .pi/ folder before saving a vault override.')
+      if (!options.projectPath || !options.projectTrusted) {
+        throw new Error('Trust this project’s .pi/ folder before saving a project override.')
       }
-      const projectPath = path.join(options.vaultPath, '.pi', 'mcp.json')
+      const projectPath = path.join(options.projectPath, '.pi', 'mcp.json')
       patchPiMcpServer({
         filePath: projectPath,
         name: options.name,
@@ -1331,7 +1331,7 @@ export class PiMcpService {
     } else {
       const targetPath = entry.overridePath ?? entry.source
       if (entry.scope === 'project' && !options.projectTrusted) {
-        throw new Error('Trust this vault’s .pi/ folder before editing vault MCP servers.')
+        throw new Error('Trust this project’s .pi/ folder before editing project MCP servers.')
       }
       patchPiMcpServer({
         filePath: targetPath,
@@ -1345,32 +1345,32 @@ export class PiMcpService {
   }
 
   setAutoEnableCodemode(options: {
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
     scope: PiPackageScope
     value: boolean | null
   }): void {
     if (options.scope === 'project') {
-      if (!options.vaultPath) throw new Error('No vault is currently open.')
+      if (!options.projectPath) throw new Error('No project is currently open.')
       if (!options.projectTrusted) {
-        throw new Error('Trust this vault’s .pi/ folder before editing vault MCP settings.')
+        throw new Error('Trust this project’s .pi/ folder before editing project MCP settings.')
       }
     }
     const filePath =
       options.scope === 'project'
-        ? path.join(options.vaultPath!, '.pi', 'mcp.json')
+        ? path.join(options.projectPath!, '.pi', 'mcp.json')
         : path.join(this.agentDir, 'mcp.json')
     setPiMcpAutoEnableCodemode(filePath, options.value)
   }
 
   async startOAuthLogin(options: {
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
     serverName: string
   }): Promise<{ flowId: string }> {
     const loaded = loadPiMcpConfig({
       agentDir: this.agentDir,
-      vaultPath: options.vaultPath,
+      projectPath: options.projectPath,
       projectTrusted: options.projectTrusted
     })
     const entry = loaded.servers.find((s) => s.name === options.serverName)
@@ -1525,13 +1525,13 @@ export class PiMcpService {
   }
 
   logoutServer(options: {
-    vaultPath: string | null
+    projectPath: string | null
     projectTrusted: boolean
     serverName: string
   }): boolean {
     const loaded = loadPiMcpConfig({
       agentDir: this.agentDir,
-      vaultPath: options.vaultPath,
+      projectPath: options.projectPath,
       projectTrusted: options.projectTrusted
     })
     const entry = loaded.servers.find((s) => s.name === options.serverName)

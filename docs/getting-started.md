@@ -21,7 +21,7 @@ Credentials are stored in `~/.pi/agent/auth.json` (`0o600`), the exact file `pi`
 
 ## Open a folder
 
-Choose **Open Folder…** from the welcome window or **File → Open Folder…** to open any directory on your Mac as a workspace (a "vault"). piframe does not import, copy, or lock your files into a proprietary database.
+Choose **Open Folder…** from the welcome window or **File → Open Folder…** to open any directory on your Mac as a project. piframe does not import, copy, or lock your files into a proprietary database.
 
 If a folder contains project-level `.pi/` or `.piframe/` configuration, piframe asks whether you trust the project before loading project extensions or project provider overrides. The trust dialog defaults to **Don't trust**, and the decision is stored in Pi's `~/.pi/agent/trust.json`.
 
@@ -36,7 +36,7 @@ with a shortcut to **Settings → Extensions**.
 To add basic Markdown and plain-text/code editing:
 
 1. Open **Settings → Extensions**.
-2. Choose **Global** (available in every folder) or **This Vault** (only for the currently open trusted folder).
+2. Choose **Global** (available in every folder) or **This Project** (only for the currently open trusted folder).
 3. Install `npm:piframe-markdown` and `npm:piframe-text-editor`.
 
 You can do the exact same thing from a terminal using the `pi` CLI:
@@ -46,7 +46,7 @@ pi install npm:piframe-markdown
 pi install npm:piframe-text-editor
 ```
 
-See [Extensions](./extensions.md) for all eleven first-party extensions, or [Working with piframe](./working-with-piframe.md) for the daily workflow.
+See [Extensions](./extensions.md) for all twelve first-party extensions, or [Working with piframe](./working-with-piframe.md) for the daily workflow.
 
 ## Keep piframe up to date
 

@@ -41,9 +41,9 @@ import type {
   TerminalExitEvent,
   ThemeId,
   ThemeState,
-  VaultFileLayerStatus,
-  VaultSettings,
-  VaultWatchEvent,
+  ProjectFileLayerStatus,
+  ProjectSettings,
+  ProjectWatchEvent,
   VoiceConnectArgs,
   VoiceTurnCommit,
   WindowContextInfo
@@ -88,32 +88,32 @@ async function serializeDroppedFile(file: File): Promise<SerializedDroppedFile> 
 }
 
 const api: PiframeApi = {
-  vault: {
-    pickFolder: () => ipcRenderer.invoke(IPC_CHANNELS.vault.pickFolder),
-    createExampleVault: () => ipcRenderer.invoke(IPC_CHANNELS.vault.createExampleVault),
-    open: (vaultPath: string) => ipcRenderer.invoke(IPC_CHANNELS.vault.open, vaultPath),
-    getRecent: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getRecent),
-    removeRecent: (vaultPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.vault.removeRecent, vaultPath),
-    getState: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getState),
-    getScopedSettings: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getScopedSettings),
-    updateSettings: (patch: Partial<VaultSettings>, scope?: PiframeSettingsScope) =>
-      ipcRenderer.invoke(IPC_CHANNELS.vault.updateSettings, patch, scope),
-    resetVaultSettingOverride: (keys: PiframeSettingKey | PiframeSettingKey[]) =>
-      ipcRenderer.invoke(IPC_CHANNELS.vault.resetVaultSettingOverride, keys),
-    onSettingsChanged: (handler: (patch: Partial<VaultSettings>) => void) =>
-      subscribe<Partial<VaultSettings>>(IPC_CHANNELS.vault.onSettingsChanged, handler),
-    getTree: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getTree),
-    watch: (handler: (event: VaultWatchEvent) => void) =>
-      subscribe<VaultWatchEvent>(IPC_CHANNELS.vault.onWatchEvent, handler),
-    getFileLayerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getFileLayerStatus),
-    onFileLayerStatusChanged: (handler: (status: VaultFileLayerStatus) => void) =>
-      subscribe<VaultFileLayerStatus>(IPC_CHANNELS.vault.onFileLayerStatusChanged, handler),
-    lockFileLayer: () => ipcRenderer.invoke(IPC_CHANNELS.vault.lockFileLayer),
+  project: {
+    pickFolder: () => ipcRenderer.invoke(IPC_CHANNELS.project.pickFolder),
+    createExampleProject: () => ipcRenderer.invoke(IPC_CHANNELS.project.createExampleProject),
+    open: (projectPath: string) => ipcRenderer.invoke(IPC_CHANNELS.project.open, projectPath),
+    getRecent: () => ipcRenderer.invoke(IPC_CHANNELS.project.getRecent),
+    removeRecent: (projectPath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.project.removeRecent, projectPath),
+    getState: () => ipcRenderer.invoke(IPC_CHANNELS.project.getState),
+    getScopedSettings: () => ipcRenderer.invoke(IPC_CHANNELS.project.getScopedSettings),
+    updateSettings: (patch: Partial<ProjectSettings>, scope?: PiframeSettingsScope) =>
+      ipcRenderer.invoke(IPC_CHANNELS.project.updateSettings, patch, scope),
+    resetProjectSettingOverride: (keys: PiframeSettingKey | PiframeSettingKey[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.project.resetProjectSettingOverride, keys),
+    onSettingsChanged: (handler: (patch: Partial<ProjectSettings>) => void) =>
+      subscribe<Partial<ProjectSettings>>(IPC_CHANNELS.project.onSettingsChanged, handler),
+    getTree: () => ipcRenderer.invoke(IPC_CHANNELS.project.getTree),
+    watch: (handler: (event: ProjectWatchEvent) => void) =>
+      subscribe<ProjectWatchEvent>(IPC_CHANNELS.project.onWatchEvent, handler),
+    getFileLayerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.project.getFileLayerStatus),
+    onFileLayerStatusChanged: (handler: (status: ProjectFileLayerStatus) => void) =>
+      subscribe<ProjectFileLayerStatus>(IPC_CHANNELS.project.onFileLayerStatusChanged, handler),
+    lockFileLayer: () => ipcRenderer.invoke(IPC_CHANNELS.project.lockFileLayer),
     getNodeContextActions: (relPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.vault.getNodeContextActions, relPath),
+      ipcRenderer.invoke(IPC_CHANNELS.project.getNodeContextActions, relPath),
     runNodeContextAction: (actionId: string, relPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.vault.runNodeContextAction, actionId, relPath)
+      ipcRenderer.invoke(IPC_CHANNELS.project.runNodeContextAction, actionId, relPath)
   },
   files: {
     stat: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.stat, relPath),
@@ -179,8 +179,8 @@ const api: PiframeApi = {
   },
   pi: {
     getEnvironment: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getEnvironment),
-    setVaultTrust: (decision: 'approved' | 'denied' | null) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.setVaultTrust, decision),
+    setProjectTrust: (decision: 'approved' | 'denied' | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setProjectTrust, decision),
     reloadResources: () => ipcRenderer.invoke(IPC_CHANNELS.pi.reloadResources),
     listProviders: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listProviders),
     setApiKey: (providerId: string, apiKey: string) =>
@@ -273,8 +273,8 @@ const api: PiframeApi = {
       const serialized = await Promise.all(files.map(serializeDroppedFile))
       return ipcRenderer.invoke(IPC_CHANNELS.pi.stageMedia, serialized)
     },
-    stageVaultMedia: (relPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.stageVaultMedia, relPath),
+    stageProjectMedia: (relPath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.stageProjectMedia, relPath),
     discardMedia: (storageName: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.discardMedia, storageName),
     pickAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.pi.pickAttachments),

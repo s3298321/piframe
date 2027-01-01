@@ -85,7 +85,7 @@ export {
   sanitizeAttachmentFileName,
   stageChatMediaEntries,
   type StageChatMediaOptions,
-  stageVaultChatMedia
+  stageProjectChatMedia
 } from './media-attachments'
 export { PiPackageService, type PiPackageServiceOptions, resolveHostPath } from './packages'
 export {
@@ -103,8 +103,8 @@ export {
   pathsEqual,
   PI_SESSION_DIR_ENV,
   type ResolvedSessionDir,
-  resolveVaultSessionsDir,
-  type ResolveVaultSessionsDirOptions,
+  resolveProjectSessionsDir,
+  type ResolveProjectSessionsDirOptions,
   sessionCwdMatches
 } from './session-dir'
 export { SessionSearchIndex } from './session-search'
@@ -131,7 +131,7 @@ export {
 } from './title-generator'
 export {
   detectTrustGatedResources,
-  evaluateVaultTrust,
-  setVaultTrustDecision
+  evaluateProjectTrust,
+  setProjectTrustDecision
 } from './trust'
-export type { ImageContent, PiImageNormalizer, VaultAccessPort } from './types'
+export type { ImageContent, PiImageNormalizer, ProjectAccessPort } from './types'

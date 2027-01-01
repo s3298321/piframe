@@ -11,7 +11,7 @@ import type {
   PiframeFileHandlerContribution,
   SettingsTabId,
   ThemeState,
-  VaultWatchEvent
+  ProjectWatchEvent
 } from '@shared/types'
 import { Button, FilePaneHeader, Icon, StateCard, type MenuItem } from '@piframe/ui/react'
 import {
@@ -28,7 +28,7 @@ import {
 import './workspace.css'
 
 export interface WorkspaceViewProps {
-  vaultPath: string
+  projectPath: string
   activeFilePath: string | null
   autoFocus?: boolean
   activeNodeLocked?: boolean
@@ -71,7 +71,7 @@ type ExtensionMenuSource = FileHandlerHeaderMenuItem[] | (() => FileHandlerHeade
 const NOOP_UPDATE_SCALE = (): void => {}
 
 export function WorkspaceView({
-  vaultPath,
+  projectPath,
   activeFilePath,
   autoFocus = false,
   activeNodeLocked = false,
@@ -251,7 +251,7 @@ export function WorkspaceView({
   const externalChangeListeners = useRef(new Set<() => void>())
   const themeListeners = useRef(new Set<(theme: ThemeState) => void>())
   const textScaleListeners = useRef(new Set<(scale: number) => void>())
-  const vaultChangeUnsubsRef = useRef(new Set<() => void>())
+  const projectChangeUnsubsRef = useRef(new Set<() => void>())
   const isUnmountedRef = useRef(false)
 
   useEffect(() => {
@@ -262,7 +262,7 @@ export function WorkspaceView({
   }, [])
 
   useEffect(() => {
-    const unsubs = vaultChangeUnsubsRef.current
+    const unsubs = projectChangeUnsubsRef.current
     return () => {
       for (const unsub of [...unsubs]) {
         try {
@@ -326,7 +326,7 @@ export function WorkspaceView({
     return {
       kind: 'fileHandler',
       extensionId: fileHandler.extensionId,
-      vaultPath,
+      projectPath,
       filePath: activeFilePath,
       autoFocus,
       externalChangeVersion,
@@ -345,16 +345,16 @@ export function WorkspaceView({
           externalChangeListeners.current.delete(handler)
         }
       },
-      onVaultChange: (handler) => {
+      onProjectChange: (handler) => {
         if (
           isUnmountedRef.current ||
           identity !== currentIdentityRef.current ||
-          typeof window.piframe?.vault?.watch !== 'function'
+          typeof window.piframe?.project?.watch !== 'function'
         ) {
           return () => {}
         }
         let active = true
-        const guardedHandler = (event: VaultWatchEvent): void => {
+        const guardedHandler = (event: ProjectWatchEvent): void => {
           if (!active) return
           try {
             handler(event)
@@ -362,18 +362,18 @@ export function WorkspaceView({
             // Isolate extension listener failures.
           }
         }
-        const rawUnsub = window.piframe.vault.watch(guardedHandler)
+        const rawUnsub = window.piframe.project.watch(guardedHandler)
         const cleanup = (): void => {
           if (!active) return
           active = false
-          vaultChangeUnsubsRef.current.delete(cleanup)
+          projectChangeUnsubsRef.current.delete(cleanup)
           try {
             rawUnsub()
           } catch {
             // Isolate extension listener cleanup failures.
           }
         }
-        vaultChangeUnsubsRef.current.add(cleanup)
+        projectChangeUnsubsRef.current.add(cleanup)
         return cleanup
       },
       onThemeChange: (handler) => {
@@ -397,7 +397,7 @@ export function WorkspaceView({
     autoFocus,
     fileHandler,
     mountIdentity,
-    vaultPath,
+    projectPath,
     externalChangeVersion,
     themeState,
     textScale,
@@ -415,7 +415,7 @@ export function WorkspaceView({
       kind: 'fileLayerPrompt',
       extensionId: fileLayerPrompt.extensionId,
       mode: 'unlock',
-      vaultPath,
+      projectPath,
       targetPath: activeFilePath,
       theme: themeState,
       rpc: createExtensionRpcApi(fileLayerPrompt.extensionId),
@@ -423,7 +423,7 @@ export function WorkspaceView({
         onFileLayerUnlocked?.()
       }
     }
-  }, [activeFilePath, activeNodeLocked, fileLayerPrompt, vaultPath, themeState, onFileLayerUnlocked])
+  }, [activeFilePath, activeNodeLocked, fileLayerPrompt, projectPath, themeState, onFileLayerUnlocked])
 
   if (!activeFilePath) {
     return <main className="workspace-pane workspace-empty-state" aria-label="Workspace" />
@@ -460,7 +460,7 @@ export function WorkspaceView({
               entryUrl={fileLayerPrompt.entryUrl}
               label={fileLayerPrompt.label}
               context={lockPromptContext}
-              mountKey={`lock:${fileLayerPrompt.extensionId}:${vaultPath}:${activeFilePath}`}
+              mountKey={`lock:${fileLayerPrompt.extensionId}:${projectPath}:${activeFilePath}`}
               className="file-layer-prompt-workspace"
               moduleLoader={moduleLoader}
             />

@@ -30,7 +30,7 @@ describe('window bounds helpers', () => {
     })
   })
 
-  it('grows welcome window height for recent vaults up to max height', () => {
+  it('grows welcome window height for recent projects up to max height', () => {
     const workArea = { x: 0, y: 25, width: 1728, height: 1055 }
 
     const oneRecent = computeWelcomeWindowBounds(workArea, 1)

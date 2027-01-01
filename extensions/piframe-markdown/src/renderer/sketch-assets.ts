@@ -77,10 +77,10 @@ export class SketchAssets {
 
   /** Stage a new immutable sketch version and return its relative Markdown link target. */
   stage(model: SketchData): string {
-    const vaultRelPath = `${this.assetsDir}/${crypto.randomUUID()}.sketch.svg`
-    this.drafts.set(vaultRelPath, { model, colors: currentSketchColors() })
-    this.knownVersions.add(vaultRelPath)
-    return toRelativeAssetLink(this.mdRelPath, vaultRelPath)
+    const projectRelPath = `${this.assetsDir}/${crypto.randomUUID()}.sketch.svg`
+    this.drafts.set(projectRelPath, { model, colors: currentSketchColors() })
+    this.knownVersions.add(projectRelPath)
+    return toRelativeAssetLink(this.mdRelPath, projectRelPath)
   }
 
   /** Synchronously return a cached sketch model if staged or already loaded. */
@@ -118,25 +118,25 @@ export class SketchAssets {
     return task
   }
 
-  private persist(vaultRelPath: string): Promise<string> | undefined {
-    const draft = this.drafts.get(vaultRelPath)
+  private persist(projectRelPath: string): Promise<string> | undefined {
+    const draft = this.drafts.get(projectRelPath)
     if (!draft) return undefined
-    let task = this.writes.get(vaultRelPath)
+    let task = this.writes.get(projectRelPath)
     if (!task) {
       const svg = sketchSvg(draft.model, draft.colors, true)
       task = this.files
-        .writeText(vaultRelPath, svg, null)
+        .writeText(projectRelPath, svg, null)
         .then(() => {
-          this.drafts.delete(vaultRelPath)
-          this.reads.set(vaultRelPath, draft.model)
-          this.onDisk.add(vaultRelPath)
-          this.knownVersions.add(vaultRelPath)
-          return vaultRelPath
+          this.drafts.delete(projectRelPath)
+          this.reads.set(projectRelPath, draft.model)
+          this.onDisk.add(projectRelPath)
+          this.knownVersions.add(projectRelPath)
+          return projectRelPath
         })
         .finally(() => {
-          this.writes.delete(vaultRelPath)
+          this.writes.delete(projectRelPath)
         })
-      this.writes.set(vaultRelPath, task)
+      this.writes.set(projectRelPath, task)
     }
     return task
   }

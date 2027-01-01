@@ -26,30 +26,33 @@ export function resolveSessionId(ctx?: NavigationToolContext): string | undefine
 
 export function getHostNavigationBridge(
   ctx?: NavigationToolContext
-): { bridge: HostNavigationBridge; vaultPath: string } | null {
+): { bridge: HostNavigationBridge; projectPath: string } | null {
   const host = (globalThis as { __PIFRAME__?: HostNavigationBridge }).__PIFRAME__
   if (
     !host ||
     typeof host !== 'object' ||
-    typeof host.getVaultPath !== 'function' ||
+    typeof host.getProjectPath !== 'function' ||
     !host.navigation ||
     typeof host.navigation.navigateWorkspace !== 'function'
   ) {
     return null
   }
 
-  const hostVault = host.getVaultPath()
-  if (typeof hostVault !== 'string' || !hostVault.trim()) {
+  const hostProject = host.getProjectPath()
+  if (typeof hostProject !== 'string' || !hostProject.trim()) {
     return null
   }
 
   const cwd = typeof ctx?.cwd === 'string' && ctx.cwd.trim() ? ctx.cwd.trim() : null
-  if (cwd && safeRealpath(cwd) !== safeRealpath(hostVault)) {
+  if (cwd && safeRealpath(cwd) !== safeRealpath(hostProject)) {
     return null
   }
 
-  return { bridge: host, vaultPath: hostVault }
+  return { bridge: host, projectPath: hostProject }
 }
+
+/** Alias for `getHostNavigationBridge`. */
+export const resolveHostNavigation = getHostNavigationBridge
 
 export function unavailableNavigationResult(
   extensionLabel?: string
@@ -58,7 +61,7 @@ export function unavailableNavigationResult(
     typeof extensionLabel === 'string' && extensionLabel.trim().length > 0
       ? `${extensionLabel.trim()} navigation`
       : 'Workspace navigation'
-  const error = `${prefix} requires the piframe desktop app with this vault open.`
+  const error = `${prefix} requires the piframe desktop app with this project open.`
   return {
     content: [{ type: 'text', text: error }],
     details: { error, reason: 'host_unavailable' },
@@ -75,7 +78,7 @@ export async function navigateWorkspace<TState = unknown>(
   if (!host?.bridge.navigation) {
     return {
       ok: false,
-      error: 'Workspace navigation requires the piframe desktop app with this vault open.'
+      error: 'Workspace navigation requires the piframe desktop app with this project open.'
     }
   }
 

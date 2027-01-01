@@ -15,7 +15,7 @@ Standard [Pi](https://github.com/earendil-works/pi) + [piframe](https://github.c
   - Zero-dependency native OOXML `.xlsx` (with in-place archive patching) and legacy MS-CFB/BIFF8 `.xls` reader/writer, plus **Convert to `.xlsx`**.
   - **Ask about selection** toolbar & context menu action for quoting cell ranges into chat.
 - **Safety & Host Integration**
-  - Strict `realpathSync` vault containment rejecting path traversal (`..`), absolute paths, NUL bytes, `.piframe` access, and escaping symlinks.
+  - Strict `realpathSync` project containment rejecting path traversal (`..`), absolute paths, NUL bytes, `.piframe` access, and escaping symlinks.
   - Atomic file writes with SHA-256 optimistic conflict detection (**Keep my edits** / **Reload from disk**).
   - Debounced autosave, `Cmd/Ctrl+S`, flush on unmount, external disk-change sync, and Bond (dark) / Panda (light) theme sync.
   - CSP-locked PDF export for Word and Excel documents.

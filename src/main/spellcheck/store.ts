@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { resolvePiframeHomeDir } from '../vault/piframe-store'
+import { resolvePiframeHomeDir } from '../project/piframe-store'
 
 const DICTIONARY_FILENAME = 'dictionary.json'
 const MAX_WORD_LENGTH = 128

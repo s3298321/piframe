@@ -1,6 +1,6 @@
 {
   "name": "piframe-notebook",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Python Jupyter notebook (.ipynb) viewer, editor, and kernel runner extension for Pi and piframe (uses existing Python environments only)",
   "type": "module",
   "license": "MIT",
@@ -29,7 +29,7 @@
     ]
   },
   "piframe": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "topics": [
       "Science",
       "Analysis",
@@ -65,7 +65,7 @@
     "@codemirror/view": "^6.44.4",
     "@lezer/highlight": "^1.2.3",
     "@piframe/ui": "file:../../packages/piframe-ui",
-    "@types/node": "^22.20.0",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.4.0",

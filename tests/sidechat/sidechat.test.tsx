@@ -95,7 +95,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(async () => undefined),
     reloadResources: vi.fn(async () => undefined),
-    setVaultTrust: vi.fn(async () => undefined),
+    setProjectTrust: vi.fn(async () => undefined),
     refreshSessions: vi.fn(async () => [session]),
     searchSessions: vi.fn(async () => []),
     setViewedSession: vi.fn(async () => undefined),
@@ -140,7 +140,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -165,7 +165,7 @@ describe('SideChatPanel', () => {
     expect(onOpenSettings).toHaveBeenCalledWith('providers')
   })
 
-  it('renders vault .pi/ project trust banner and forwards approval/denial choices', () => {
+  it('renders project .pi/ project trust banner and forwards approval/denial choices', () => {
     const chat = makeChatState({
       piEnvironment: makeReadyEnvironment({
         trust: {
@@ -178,7 +178,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -192,7 +192,7 @@ describe('SideChatPanel', () => {
       )
     })
 
-    expect(container.textContent).toContain('Trust this vault')
+    expect(container.textContent).toContain('Trust this project')
     expect(container.textContent).toContain('.pi/settings.json')
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
     expect(textarea.disabled).toBe(true)
@@ -203,7 +203,7 @@ describe('SideChatPanel', () => {
     act(() => {
       trustBtn.click()
     })
-    expect(chat.setVaultTrust).toHaveBeenCalledWith('approved')
+    expect(chat.setProjectTrust).toHaveBeenCalledWith('approved')
   })
 
   it('hides persisted tool-call-only turns in final responses and renders live tools while streaming', () => {
@@ -235,7 +235,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -309,7 +309,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -403,7 +403,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -457,7 +457,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -496,7 +496,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -539,7 +539,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -655,7 +655,7 @@ describe('SideChatPanel', () => {
       act(() => {
         root.render(
           <SideChatPanel
-            vaultPath="/tmp/vault"
+            projectPath="/tmp/project"
             visible={true}
             width={380}
             textScale={1}
@@ -731,7 +731,7 @@ describe('SideChatPanel', () => {
       act(() => {
         root.render(
           <SideChatPanel
-            vaultPath="/tmp/vault"
+            projectPath="/tmp/project"
             visible={true}
             width={380}
             textScale={1}
@@ -851,7 +851,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -940,7 +940,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -995,7 +995,7 @@ describe('SideChatPanel', () => {
       act(() => {
         root.render(
           <SideChatPanel
-            vaultPath="/tmp/vault"
+            projectPath="/tmp/project"
             visible={true}
             width={380}
             textScale={1}
@@ -1093,7 +1093,7 @@ describe('SideChatPanel', () => {
       act(() => {
         root.render(
           <SideChatPanel
-            vaultPath="/tmp/vault"
+            projectPath="/tmp/project"
             visible={true}
             width={380}
             textScale={1}
@@ -1266,7 +1266,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -1346,7 +1346,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -1425,7 +1425,7 @@ describe('SideChatPanel', () => {
       act(() => {
         root.render(
           <SideChatPanel
-            vaultPath="/tmp/vault"
+            projectPath="/tmp/project"
             visible={true}
             width={380}
             textScale={1}
@@ -1529,7 +1529,7 @@ describe('SideChatPanel', () => {
       act(() => {
         root.render(
           <SideChatPanel
-            vaultPath="/tmp/vault"
+            projectPath="/tmp/project"
             visible={true}
             width={380}
             textScale={1}
@@ -1602,7 +1602,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -1667,7 +1667,7 @@ describe('SideChatPanel', () => {
 
     let latestChat: PiChatState | null = null
     function Harness(): null {
-      latestChat = usePiChat('/tmp/vault-voice-tools', true)
+      latestChat = usePiChat('/tmp/project-voice-tools', true)
       return null
     }
 
@@ -1786,7 +1786,7 @@ describe('SideChatPanel', () => {
 
     let latestChat: PiChatState | null = null
     function Harness(): null {
-      latestChat = usePiChat('/tmp/vault-stale-stream', true)
+      latestChat = usePiChat('/tmp/project-stale-stream', true)
       return null
     }
 
@@ -1896,7 +1896,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault-dict"
+          projectPath="/tmp/project-dict"
           visible
           width={420}
           textScale={1}
@@ -1934,7 +1934,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault-dict"
+          projectPath="/tmp/project-dict"
           visible
           width={420}
           textScale={1}
@@ -1956,12 +1956,12 @@ describe('SideChatPanel', () => {
     expect(container.querySelector('.sidechat-box')?.getAttribute('data-dictation')).toBe('idle')
   })
 
-  it('opens vault file links via onOpenVaultFile and keeps external links on openExternal', () => {
+  it('opens project file links via onOpenProjectFile and keeps external links on openExternal', () => {
     const openExternal = vi.fn(async () => undefined)
     ;(window as unknown as { piframe: unknown }).piframe = {
       app: { openExternal }
     }
-    const onOpenVaultFile = vi.fn()
+    const onOpenProjectFile = vi.fn()
     const messages: PiChatMessage[] = [
       {
         id: 'a-links',
@@ -1969,8 +1969,8 @@ describe('SideChatPanel', () => {
         text: [
           'Saved [BNP-Form.pdf](BNP-Form.pdf),',
           '[Nested](./docs/note.md#L10),',
-          '[Abs](/tmp/vault/BNP-Form.pdf),',
-          '[FileUrl](file:///tmp/vault/docs/note.md),',
+          '[Abs](/tmp/project/BNP-Form.pdf),',
+          '[FileUrl](file:///tmp/project/docs/note.md),',
           '[Outside](file:///etc/hosts),',
           '[Escape](../secret.txt),',
           'and [Example](https://example.com).'
@@ -1982,7 +1982,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -1992,7 +1992,7 @@ describe('SideChatPanel', () => {
           onAskAbout={() => undefined}
           onWidthChange={() => undefined}
           onOpenSettings={() => undefined}
-          onOpenVaultFile={onOpenVaultFile}
+          onOpenProjectFile={onOpenProjectFile}
         />
       )
     })
@@ -2011,18 +2011,18 @@ describe('SideChatPanel', () => {
     }
 
     expect(clickLink('BNP-Form.pdf').defaultPrevented).toBe(true)
-    expect(onOpenVaultFile).toHaveBeenLastCalledWith('BNP-Form.pdf')
+    expect(onOpenProjectFile).toHaveBeenLastCalledWith('BNP-Form.pdf')
 
     expect(clickLink('Nested').defaultPrevented).toBe(true)
-    expect(onOpenVaultFile).toHaveBeenLastCalledWith('docs/note.md')
+    expect(onOpenProjectFile).toHaveBeenLastCalledWith('docs/note.md')
 
     expect(clickLink('Abs').defaultPrevented).toBe(true)
-    expect(onOpenVaultFile).toHaveBeenLastCalledWith('BNP-Form.pdf')
+    expect(onOpenProjectFile).toHaveBeenLastCalledWith('BNP-Form.pdf')
 
     expect(clickLink('FileUrl').defaultPrevented).toBe(true)
-    expect(onOpenVaultFile).toHaveBeenLastCalledWith('docs/note.md')
+    expect(onOpenProjectFile).toHaveBeenLastCalledWith('docs/note.md')
 
-    onOpenVaultFile.mockClear()
+    onOpenProjectFile.mockClear()
 
     // Outside file:// links are stripped to plain text; escaping relative/absolute links stay inert.
     expect(
@@ -2031,13 +2031,13 @@ describe('SideChatPanel', () => {
       )
     ).toBeUndefined()
     expect(clickLink('Escape').defaultPrevented).toBe(true)
-    expect(onOpenVaultFile).not.toHaveBeenCalled()
+    expect(onOpenProjectFile).not.toHaveBeenCalled()
     expect(openExternal).not.toHaveBeenCalled()
 
     // External http(s) links still go to openExternal only.
     expect(clickLink('Example').defaultPrevented).toBe(true)
     expect(openExternal).toHaveBeenCalledWith('https://example.com')
-    expect(onOpenVaultFile).not.toHaveBeenCalled()
+    expect(onOpenProjectFile).not.toHaveBeenCalled()
 
     delete (window as unknown as { piframe?: unknown }).piframe
   })
@@ -2093,7 +2093,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -2179,7 +2179,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -2307,11 +2307,11 @@ describe('SideChatPanel', () => {
 
     const chatRef: { current: PiChatState | null } = { current: null }
     function ConnectedPanel() {
-      const chat = usePiChat('/tmp/vault-draft-preserve', true)
+      const chat = usePiChat('/tmp/project-draft-preserve', true)
       chatRef.current = chat
       return (
         <SideChatPanel
-          vaultPath="/tmp/vault-draft-preserve"
+          projectPath="/tmp/project-draft-preserve"
           visible={true}
           width={380}
           textScale={1}
@@ -2455,7 +2455,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible
           width={420}
           textScale={1}
@@ -2482,7 +2482,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={380}
           textScale={1}
@@ -2512,7 +2512,7 @@ describe('SideChatPanel', () => {
     // even if the active session references a stale provider/model, has a saved draft,
     // or has voice/dictation providers listed.
     const staleSession = makeSession({ id: 'session-unconfigured-draft' })
-    const draftStorageKey = 'piframe:composer:/tmp/vault:composer:session-unconfigured-draft'
+    const draftStorageKey = 'piframe:composer:/tmp/project:composer:session-unconfigured-draft'
     localStorage.setItem(draftStorageKey, 'unsent draft text')
     const unconfiguredChat = makeChatState({
       activeSession: staleSession,
@@ -2564,7 +2564,7 @@ describe('SideChatPanel', () => {
       act(() => {
         root.render(
           <SideChatPanel
-            vaultPath="/tmp/vault"
+            projectPath="/tmp/project"
             visible={true}
             width={380}
             textScale={1}
@@ -2616,7 +2616,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={420}
           expanded={true}
@@ -2689,7 +2689,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={420}
           expanded={false}
@@ -2718,7 +2718,7 @@ describe('SideChatPanel', () => {
     act(() => {
       root.render(
         <SideChatPanel
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           visible={true}
           width={420}
           expanded={true}
@@ -2794,7 +2794,7 @@ describe('SideChatPanel', () => {
       act(() => {
         root.render(
           <SideChatPanel
-            vaultPath="/tmp/vault"
+            projectPath="/tmp/project"
             visible={true}
             width={420}
             expanded={true}

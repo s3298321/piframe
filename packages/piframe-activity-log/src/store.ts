@@ -68,20 +68,20 @@ function assertSafeFilename(filename: string): string {
 }
 
 /**
- * Resolves `<vault>/<relRoot>/<filename>` while strictly rejecting symlinks
- * and any path escaping the canonical vault or extension data root.
+ * Resolves `<project>/<relRoot>/<filename>` while strictly rejecting symlinks
+ * and any path escaping the canonical project or extension data root.
  */
 export function resolveContainedLogPath(
-  vaultPath: string,
+  projectPath: string,
   relRoot: string,
   filename: string = DEFAULT_ACTIVITY_LOG_FILENAME
 ): string {
   const segments = normalizeRelSegments(relRoot)
   const safeFilename = assertSafeFilename(filename)
-  const realVaultRoot = realpathSync(vaultPath)
-  const expectedRoot = path.resolve(realVaultRoot, ...segments)
+  const realProjectRoot = realpathSync(projectPath)
+  const expectedRoot = path.resolve(realProjectRoot, ...segments)
 
-  let prefixPath = realVaultRoot
+  let prefixPath = realProjectRoot
   for (const seg of segments) {
     prefixPath = path.join(prefixPath, seg)
     let st
@@ -125,13 +125,13 @@ export function appendActivityLog<
   TAction extends string = string,
   TEntityType extends string = string
 >(
-  vaultPath: string,
+  projectPath: string,
   relRoot: string,
   entries: readonly ActivityLogEntry<TAction, TEntityType>[],
   filename: string = DEFAULT_ACTIVITY_LOG_FILENAME
 ): void {
   if (entries.length === 0) return
-  const logPath = resolveContainedLogPath(vaultPath, relRoot, filename)
+  const logPath = resolveContainedLogPath(projectPath, relRoot, filename)
   mkdirSync(path.dirname(logPath), { recursive: true })
   const payload = `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`
   appendFileSync(logPath, payload, 'utf8')
@@ -141,11 +141,11 @@ export function readActivityLog<
   TAction extends string = string,
   TEntityType extends string = string
 >(
-  vaultPath: string,
+  projectPath: string,
   relRoot: string,
   filename: string = DEFAULT_ACTIVITY_LOG_FILENAME
 ): Array<ActivityLogEntry<TAction, TEntityType>> {
-  const logPath = resolveContainedLogPath(vaultPath, relRoot, filename)
+  const logPath = resolveContainedLogPath(projectPath, relRoot, filename)
   if (!existsSync(logPath)) return []
   const raw = readFileSync(logPath, 'utf8')
   const entries: Array<ActivityLogEntry<TAction, TEntityType>> = []
@@ -212,19 +212,19 @@ export interface ActivityLogger<
 > {
   readonly relRoot: string
   readonly filename: string
-  resolvePath(vaultPath: string): string
-  append(vaultPath: string, entries: readonly ActivityLogEntry<TAction, TEntityType>[]): void
+  resolvePath(projectPath: string): string
+  append(projectPath: string, entries: readonly ActivityLogEntry<TAction, TEntityType>[]): void
   log(
-    vaultPath: string,
+    projectPath: string,
     input: ActivityLogEntryInput<TAction, TEntityType>
   ): ActivityLogEntry<TAction, TEntityType>
-  read(vaultPath: string): Array<ActivityLogEntry<TAction, TEntityType>>
+  read(projectPath: string): Array<ActivityLogEntry<TAction, TEntityType>>
   search(
-    vaultPath: string,
+    projectPath: string,
     options?: ActivityLogSearchOptions<TAction, TEntityType>
   ): ActivityLogSearchResult<TAction, TEntityType>
   summarize(
-    vaultPath: string,
+    projectPath: string,
     options?: ActivityLogSummaryOptions<TAction, TEntityType>
   ): ActivityLogSummaryResult<TEntityType>
 }
@@ -240,18 +240,18 @@ export function createActivityLogger<
   return {
     relRoot,
     filename,
-    resolvePath: (vaultPath) => resolveContainedLogPath(vaultPath, relRoot, filename),
-    append: (vaultPath, entries) => appendActivityLog(vaultPath, relRoot, entries, filename),
-    log: (vaultPath, input) => {
+    resolvePath: (projectPath) => resolveContainedLogPath(projectPath, relRoot, filename),
+    append: (projectPath, entries) => appendActivityLog(projectPath, relRoot, entries, filename),
+    log: (projectPath, input) => {
       const entry = makeActivityLogEntry(input)
-      appendActivityLog(vaultPath, relRoot, [entry], filename)
+      appendActivityLog(projectPath, relRoot, [entry], filename)
       return entry
     },
-    read: (vaultPath) => readActivityLog<TAction, TEntityType>(vaultPath, relRoot, filename),
-    search: (vaultPath, options = {}) =>
-      searchActivityLog(readActivityLog<TAction, TEntityType>(vaultPath, relRoot, filename), options),
-    summarize: (vaultPath, options = {}) =>
-      summarizeActivityLog(readActivityLog<TAction, TEntityType>(vaultPath, relRoot, filename), {
+    read: (projectPath) => readActivityLog<TAction, TEntityType>(projectPath, relRoot, filename),
+    search: (projectPath, options = {}) =>
+      searchActivityLog(readActivityLog<TAction, TEntityType>(projectPath, relRoot, filename), options),
+    summarize: (projectPath, options = {}) =>
+      summarizeActivityLog(readActivityLog<TAction, TEntityType>(projectPath, relRoot, filename), {
         seedEntityTypes,
         ...options
       })

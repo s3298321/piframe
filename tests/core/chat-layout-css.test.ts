@@ -37,7 +37,7 @@ describe('Chat layout CSS constraints', () => {
     expect(stylesCss).toMatch(/\.sidechat-main\s*\{[^}]*height:\s*100%;/)
   })
 
-  it('aligns the core file header fill height with the 40px vault and chat header pills', () => {
+  it('aligns the core file header fill height with the 40px project and chat header pills', () => {
     const workspaceCss = readFileSync(
       path.resolve(__dirname, '../../src/renderer/workspace/workspace.css'),
       'utf8'

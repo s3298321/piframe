@@ -733,7 +733,7 @@ export function EventDialog({
         <ConfirmDialog
           request={{
             title: `Delete "${event.title}"?`,
-            detail: 'This deletes the event file from your vault and queues remote deletion if synced.',
+            detail: 'This deletes the event file from your project and queues remote deletion if synced.',
             confirmLabel: 'Delete',
             cancelLabel: 'Cancel',
             danger: true

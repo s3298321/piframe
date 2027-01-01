@@ -5,7 +5,7 @@ description: Workflows and best practices for triaging multi-account email, draf
 
 # Email Assistant Guide (`piframe-email`)
 
-Use this skill whenever helping the user read, triage, search, draft, reply to, send, or organize emails. All cached messages, local drafts, and sync state live locally under gitignored `<vault>/.piframe/extension-data/piframe-email/`.
+Use this skill whenever helping the user read, triage, search, draft, reply to, send, or organize emails. All cached messages, local drafts, and sync state live locally under gitignored `<project>/.piframe/extension-data/piframe-email/`.
 
 ---
 

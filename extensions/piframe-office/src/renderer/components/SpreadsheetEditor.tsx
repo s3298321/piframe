@@ -398,7 +398,7 @@ function describeNumberFormat(numFmt: string): string {
 
 export interface SpreadsheetEditorProps {
   file: SpreadsheetFileContentResult
-  vaultPath?: string
+  projectPath?: string
   rpc?: ExtensionRpcApi
   reloadVersion?: number
   onChange: (workbook: SpreadsheetWorkbookData) => void
@@ -487,12 +487,12 @@ function normalizePosixRelPath(relPath: string): string {
 }
 
 function initializeWorkbookWithSavedSheet(
-  vaultPath: string | undefined,
+  projectPath: string | undefined,
   filePath: string,
   workbook: SpreadsheetWorkbookData
 ): SpreadsheetWorkbookData {
   const base = ensureNonEmptyWorkbook(workbook)
-  const restoredIndex = resolveSpreadsheetSheetIndex(vaultPath, filePath, base)
+  const restoredIndex = resolveSpreadsheetSheetIndex(projectPath, filePath, base)
   if (restoredIndex === base.activeSheetIndex) return base
   return { ...base, activeSheetIndex: restoredIndex }
 }
@@ -746,7 +746,7 @@ function BorderPresetIcon({ preset }: { preset: SpreadsheetBorderPreset }): JSX.
  */
 export function SpreadsheetEditor({
   file,
-  vaultPath,
+  projectPath,
   rpc,
   reloadVersion = 0,
   onChange,
@@ -758,7 +758,7 @@ export function SpreadsheetEditor({
   onError
 }: SpreadsheetEditorProps): JSX.Element {
   const [history, setHistory] = useState<WorkbookHistory>(() =>
-    createHistory(initializeWorkbookWithSavedSheet(vaultPath, file.path, file.workbook))
+    createHistory(initializeWorkbookWithSavedSheet(projectPath, file.path, file.workbook))
   )
   const [activeSheetIndex, setActiveSheetIndex] = useState<number>(() =>
     clampSheetIndex(
@@ -1076,7 +1076,7 @@ export function SpreadsheetEditor({
     if (prevLoadKeyRef.current === nextKey) return
     prevLoadKeyRef.current = nextKey
 
-    const nextWorkbook = initializeWorkbookWithSavedSheet(vaultPath, file.path, file.workbook)
+    const nextWorkbook = initializeWorkbookWithSavedSheet(projectPath, file.path, file.workbook)
     const nextHistory = createHistory(nextWorkbook)
     historyRef.current = nextHistory
     setHistory(nextHistory)
@@ -1115,7 +1115,7 @@ export function SpreadsheetEditor({
     setCutOutline(null)
     formatPainterRef.current = null
     setFormatPainter(null)
-  }, [vaultPath, file.path, file.workbook, reloadVersion])
+  }, [projectPath, file.path, file.workbook, reloadVersion])
 
   // Keep formula bar synced with the active cell when not actively editing.
   useEffect(() => {
@@ -1194,13 +1194,13 @@ export function SpreadsheetEditor({
       const clamped = clampSheetIndex(wb, index)
       const sheet = wb.sheets[clamped]
       if (!sheet) return
-      saveSpreadsheetSheetState(vaultPath, file.path, {
+      saveSpreadsheetSheetState(projectPath, file.path, {
         sheetName: sheet.name,
         sheetIndex: clamped
       })
       reportActiveSheetToMain(wb, clamped)
     },
-    [vaultPath, file.path, reportActiveSheetToMain]
+    [projectPath, file.path, reportActiveSheetToMain]
   )
 
   const handleUndo = useCallback((): void => {
@@ -3138,7 +3138,7 @@ export function SpreadsheetEditor({
       }
       // Sheet may not be in currentWb yet if a disk reload is still in flight; persist target so reload lands on it.
       if (typeof payload.sheetName === 'string' && payload.sheetName.length > 0) {
-        saveSpreadsheetSheetState(vaultPath, file.path, {
+        saveSpreadsheetSheetState(projectPath, file.path, {
           sheetName: payload.sheetName,
           sheetIndex:
             typeof payload.sheetIndex === 'number' && Number.isInteger(payload.sheetIndex) && payload.sheetIndex >= 0
@@ -3147,7 +3147,7 @@ export function SpreadsheetEditor({
         })
       }
     })
-  }, [rpc, vaultPath, file.path])
+  }, [rpc, projectPath, file.path])
 
   const handleAddSheet = useCallback((): void => {
     const next = addSheet(workbook)

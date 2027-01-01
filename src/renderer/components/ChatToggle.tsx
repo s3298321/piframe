@@ -5,7 +5,7 @@ export default function ChatToggle({
   open,
   disabled = false,
   onClick,
-  subject = 'vault'
+  subject = 'project'
 }: {
   open: boolean
   disabled?: boolean

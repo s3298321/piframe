@@ -30,4 +30,4 @@ export {
   parseReadingPercent
 } from './reading-scale'
 export { NEAR_BOTTOM_PX, atBottom, type ScrollMetrics } from './scroll'
-export { resolveVaultFileHref, findVaultFileNode } from './vault-link'
+export { resolveProjectFileHref, findProjectFileNode } from './project-link'

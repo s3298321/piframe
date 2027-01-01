@@ -30,6 +30,108 @@ function isMacPlatform(): boolean {
   return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
 }
 
+export interface TerminalKeyHandlerTarget {
+  hasSelection(): boolean
+  getSelection(): string
+  clearSelection(): void
+  clear(): void
+  focus(): void
+}
+
+function copyTerminalSelectionFallback(text: string, onAfterFallback?: () => void): void {
+  if (typeof document === 'undefined') return
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  textarea.style.pointerEvents = 'none'
+  document.body.appendChild(textarea)
+  textarea.focus()
+  textarea.select()
+  try {
+    document.execCommand('copy')
+  } catch {
+    // Best-effort clipboard fallback.
+  } finally {
+    textarea.remove()
+    onAfterFallback?.()
+  }
+}
+
+export function copyTerminalSelection(text: string, onAfterFallback?: () => void): void {
+  if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+    void navigator.clipboard.writeText(text).catch(() => {
+      copyTerminalSelectionFallback(text, onAfterFallback)
+    })
+    return
+  }
+  copyTerminalSelectionFallback(text, onAfterFallback)
+}
+
+export function createTerminalKeyEventHandler(
+  terminal: TerminalKeyHandlerTarget,
+  options?: { isMac?: boolean }
+): (event: KeyboardEvent) => boolean {
+  const isMac = options?.isMac ?? isMacPlatform()
+
+  return (event: KeyboardEvent): boolean => {
+    // Allow Ctrl+` to bubble to the Electron menu accelerator for toggling the terminal.
+    if (
+      event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      (event.key === '`' || event.code === 'Backquote')
+    ) {
+      return false
+    }
+
+    // Allow Cmd+, (or Ctrl+,) to open piframe Settings.
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key === ',') {
+      return false
+    }
+
+    if (event.type !== 'keydown') return true
+
+    // Cmd+K clears scrollback on macOS (matching Terminal.app / VS Code).
+    if (
+      isMac &&
+      event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'k'
+    ) {
+      terminal.clear()
+      return false
+    }
+
+    // Copy active selection on Cmd+C (macOS) or Ctrl+Shift+C (Linux/Windows).
+    const isCopyShortcut = isMac
+      ? event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'c'
+      : event.ctrlKey &&
+        event.shiftKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'c'
+
+    if (isCopyShortcut && terminal.hasSelection()) {
+      event.preventDefault()
+      const selection = terminal.getSelection()
+      if (selection) {
+        copyTerminalSelection(selection, () => terminal.focus())
+      }
+      terminal.clearSelection()
+      return false
+    }
+
+    return true
+  }
+}
+
 export function createDefaultTerminalAdapter(
   callbacks: TerminalAdapterCallbacks
 ): TerminalAdapter {
@@ -55,46 +157,7 @@ export function createDefaultTerminalAdapter(
   terminal.loadAddon(fitAddon)
   terminal.loadAddon(webLinksAddon)
 
-  terminal.attachCustomKeyEventHandler((event: KeyboardEvent) => {
-    // Allow Ctrl+` to bubble to the Electron menu accelerator for toggling the terminal.
-    if (
-      event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      (event.key === '`' || event.code === 'Backquote')
-    ) {
-      return false
-    }
-
-    // Allow Cmd+, (or Ctrl+,) to open piframe Settings.
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key === ',') {
-      return false
-    }
-
-    if (event.type !== 'keydown') return true
-
-    // Cmd+K clears scrollback on macOS (matching Terminal.app / VS Code).
-    if (isMac && event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'k') {
-      terminal.clear()
-      return false
-    }
-
-    // Copy active selection on Cmd+C (macOS) or Ctrl+Shift+C (Linux/Windows).
-    const isCopyShortcut = isMac
-      ? event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'c'
-      : event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'c'
-
-    if (isCopyShortcut && terminal.hasSelection()) {
-      const selection = terminal.getSelection()
-      if (selection) {
-        void navigator.clipboard?.writeText(selection).catch(() => undefined)
-      }
-      terminal.clearSelection()
-      return false
-    }
-
-    return true
-  })
+  terminal.attachCustomKeyEventHandler(createTerminalKeyEventHandler(terminal, { isMac }))
 
   const dataDisposable = terminal.onData((data) => {
     callbacks.onInput(data)

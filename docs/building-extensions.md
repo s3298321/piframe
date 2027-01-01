@@ -14,7 +14,7 @@ A piframe extension is a standard Pi extension package (`"pi": { "extensions": [
     "skills": ["./skills"]
   },
   "piframe": {
-    "apiVersion": 1,
+    "apiVersion": 2,
     "topics": ["Science", "Writing"],
     "main": "./dist/piframe/main.mjs",
     "fileHandlers": [
@@ -69,9 +69,9 @@ A piframe extension is a standard Pi extension package (`"pi": { "extensions": [
 - **`chatBlocks`:** Renders custom interactive cards inside the Pi side chat for specific `toolNames` or `requestTypes`.
 - **`settingsTabs`:** Adds a tab to Settings alphabetically after **Codemode** and before **Updates** / **About**. Extensions cannot modify built-in tabs.
 - **`titleBarItems`:** Mounts a compact widget in the title bar's left zone (between the window controls and centered title). Supports `windows: "main"` (default; moves automatically if the primary window closes) or `"all"` (projected across every open workspace window, synced via your `main` backend and `ctx.emit`), plus optional numeric `order`.
-- **`fileLayer`:** Transparently intercepts vault file reads/writes in the main process (used by `piframe-private`).
+- **`fileLayer`:** Transparently intercepts project file reads/writes in the main process (for custom virtual file layers).
 - **`main`:** Optional pure-ESM Node module loaded in the Electron main process for privileged work (local Python kernels, binary parsers, crypto).
-- **`topics`:** Optional string array of work-type tags (for example `"Science"`, `"Study"`, `"Coding"`, `"Office"`, `"Writing"`, `"Analysis"`, `"Planning"`, `"Privacy"`). Official `piframe-*` packages use these tags to populate the first-run onboarding topic cloud and `/extensions` directory search.
+- **`topics`:** Optional string array of work-type tags (for example `"Science"`, `"Study"`, `"Coding"`, `"Office"`, `"Writing"`, `"Analysis"`, `"Planning"`, `"Communication"`). Official `piframe-*` packages use these tags to populate the first-run onboarding topic cloud and `/extensions` directory search.
 
 ## Renderer module contract
 
@@ -91,7 +91,7 @@ export default function mount(container: HTMLElement, ctx: FileHandlerContext) {
 
 Each surface receives its own typed context (`FileHandlerContext`, `WorkspaceExtensionContext`, `ChatBlockContext`, `SettingsTabExtensionContext`, `TitleBarItemExtensionContext`, or `FileLayerPromptContext`). Key host primitives:
 
-- **`ctx.files`:** Format-agnostic vault operations (`stat`, `readText`, `readBytes`, `writeText`, `writeBytes`, `getAssetUrl`). Core enforces path canonicalization and blocks `.pi/` and `.piframe/`.
+- **`ctx.files`:** Format-agnostic project file operations (`stat`, `readText`, `readBytes`, `writeText`, `writeBytes`, `getAssetUrl`). Core enforces path canonicalization and blocks `.pi/` and `.piframe/`.
 - **`ctx.settings`:** Two-tier per-extension settings and secret management (`target: 'piframe'` by default, or `target: 'pi'` for settings shared with vanilla `pi` CLI). Plaintext secrets stay in main memory and are never sent to renderer modules.
 - **`ctx.rpc`:** Typed RPC bridge (`ctx.rpc.call`, `ctx.rpc.onEvent`) to handlers registered by your `main` entry.
 - **`ctx.chat.askAbout(quote)`:** Sends structured selection quotes (`quote.meta.label` + hidden `quote.meta.context`) into the side chat composer (available on `FileHandlerContext` and `WorkspaceExtensionContext`).
@@ -112,7 +112,7 @@ Each surface receives its own typed context (`FileHandlerContext`, `WorkspaceExt
 
 ## Optional directory screenshots
 
-Extensions listed in `extensions/` can optionally include a preview screenshot that the site picks up automatically during build and displays on the `/extensions` directory card. Skip this for headless or background extensions (such as `piframe-private` or `piframe-ask-questions`).
+Extensions listed in `extensions/` can optionally include a preview screenshot that the site picks up automatically during build and displays on the `/extensions` directory card. Skip this for headless or background extensions (such as `piframe-ask-questions`).
 
 - **Convention (no manifest change needed):** place `screenshot.png` (or `.webp` / `.jpg`) at the extension root, or provide a theme pair as `screenshot-dark.png` and `screenshot-light.png`.
 - **Manifest override:** declare `"screenshot"` under `"piframe"` in `package.json` as a relative path string (`"./screenshot.png"`) or an object (`{ "dark": "./screenshot-dark.png", "light": "./screenshot-light.png", "alt": "..." }`).

@@ -87,8 +87,8 @@ export function createOpenCourseClient(rpc: ExtensionRpcApi) {
       rpc.call<{ removed: boolean }>('env.removeCustom', { pythonPath }),
     getEnvSelection: (courseId?: string | null) =>
       rpc.call<PythonEnvSelection>('env.getSelection', { courseId: courseId ?? null }),
-    selectEnv: (courseId: string | null, pythonPath: string | null, setAsVaultDefault = false) =>
-      rpc.call<PythonEnvSelection>('env.select', { courseId, pythonPath, setAsVaultDefault }),
+    selectEnv: (courseId: string | null, pythonPath: string | null, setAsProjectDefault = false) =>
+      rpc.call<PythonEnvSelection>('env.select', { courseId, pythonPath, setAsProjectDefault }),
 
     // Notebooks & Lesson Python Cells
     getNotebook: (courseId: string) => rpc.call<NotebookDocument>('notebook.get', { courseId }),

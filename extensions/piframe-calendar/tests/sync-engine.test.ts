@@ -27,7 +27,7 @@ const FIXED_NOW_MS = Date.parse(FIXED_NOW_ISO)
 let tmpDirs: string[] = []
 let activeEngines: CalendarSyncEngine[] = []
 
-function makeTempVault(): string {
+function makeTempProject(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'piframe-cal-engine-'))
   tmpDirs.push(dir)
   return dir
@@ -139,9 +139,9 @@ function setupHarness(options?: {
   debounceMs?: number
   now?: () => number
 }) {
-  const vault = makeTempVault()
-  const store = new CalendarStore(vault)
-  const syncStateStore = new SyncStateStore(vault)
+  const project = makeTempProject()
+  const store = new CalendarStore(project)
+  const syncStateStore = new SyncStateStore(project)
   let config = options?.config ?? makeConfig()
   const adapter = options?.adapter ?? makeMockAdapter()
   const onDataChanged = vi.fn()
@@ -164,7 +164,7 @@ function setupHarness(options?: {
   activeEngines.push(engine)
 
   return {
-    vault,
+    project,
     store,
     syncStateStore,
     adapter,
@@ -555,7 +555,7 @@ describe('CalendarSyncEngine', () => {
     })
 
     // (a) Edit markdown file externally WITHOUT changing updatedAt
-    const absEdited = path.join(h.vault, editedExternally.filePath!)
+    const absEdited = path.join(h.project, editedExternally.filePath!)
     const rawEdited = fs.readFileSync(absEdited, 'utf8')
     const updatedRaw = rawEdited.replace('Original body', 'Edited externally without bumping updatedAt')
     fs.writeFileSync(absEdited, updatedRaw, 'utf8')
@@ -566,7 +566,7 @@ describe('CalendarSyncEngine', () => {
     expect(h.store.listTombstones()).toHaveLength(1)
 
     // (c) Direct filesystem unlink without tombstone
-    fs.unlinkSync(path.join(h.vault, unlinkedWithoutTombstone.filePath!))
+    fs.unlinkSync(path.join(h.project, unlinkedWithoutTombstone.filePath!))
     expect(h.store.getEvent(unlinkedWithoutTombstone.id)).toBeNull()
 
     await h.engine.syncNow()
@@ -798,7 +798,7 @@ describe('CalendarSyncEngine', () => {
     expect(s2.state).toBe('idle')
   })
 
-  it('stays completely inert and writes no vault files when sync is disabled', async () => {
+  it('stays completely inert and writes no project files when sync is disabled', async () => {
     const h = setupHarness({ config: makeConfig({ enabled: false }) })
 
     expect(h.engine.getStatus().state).toBe('disabled')
@@ -813,8 +813,8 @@ describe('CalendarSyncEngine', () => {
 
     expect(status.state).toBe('disabled')
     expect(h.createAdapter).not.toHaveBeenCalled()
-    expect(fs.existsSync(path.join(h.vault, '.pi'))).toBe(false)
-    expect(fs.existsSync(path.join(h.vault, '.piframe'))).toBe(false)
+    expect(fs.existsSync(path.join(h.project, '.pi'))).toBe(false)
+    expect(fs.existsSync(path.join(h.project, '.piframe'))).toBe(false)
   })
 
   it('preserves tombstones when remote delete fails transiently', async () => {
@@ -1439,7 +1439,7 @@ describe('CalendarSyncEngine', () => {
       expect(adapter1.createEvent).toHaveBeenCalledTimes(1)
     })
 
-    const absPath1 = path.join(h1.vault, created.filePath!)
+    const absPath1 = path.join(h1.project, created.filePath!)
     fs.writeFileSync(
       absPath1,
       fs.readFileSync(absPath1, 'utf8').replace('Original body', 'External edit during create'),
@@ -1511,7 +1511,7 @@ describe('CalendarSyncEngine', () => {
     h2.syncStateStore.mutate((state) => {
       state.syncedEventHashes = { [existing.id]: h2.store.getEventContentHash(existing.id)! }
     })
-    const absPath2 = path.join(h2.vault, existing.filePath!)
+    const absPath2 = path.join(h2.project, existing.filePath!)
     fs.writeFileSync(
       absPath2,
       fs.readFileSync(absPath2, 'utf8').replace('Version 1', 'Version 2'),
@@ -1635,7 +1635,7 @@ describe('CalendarSyncEngine', () => {
     const h = setupHarness({ adapter })
     h.store.createCalendar({ id: 'work', name: 'Work' })
 
-    const syncDir = path.join(h.vault, '.piframe', 'extension-data', 'piframe-calendar')
+    const syncDir = path.join(h.project, '.piframe', 'extension-data', 'piframe-calendar')
     fs.mkdirSync(syncDir, { recursive: true })
     fs.writeFileSync(path.join(syncDir, 'sync-state.json'), '{not valid json', 'utf8')
 

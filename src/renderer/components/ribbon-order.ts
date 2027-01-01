@@ -82,7 +82,7 @@ export function buildOrderedRibbonItems(
 
 /**
  * Splices a reordered list of visible keys back into the full persisted order so that
- * hidden workspaces and keys for extensions not installed in this vault retain their
+ * hidden workspaces and keys for extensions not installed in this project retain their
  * saved slots.
  */
 export function spliceVisibleRibbonOrder(

@@ -15,15 +15,15 @@ afterEach(() => {
 describe('piframe-pdf dev-fixtures seed', () => {
   it('generates a valid 2-page PDF with selectable text and outline bookmarks', async () => {
     expect(existsSync(SEED_PATH)).toBe(true)
-    const vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-pdf-seed-'))
-    tempDirs.push(vaultDir)
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'piframe-pdf-seed-'))
+    tempDirs.push(projectDir)
 
     const mod = (await import(pathToFileURL(SEED_PATH).href)) as {
-      seed: (ctx: { vaultDir: string }) => Promise<void> | void
+      seed: (ctx: { projectDir: string }) => Promise<void> | void
     }
-    await mod.seed({ vaultDir })
+    await mod.seed({ projectDir })
 
-    const pdfPath = path.join(vaultDir, 'documents', 'sample-spec.pdf')
+    const pdfPath = path.join(projectDir, 'documents', 'sample-spec.pdf')
     expect(existsSync(pdfPath)).toBe(true)
 
     const bytes = readFileSync(pdfPath)

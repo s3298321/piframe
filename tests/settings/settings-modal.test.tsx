@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DEFAULT_VAULT_SETTINGS,
+  DEFAULT_PROJECT_SETTINGS,
   type PiEnvironmentInfo,
   type PiProviderInfo,
   type PiframeExtensionDescriptor
@@ -62,7 +62,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       }
     ]
     let currentEnv: PiEnvironmentInfo = { ...env }
-    const setVaultTrust = vi.fn(async (decision: 'approved' | 'denied' | null) => {
+    const setProjectTrust = vi.fn(async (decision: 'approved' | 'denied' | null) => {
       currentEnv = {
         ...currentEnv,
         trust: {
@@ -77,7 +77,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
         getEnvironment: vi.fn(async () => currentEnv),
-        setVaultTrust,
+        setProjectTrust,
         reloadResources: vi.fn(async () => currentEnv),
         listProviders: vi.fn(async () => providers),
         setApiKey: vi.fn(),
@@ -92,11 +92,11 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         discoverEndpointModels: vi.fn(async () => []),
         listPackages: vi.fn(async () => [
           {
-            source: '../extensions/vault-ask',
+            source: '../extensions/project-ask',
             scope: 'project' as const,
             filtered: false,
-            installedPath: '/Users/dev/extensions/vault-ask',
-            resolvedPath: '/Users/dev/extensions/vault-ask',
+            installedPath: '/Users/dev/extensions/project-ask',
+            resolvedPath: '/Users/dev/extensions/project-ask',
             version: '0.2.0'
           },
           {
@@ -116,13 +116,13 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       extensions: {
         list: vi.fn(async () => [
           {
-            id: 'vault-ask',
-            name: 'vault-ask',
-            description: 'Interactive questions tool for this vault',
+            id: 'project-ask',
+            name: 'project-ask',
+            description: 'Interactive questions tool for this project',
             version: '0.2.0',
             scope: 'project',
-            source: '../extensions/vault-ask',
-            rootDir: '/Users/dev/extensions/vault-ask',
+            source: '../extensions/project-ask',
+            rootDir: '/Users/dev/extensions/project-ask',
             hasPiExtension: true,
             hasPiframeManifest: true,
             hasBackend: false,
@@ -186,8 +186,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="providers"
-          vaultPath="/vault"
-          settings={DEFAULT_VAULT_SETTINGS}
+          projectPath="/project"
+          settings={DEFAULT_PROJECT_SETTINGS}
           theme="bond"
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={onUpdateSettings}
@@ -221,7 +221,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(customForm!.textContent).toContain('Save')
     expect(customForm!.textContent).not.toContain('Save Endpoint')
 
-    // Switch to Extensions tab and verify Vault/Global scope switch, labels, paths & descriptions
+    // Switch to Extensions tab and verify Project/Global scope switch, labels, paths & descriptions
     const extTab = Array.from(document.body.querySelectorAll('button.settings-modal-tab')).find(
       (b) => b.textContent?.trim() === 'Extensions'
     ) as HTMLButtonElement
@@ -235,29 +235,29 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(document.body.textContent).toContain('Extensions (1)')
     expect(document.body.textContent).not.toContain('Discovered Extensions')
 
-    // Top scope switch defaults to "This Vault", no inline scope <select>
+    // Top scope switch defaults to "This Project", no inline scope <select>
     expect(document.body.querySelector('select[aria-label="Install scope"]')).toBeNull()
     const scopeButtons = Array.from(
       document.body.querySelectorAll<HTMLButtonElement>('.pf-settings-scope-switch button')
     )
-    expect(scopeButtons.map((b) => b.textContent?.trim())).toEqual(['This Vault', 'Global'])
-    const [vaultScopeBtn, globalScopeBtn] = scopeButtons
-    expect(vaultScopeBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(scopeButtons.map((b) => b.textContent?.trim())).toEqual(['This Project', 'Global'])
+    const [projectScopeBtn, globalScopeBtn] = scopeButtons
+    expect(projectScopeBtn.getAttribute('aria-pressed')).toBe('true')
     expect(globalScopeBtn.getAttribute('aria-pressed')).toBe('false')
 
-    // Vault scope shows vault package with absolute path (not relative) & vault extension with description + path
-    expect(document.body.textContent).toContain('/Users/dev/extensions/vault-ask')
-    expect(document.body.textContent).not.toContain('../extensions/vault-ask')
-    expect(document.body.textContent).toContain('vault-ask')
-    expect(document.body.textContent).toContain('Interactive questions tool for this vault')
-    // Global extension is hidden while in Vault scope
+    // Project scope shows project package with absolute path (not relative) & project extension with description + path
+    expect(document.body.textContent).toContain('/Users/dev/extensions/project-ask')
+    expect(document.body.textContent).not.toContain('../extensions/project-ask')
+    expect(document.body.textContent).toContain('project-ask')
+    expect(document.body.textContent).toContain('Interactive questions tool for this project')
+    // Global extension is hidden while in Project scope
     expect(document.body.textContent).not.toContain('pi-md')
 
     // Thin green trust banner when approved -> click "Revoke trust" -> thin red banner -> click "Trust"
     let trustBanner = document.body.querySelector('.settings-trust-banner') as HTMLDivElement
     expect(trustBanner).not.toBeNull()
     expect(trustBanner.classList.contains('trusted')).toBe(true)
-    expect(trustBanner.textContent).toContain('Vault is trusted')
+    expect(trustBanner.textContent).toContain('Project is trusted')
     const revokeBtn = trustBanner.querySelector('button.settings-trust-banner-btn') as HTMLButtonElement
     expect(revokeBtn.textContent?.trim()).toBe('Revoke trust')
 
@@ -265,11 +265,11 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       revokeBtn.click()
     })
     await flushReact()
-    expect(setVaultTrust).toHaveBeenCalledWith('denied')
+    expect(setProjectTrust).toHaveBeenCalledWith('denied')
 
     trustBanner = document.body.querySelector('.settings-trust-banner') as HTMLDivElement
     expect(trustBanner.classList.contains('untrusted')).toBe(true)
-    expect(trustBanner.textContent).toContain('Vault is not trusted')
+    expect(trustBanner.textContent).toContain('Project is not trusted')
     const trustBtn = trustBanner.querySelector('button.settings-trust-banner-btn') as HTMLButtonElement
     expect(trustBtn.textContent?.trim()).toBe('Trust')
 
@@ -277,12 +277,12 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       trustBtn.click()
     })
     await flushReact()
-    expect(setVaultTrust).toHaveBeenCalledWith('approved')
+    expect(setProjectTrust).toHaveBeenCalledWith('approved')
     trustBanner = document.body.querySelector('.settings-trust-banner') as HTMLDivElement
     expect(trustBanner.classList.contains('trusted')).toBe(true)
-    expect(trustBanner.textContent).toContain('Vault is trusted')
+    expect(trustBanner.textContent).toContain('Project is trusted')
 
-    // Switch to Global scope -> shows global package, global extension description + path, hides vault trust banner
+    // Switch to Global scope -> shows global package, global extension description + path, hides project trust banner
     await act(async () => {
       globalScopeBtn.click()
     })
@@ -297,7 +297,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(document.body.textContent).toContain('/Users/dev/.pi/agent/extensions/pi-md')
     expect(document.body.textContent).toContain('Files: .md')
     expect(document.body.textContent).toContain('Files: no extension')
-    expect(document.body.textContent).not.toContain('vault-ask')
+    expect(document.body.textContent).not.toContain('project-ask')
 
     // Installing while in Global scope calls installPackage with 'user'
     const installInput = document.body.querySelector(
@@ -415,7 +415,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       ;(window as unknown as { piframe: unknown }).piframe = {
         pi: {
           getEnvironment: vi.fn(async () => env),
-          setVaultTrust: vi.fn(async () => env),
+          setProjectTrust: vi.fn(async () => env),
           reloadResources: vi.fn(async () => env),
           listProviders: vi.fn(async () => []),
           setApiKey: vi.fn(),
@@ -447,8 +447,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         root.render(
           <SettingsModal
             initialTab="extensions"
-            vaultPath="/vault"
-            settings={DEFAULT_VAULT_SETTINGS}
+            projectPath="/project"
+            settings={DEFAULT_PROJECT_SETTINGS}
             theme="bond"
             onThemeChange={vi.fn(async () => undefined)}
             onUpdateSettings={vi.fn(async () => undefined)}
@@ -489,7 +489,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       expect(drawer).not.toBeNull()
       expect(drawer!.classList.contains('visible')).toBe(true)
       expect(drawer!.querySelector('.settings-install-feedback.success')?.textContent).toContain(
-        'Installed ./extensions/piframe-notebook (this vault).'
+        'Installed ./extensions/piframe-notebook (this project).'
       )
 
       // Still visible at 2900ms
@@ -559,7 +559,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
         getEnvironment: vi.fn(async () => env),
-        setVaultTrust: vi.fn(async () => env),
+        setProjectTrust: vi.fn(async () => env),
         reloadResources: vi.fn(async () => env),
         listProviders: vi.fn(async () => []),
         setApiKey: vi.fn(),
@@ -616,7 +616,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
             name: 'alpha-ext',
             scope: 'project',
             source: './alpha-ext',
-            rootDir: '/vault/.pi/extensions/alpha-ext',
+            rootDir: '/project/.pi/extensions/alpha-ext',
             hasPiExtension: true,
             hasPiframeManifest: true,
             hasBackend: false,
@@ -695,8 +695,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="providers"
-          vaultPath="/vault"
-          settings={DEFAULT_VAULT_SETTINGS}
+          projectPath="/project"
+          settings={DEFAULT_PROJECT_SETTINGS}
           theme="bond"
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={vi.fn(async () => undefined)}
@@ -765,7 +765,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
         getEnvironment: vi.fn(async () => env),
-        setVaultTrust: vi.fn(async () => env),
+        setProjectTrust: vi.fn(async () => env),
         reloadResources: vi.fn(async () => env),
         listProviders: vi.fn(async () => [
           {
@@ -814,13 +814,13 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       app: { openExternal: vi.fn(async () => undefined) }
     }
 
-    const onUpdateSettings = vi.fn(async (_patch: Partial<typeof DEFAULT_VAULT_SETTINGS>) => undefined)
+    const onUpdateSettings = vi.fn(async (_patch: Partial<typeof DEFAULT_PROJECT_SETTINGS>) => undefined)
     await act(async () => {
       root.render(
         <SettingsModal
           initialTab="chat"
-          vaultPath="/vault"
-          settings={DEFAULT_VAULT_SETTINGS}
+          projectPath="/project"
+          settings={DEFAULT_PROJECT_SETTINGS}
           theme="bond"
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={onUpdateSettings}
@@ -911,14 +911,14 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         }
       ])
 
-    let currentSettings = { ...DEFAULT_VAULT_SETTINGS }
+    let currentSettings = { ...DEFAULT_PROJECT_SETTINGS }
     const renderWithSettings = async (): Promise<void> => {
       await act(async () => {
         root.render(
           <SettingsModal
             key="connected"
             initialTab="chat"
-            vaultPath="/vault"
+            projectPath="/project"
             settings={currentSettings}
             theme="bond"
             onThemeChange={vi.fn(async () => undefined)}
@@ -1082,8 +1082,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       }
     }
 
-    let currentSettings = { ...DEFAULT_VAULT_SETTINGS }
-    const onUpdateSettings = vi.fn(async (patch: Partial<typeof DEFAULT_VAULT_SETTINGS>) => {
+    let currentSettings = { ...DEFAULT_PROJECT_SETTINGS }
+    const onUpdateSettings = vi.fn(async (patch: Partial<typeof DEFAULT_PROJECT_SETTINGS>) => {
       currentSettings = { ...currentSettings, ...patch }
     })
 
@@ -1093,7 +1093,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
           <SettingsModal
             key={key}
             initialTab="chat"
-            vaultPath="/vault"
+            projectPath="/project"
             settings={currentSettings}
             theme="bond"
             onThemeChange={vi.fn(async () => undefined)}
@@ -1232,7 +1232,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
         getEnvironment: vi.fn(async () => env),
-        setVaultTrust: vi.fn(async () => env),
+        setProjectTrust: vi.fn(async () => env),
         reloadResources: vi.fn(async () => env),
         listProviders: vi.fn(async () => providers),
         setApiKey,
@@ -1274,8 +1274,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="providers"
-          vaultPath="/vault"
-          settings={DEFAULT_VAULT_SETTINGS}
+          projectPath="/project"
+          settings={DEFAULT_PROJECT_SETTINGS}
           theme="bond"
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={vi.fn(async () => undefined)}
@@ -1452,8 +1452,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="chat"
-          vaultPath="/tmp/vault"
-          settings={{ ...DEFAULT_VAULT_SETTINGS }}
+          projectPath="/tmp/project"
+          settings={{ ...DEFAULT_PROJECT_SETTINGS }}
           theme="bond"
           onThemeChange={async () => undefined}
           onUpdateSettings={onUpdateSettings}
@@ -1549,7 +1549,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
         getEnvironment: vi.fn(async () => env),
-        setVaultTrust: vi.fn(async () => env),
+        setProjectTrust: vi.fn(async () => env),
         reloadResources: vi.fn(async () => env),
         listProviders: vi.fn(async () => providers),
         setApiKey: vi.fn(),
@@ -1591,8 +1591,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="providers"
-          vaultPath="/vault"
-          settings={DEFAULT_VAULT_SETTINGS}
+          projectPath="/project"
+          settings={DEFAULT_PROJECT_SETTINGS}
           theme="bond"
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={vi.fn(async () => undefined)}
@@ -1652,7 +1652,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(document.body.textContent).toContain('No providers match')
   })
 
-  it('shows built-in extensions in both Vault and Global Extensions sub-tabs on a clean vault, keeps MCP static until Check is clicked, and supports Vault/Global Codemode settings', async () => {
+  it('shows built-in extensions in both Project and Global Extensions sub-tabs on a clean project, keeps MCP static until Check is clicked, and supports Project/Global Codemode settings', async () => {
     const env: PiEnvironmentInfo = {
       agentDir: '/Users/dev/.pi/agent',
       sdkVersion: '1.11.0',
@@ -1694,8 +1694,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
 
     const probeMcpServers = vi.fn(async () => ({
       globalConfigPath: '/Users/dev/.pi/agent/mcp.json',
-      projectConfigPath: '/Users/dev/vault/.pi/mcp.json',
-      hasVault: true,
+      projectConfigPath: '/Users/dev/project/.pi/mcp.json',
+      hasProject: true,
       projectTrusted: true,
       builtinMcpEnabled: true,
       autoEnableCodemode: { effective: true },
@@ -1727,8 +1727,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
 
     const getMcpState = vi.fn(async () => ({
       globalConfigPath: '/Users/dev/.pi/agent/mcp.json',
-      projectConfigPath: '/Users/dev/vault/.pi/mcp.json',
-      hasVault: true,
+      projectConfigPath: '/Users/dev/project/.pi/mcp.json',
+      hasProject: true,
       projectTrusted: true,
       builtinMcpEnabled: true,
       autoEnableCodemode: { effective: true },
@@ -1753,7 +1753,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
 
     const setBuiltinExtensionState = vi.fn(async () => builtins)
     const updateCodemodeSettings = vi.fn(async () => ({
-      hasVault: true,
+      hasProject: true,
       projectTrusted: true,
       global: { defaultActiveCodemode: null, defaultActiveToolSearch: null },
       project: { mode: 'only' as const, defaultActiveCodemode: null, defaultActiveToolSearch: null },
@@ -1769,7 +1769,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
         getEnvironment: vi.fn(async () => env),
-        setVaultTrust: vi.fn(async () => env),
+        setProjectTrust: vi.fn(async () => env),
         reloadResources: vi.fn(async () => env),
         listProviders: vi.fn(async () => []),
         setApiKey: vi.fn(),
@@ -1791,7 +1791,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         setBuiltinExtensionState,
         setExtensionEnabled: vi.fn(async () => []),
         getCodemodeSettings: vi.fn(async () => ({
-          hasVault: true,
+          hasProject: true,
           projectTrusted: true,
           global: { defaultActiveCodemode: null, defaultActiveToolSearch: null },
           project: { defaultActiveCodemode: null, defaultActiveToolSearch: null },
@@ -1827,8 +1827,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="extensions"
-          vaultPath="/Users/dev/vault"
-          settings={DEFAULT_VAULT_SETTINGS}
+          projectPath="/Users/dev/project"
+          settings={DEFAULT_PROJECT_SETTINGS}
           theme="bond"
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={vi.fn(async () => undefined)}
@@ -1838,7 +1838,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     })
     await flushReact()
 
-    // Clean vault: 0 Installed Packages, but 3 Built-in Extensions listed in This Vault sub-tab
+    // Clean project: 0 Installed Packages, but 3 Built-in Extensions listed in This Project sub-tab
     expect(document.body.textContent).toContain('Installed Packages (0)')
     expect(document.body.textContent).toContain('Extensions (3)')
     expect(document.body.textContent).toContain('Built-in')
@@ -1877,11 +1877,11 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(probeMcpServers).not.toHaveBeenCalled()
     expect(document.body.textContent).toContain('Not checked')
 
-    // MCP tab has This Vault / Global sub-tabs
+    // MCP tab has This Project / Global sub-tabs
     const mcpScopes = Array.from(
       document.body.querySelectorAll<HTMLButtonElement>('.pf-settings-scope-switch button')
     ).map((b) => b.textContent?.trim())
-    expect(mcpScopes).toEqual(['This Vault', 'Global'])
+    expect(mcpScopes).toEqual(['This Project', 'Global'])
 
     // Clicking Check triggers on-demand probe
     const checkBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
@@ -1894,7 +1894,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(probeMcpServers).toHaveBeenCalledWith('docs')
     expect(document.body.textContent).toContain('Connected · 1 tool')
 
-    // Switch to Codemode tab -> has This Vault / Global sub-tabs and updates codemode.mode
+    // Switch to Codemode tab -> has This Project / Global sub-tabs and updates codemode.mode
     const codemodeTab = Array.from(
       document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')
     ).find((b) => b.textContent?.trim() === 'Codemode')!
@@ -1905,7 +1905,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     const codemodeScopes = Array.from(
       document.body.querySelectorAll<HTMLButtonElement>('.pf-settings-scope-switch button')
     ).map((b) => b.textContent?.trim())
-    expect(codemodeScopes).toEqual(['This Vault', 'Global'])
+    expect(codemodeScopes).toEqual(['This Project', 'Global'])
 
     const modeSelect = document.body.querySelector(
       'select[aria-label="Codemode mode"]'
@@ -1949,7 +1949,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
         getEnvironment: vi.fn(async () => env),
-        setVaultTrust: vi.fn(async () => env),
+        setProjectTrust: vi.fn(async () => env),
         reloadResources: vi.fn(async () => env),
         listProviders: vi.fn(async () => []),
         listModels: vi.fn(async () => []),
@@ -1987,7 +1987,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="extensions"
-          vaultPath={null}
+          projectPath={null}
           settings={null}
           theme="bond"
           onThemeChange={async () => {}}
@@ -2013,10 +2013,10 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(setSkillEnabled).toHaveBeenCalledWith(skillEntry.filePath, 'user', false)
   })
 
-  it('switches between Global and This Vault scopes, aligns the header switch, shows override indicator, resets overrides, and disables switch without a vault (D1–D4)', async () => {
+  it('switches between Global and This Project scopes, aligns the header switch, shows override indicator, resets overrides, and disables switch without a project (D1–D4)', async () => {
     let resolvedState = {
       settings: {
-        ...DEFAULT_VAULT_SETTINGS,
+        ...DEFAULT_PROJECT_SETTINGS,
         theme: 'panda' as 'bond' | 'panda',
         showHiddenFiles: true
       },
@@ -2027,7 +2027,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         hiddenRibbonWorkspaces: [] as string[],
         ribbonWorkspaceOrder: [] as string[],
         fileHandlerOverrides: {} as Record<string, string>,
-        threadTitleGeneration: { ...DEFAULT_VAULT_SETTINGS.threadTitleGeneration },
+        threadTitleGeneration: { ...DEFAULT_PROJECT_SETTINGS.threadTitleGeneration },
         voiceProvider: null,
         voiceModel: null,
         voiceId: null,
@@ -2039,7 +2039,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
 
     let notifySettings!: () => void
     const getScopedSettings = vi.fn(async () => resolvedState)
-    const resetVaultSettingOverride = vi.fn(async (keys: string | string[]) => {
+    const resetProjectSettingOverride = vi.fn(async (keys: string | string[]) => {
       const list = Array.isArray(keys) ? keys : [keys]
       resolvedState = {
         ...resolvedState,
@@ -2054,17 +2054,17 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     })
 
     ;(window as unknown as { piframe: unknown }).piframe = {
-      vault: {
+      project: {
         getScopedSettings,
         onSettingsChanged: (notify: () => void) => {
           notifySettings = notify
           return () => {}
         },
-        resetVaultSettingOverride
+        resetProjectSettingOverride
       },
       pi: {
         getEnvironment: vi.fn(async () => null),
-        setVaultTrust: vi.fn(),
+        setProjectTrust: vi.fn(),
         reloadResources: vi.fn(),
         listProviders: vi.fn(async () => []),
         setApiKey: vi.fn(),
@@ -2099,7 +2099,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="appearance"
-          vaultPath="/vault"
+          projectPath="/project"
           settings={resolvedState.settings}
           theme={resolvedState.settings.theme}
           onThemeChange={onThemeChange}
@@ -2124,7 +2124,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await flushReact()
     expect(onUpdateSettings).toHaveBeenCalledWith({ showHiddenFiles: true }, 'global')
 
-    // Switch to "This Vault" scope inside the shared SettingsHeader -> shows .piframe/settings.json, Overridden badges, and Reset to global
+    // Switch to "This Project" scope inside the shared SettingsHeader -> shows .piframe/settings.json, Overridden badges, and Reset to global
     const appearanceHeader = document.body.querySelector('.settings-modal-content > .pf-settings-header')!
     expect(appearanceHeader).not.toBeNull()
     expect(appearanceHeader.querySelector('h3')?.textContent).toBe('Appearance')
@@ -2133,12 +2133,12 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     const scopeLabels = Array.from(scopeGroup.querySelectorAll('button')).map((b) =>
       b.textContent?.trim()
     )
-    expect(scopeLabels).toEqual(['This Vault', 'Global'])
-    const vaultScopeBtn = Array.from(scopeGroup.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('This Vault')
+    expect(scopeLabels).toEqual(['This Project', 'Global'])
+    const projectScopeBtn = Array.from(scopeGroup.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('This Project')
     )!
     await act(async () => {
-      vaultScopeBtn.click()
+      projectScopeBtn.click()
     })
     await flushReact()
 
@@ -2155,7 +2155,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await act(async () => notifySettings())
     expect(document.body.querySelector('.settings-override-badge')).not.toBeNull()
 
-    // Clicking a theme option in vault scope passes scope='vault'
+    // Clicking a theme option in project scope passes scope='project'
     const bondThemeBtn = Array.from(document.body.querySelectorAll('.theme-option')).find((b) =>
       b.textContent?.includes('Bond')
     ) as HTMLButtonElement
@@ -2163,9 +2163,9 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       bondThemeBtn.click()
     })
     await flushReact()
-    expect(onThemeChange).toHaveBeenCalledWith('bond', 'vault')
+    expect(onThemeChange).toHaveBeenCalledWith('bond', 'project')
 
-    // Resetting "show hidden files" override calls resetVaultSettingOverride and clears its badge
+    // Resetting "show hidden files" override calls resetProjectSettingOverride and clears its badge
     const resetBtn = document.body.querySelector<HTMLButtonElement>(
       'button[aria-label="Reset show hidden files to global"]'
     )!
@@ -2174,18 +2174,18 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       resetBtn.click()
     })
     await flushReact()
-    expect(resetVaultSettingOverride).toHaveBeenCalledWith(['showHiddenFiles'])
+    expect(resetProjectSettingOverride).toHaveBeenCalledWith(['showHiddenFiles'])
     expect(
       document.body.querySelector('button[aria-label="Reset show hidden files to global"]')
     ).toBeNull()
 
-    // When no vault is open (vaultPath=null), the scope switch buttons are disabled
+    // When no project is open (projectPath=null), the scope switch buttons are disabled
     await act(async () => {
       root.render(
         <SettingsModal
           initialTab="appearance"
-          vaultPath={null}
-          settings={DEFAULT_VAULT_SETTINGS}
+          projectPath={null}
+          settings={DEFAULT_PROJECT_SETTINGS}
           theme="bond"
           onThemeChange={onThemeChange}
           onUpdateSettings={onUpdateSettings}
@@ -2246,7 +2246,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
         getEnvironment: vi.fn(async () => env),
-        setVaultTrust: vi.fn(async () => env),
+        setProjectTrust: vi.fn(async () => env),
         reloadResources: vi.fn(async () => env),
         listProviders: vi.fn(async () => []),
         setApiKey: vi.fn(),
@@ -2303,8 +2303,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="updates"
-          vaultPath="/vault"
-          settings={DEFAULT_VAULT_SETTINGS}
+          projectPath="/project"
+          settings={DEFAULT_PROJECT_SETTINGS}
           theme="bond"
           onThemeChange={async () => {}}
           onUpdateSettings={async () => {}}
@@ -2436,7 +2436,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await act(async () => {
       root.render(
         <SettingsModal
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           theme="bond"
           settings={null}
           onThemeChange={vi.fn(async () => undefined)}
@@ -2533,8 +2533,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       pi: {
         getEnvironment: vi.fn(async () => ({
           agentDir: '/tmp/pi',
-          vaultPath: '/tmp/vault',
-          trust: { state: 'approved', projectDir: '/tmp/vault/.pi', reason: 'trusted' }
+          projectPath: '/tmp/project',
+          trust: { state: 'approved', projectDir: '/tmp/project/.pi', reason: 'trusted' }
         })),
         listProviders: vi.fn(async () => []),
         listModels: vi.fn(async () => []),
@@ -2575,9 +2575,9 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="ext:demo-ext:demo-tab"
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           theme="bond"
-          settings={DEFAULT_VAULT_SETTINGS}
+          settings={DEFAULT_PROJECT_SETTINGS}
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={vi.fn(async () => undefined)}
           onClose={vi.fn()}
@@ -2598,7 +2598,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(document.body.textContent).toContain('Demo Extension Settings Loaded')
   })
 
-  it('displays global Chat Attachments stats in Settings -> Chat (even when vault overrides are blocked) and confirms before Clean up all', async () => {
+  it('displays global Chat Attachments stats in Settings -> Chat (even when project overrides are blocked) and confirms before Clean up all', async () => {
     const getAllAttachmentStats = vi.fn(async () => ({
       fileCount: 4,
       totalBytes: 3 * 1024 * 1024,
@@ -2634,10 +2634,10 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         onAuthFlowEvent: vi.fn(() => () => {}),
         onPackageProgress: vi.fn(() => () => {})
       },
-      vault: {
+      project: {
         getScopedSettings: vi.fn(async () => ({
-          settings: DEFAULT_VAULT_SETTINGS,
-          globalSettings: DEFAULT_VAULT_SETTINGS,
+          settings: DEFAULT_PROJECT_SETTINGS,
+          globalSettings: DEFAULT_PROJECT_SETTINGS,
           overriddenKeys: [],
           providerOverridesAllowed: false
         }))
@@ -2653,9 +2653,9 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       root.render(
         <SettingsModal
           initialTab="chat"
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           theme="bond"
-          settings={DEFAULT_VAULT_SETTINGS}
+          settings={DEFAULT_PROJECT_SETTINGS}
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={vi.fn(async () => undefined)}
           onClose={onClose}
@@ -2720,7 +2720,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(cleanAllBtn.disabled).toBe(true)
   })
 
-  it('lists Dictionary immediately after Appearance with no vault scope switch and renders DictionarySettingsTab', async () => {
+  it('lists Dictionary immediately after Appearance with no project scope switch and renders DictionarySettingsTab', async () => {
     ;(window as unknown as { piframe: Record<string, unknown> }).piframe = {
       pi: {
         getEnvironment: vi.fn(async () => ({
@@ -2765,9 +2765,9 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await act(async () => {
       root.render(
         <SettingsModal
-          vaultPath="/tmp/vault"
+          projectPath="/tmp/project"
           theme="bond"
-          settings={DEFAULT_VAULT_SETTINGS}
+          settings={DEFAULT_PROJECT_SETTINGS}
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={vi.fn(async () => undefined)}
           onClose={vi.fn()}
