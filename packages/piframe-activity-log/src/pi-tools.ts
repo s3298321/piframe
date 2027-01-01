@@ -20,12 +20,12 @@ function safeRealpath(target: string): string {
   }
 }
 
-export function defaultResolveVaultPath(ctx?: PiActivityToolContext): string | null {
+export function defaultResolveProjectPath(ctx?: PiActivityToolContext): string | null {
   const cwd = typeof ctx?.cwd === 'string' && ctx.cwd.trim() ? ctx.cwd.trim() : null
-  const host = (globalThis as { __PIFRAME__?: { getVaultPath?: () => string | null } }).__PIFRAME__
-  const hostVault = typeof host?.getVaultPath === 'function' ? host.getVaultPath() : null
-  if (hostVault && (!cwd || safeRealpath(cwd) === safeRealpath(hostVault))) {
-    return hostVault
+  const host = (globalThis as { __PIFRAME__?: { getProjectPath?: () => string | null } }).__PIFRAME__
+  const hostProject = typeof host?.getProjectPath === 'function' ? host.getProjectPath() : null
+  if (hostProject && (!cwd || safeRealpath(cwd) === safeRealpath(hostProject))) {
+    return hostProject
   }
   return cwd ?? process.cwd()
 }
@@ -155,7 +155,7 @@ export interface ActivityLogToolsConfig<
   summaryToolName?: string
   /** Human-readable extension label used in tool labels & descriptions (e.g. "OpenCourse"). */
   extensionLabel: string
-  /** Vault-relative extension data directory (e.g. `.pi/piframe-extension-data/piframe-opencourse`). */
+  /** Project-relative extension data directory (e.g. `.pi/piframe-extension-data/piframe-opencourse`). */
   relRoot: string
   /** Log filename inside `relRoot` (default `activity.jsonl`). */
   filename?: string
@@ -171,8 +171,10 @@ export interface ActivityLogToolsConfig<
   searchPromptSnippet?: string
   /** Optional promptSnippet override for the summary tool. */
   summaryPromptSnippet?: string
-  /** Optional custom vault path resolver. */
-  resolveVaultPath?: (ctx?: PiActivityToolContext) => string | null
+  /** Optional custom project path resolver. */
+  resolveProjectPath?: (ctx?: PiActivityToolContext) => string | null
+  /** Optional custom project path resolver (alias for `resolveProjectPath`). */
+  resolveProject?: (ctx?: PiActivityToolContext) => string | null
   /** Optional seed entity types included with count 0 in summary `byEntityType`. */
   seedEntityTypes?: readonly TEntityType[]
 }
@@ -190,7 +192,8 @@ export function createActivityLogTools<
   const filename = config.filename ?? DEFAULT_ACTIVITY_LOG_FILENAME
   const searchToolName = config.searchToolName ?? `${config.toolPrefix}_log_search`
   const summaryToolName = config.summaryToolName ?? `${config.toolPrefix}_log_summary`
-  const resolveVault = config.resolveVaultPath ?? defaultResolveVaultPath
+  const resolveProject =
+    config.resolveProjectPath ?? config.resolveProject ?? defaultResolveProjectPath
   const allowedActions = new Set<TAction>(config.actions)
   const allowedEntityTypes = new Set<TEntityType>(config.entityTypes)
 
@@ -265,8 +268,8 @@ export function createActivityLogTools<
     annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
     executionMode: 'parallel',
     async execute(_id, params, _sig, _onUpdate, ctx) {
-      const vaultPath = resolveVault(ctx)
-      if (!vaultPath) return errResult('No active vault found.')
+      const projectPath = resolveProject(ctx)
+      if (!projectPath) return errResult('No active project found.')
       try {
         const rec = asRecord(params)
         const actor = optionalActor(rec, 'actor')
@@ -285,7 +288,7 @@ export function createActivityLogTools<
         const compact = optionalBoolean(rec, 'compact') ?? false
 
         const allEntries = readActivityLog<TAction, TEntityType>(
-          vaultPath,
+          projectPath,
           config.relRoot,
           filename
         )
@@ -354,8 +357,8 @@ export function createActivityLogTools<
     annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
     executionMode: 'parallel',
     async execute(_id, params, _sig, _onUpdate, ctx) {
-      const vaultPath = resolveVault(ctx)
-      if (!vaultPath) return errResult('No active vault found.')
+      const projectPath = resolveProject(ctx)
+      if (!projectPath) return errResult('No active project found.')
       try {
         const rec = asRecord(params)
         const actor = optionalActor(rec, 'actor')
@@ -366,7 +369,7 @@ export function createActivityLogTools<
         const topEntitiesLimit = optionalPositiveInt(rec, 'topEntitiesLimit', 10, 1, 50)
 
         const allEntries = readActivityLog<TAction, TEntityType>(
-          vaultPath,
+          projectPath,
           config.relRoot,
           filename
         )

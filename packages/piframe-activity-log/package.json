@@ -1,6 +1,6 @@
 {
   "name": "@piframe/activity-log",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Zero-dependency append-only JSONL activity logging, querying, summarization, and Pi tool factory for piframe extensions",
   "type": "module",
   "license": "MIT",
