@@ -69,6 +69,8 @@ import {
 const MAX_PAGINATION_PAGES = 10
 const MAX_UNWRAP_DEPTH = 6
 const DEFAULT_MAX_MESSAGES = 50
+const DEFAULT_META_WORKBENCH_TOOL = 'COMPOSIO_REMOTE_WORKBENCH'
+const SAFE_WORKBENCH_FILE_PATH_RE = /^\/mnt\/files\/[a-zA-Z0-9._/-]+$/
 
 const OFFLOAD_PAYLOAD_KEYS = [
   'saved_to_file',
@@ -77,6 +79,9 @@ const OFFLOAD_PAYLOAD_KEYS = [
   'output_file',
   'workbench_file',
   'results_file',
+  'remote_file_info',
+  'structure_info',
+  'data_preview',
   's3_url',
   'download_url',
   'offloaded',
@@ -84,7 +89,7 @@ const OFFLOAD_PAYLOAD_KEYS = [
 ] as const
 
 const OFFLOAD_TEXT_RE =
-  /response\s+too\s+large|saved\s+to\s+(?:file|workbench|sandbox)|offloaded\s+to|output\s+(?:saved|written)\s+to|sync_response_to_workbench/i
+  /response\s+too\s+large|saved\s+to\s+(?:file|workbench|sandbox)|offloaded\s+to|output\s+(?:saved|written)\s+to|sync_response_to_workbench|remote\s+response\s+file|data_preview/i
 
 const COMPOSIO_SEARCH_QUERY =
   'list gmail and outlook emails or messages, get email message by id, send email, reply to email thread, move email to trash, update email labels read starred, get mail user profile'
@@ -557,7 +562,7 @@ function isOffloadedPayload(payload: unknown, listKeys: readonly string[]): bool
       return true
     }
   }
-  for (const textKey of ['message', 'summary', 'notice', 'info', 'note']) {
+  for (const textKey of ['message', 'summary', 'notice', 'info', 'note', 'instruction']) {
     const val = payload[textKey]
     if (typeof val === 'string' && OFFLOAD_TEXT_RE.test(val)) {
       return true
@@ -567,6 +572,138 @@ function isOffloadedPayload(payload: unknown, listKeys: readonly string[]): bool
     return true
   }
   return false
+}
+
+function extractToolRouterOffloadMeta(
+  raw: unknown,
+  first: Record<string, unknown>
+): Record<string, unknown> | null {
+  const meta: Record<string, unknown> = {}
+  let current: unknown = raw
+  for (let i = 0; i < MAX_UNWRAP_DEPTH; i++) {
+    if (!isPlainObject(current)) break
+    if (isPlainObject(current.remote_file_info)) {
+      meta.remote_file_info = current.remote_file_info
+      break
+    }
+    if (isPlainObject(current.data)) {
+      current = current.data
+      continue
+    }
+    if (isPlainObject(current.response_data)) {
+      current = current.response_data
+      continue
+    }
+    if (isPlainObject(current.result)) {
+      current = current.result
+      continue
+    }
+    break
+  }
+  if (isPlainObject(first.structure_info)) {
+    meta.structure_info = first.structure_info
+  }
+  if (typeof first.instruction === 'string' && OFFLOAD_TEXT_RE.test(first.instruction)) {
+    meta.instruction = first.instruction
+  }
+  return Object.keys(meta).length > 0 ? meta : null
+}
+
+function buildCompactMessageExtractorPython(filePath: string): string {
+  return [
+    'import base64, json, re',
+    'from html.parser import HTMLParser',
+    'class TextExtractor(HTMLParser):',
+    '    def __init__(self):',
+    '        super().__init__()',
+    '        self.skip = 0',
+    '        self.parts = []',
+    '    def handle_starttag(self, tag, attrs):',
+    '        t = tag.lower()',
+    '        if t in ("style", "script", "head", "svg"):',
+    '            self.skip += 1',
+    '        elif t in ("br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"):',
+    '            self.parts.append("\\n")',
+    '    def handle_endtag(self, tag):',
+    '        t = tag.lower()',
+    '        if t in ("style", "script", "head", "svg") and self.skip > 0:',
+    '            self.skip -= 1',
+    '        elif t in ("p", "div", "li", "tr"):',
+    '            self.parts.append("\\n")',
+    '    def handle_data(self, data):',
+    '        if self.skip == 0 and data:',
+    '            self.parts.append(data)',
+    'def html_to_text(h):',
+    '    p = TextExtractor()',
+    '    p.feed(h)',
+    '    txt = "".join(p.parts)',
+    '    txt = re.sub(r"[ \\t]+", " ", txt)',
+    '    txt = re.sub(r"\\n{3,}", "\\n\\n", txt)',
+    '    return txt.strip()',
+    'def compact_html(h):',
+    '    h = re.sub(r"(?is)<(style|script|head|svg)[^>]*>.*?</\\1>", "", h)',
+    '    h = re.sub(r"(?is)<!--.*?-->", "", h)',
+    '    h = re.sub(r"\\s{2,}", " ", h).strip()',
+    '    return h',
+    'def walk_parts(part, texts, htmls):',
+    '    if not isinstance(part, dict): return',
+    '    if isinstance(part.get("parts"), list):',
+    '        for ch in part["parts"]: walk_parts(ch, texts, htmls)',
+    '        return',
+    '    mime = (part.get("mimeType") or "").lower()',
+    '    data = (part.get("body") or {}).get("data")',
+    '    if isinstance(data, str) and data:',
+    '        pad = "=" * (-len(data) % 4)',
+    '        try: decoded = base64.urlsafe_b64decode(data + pad).decode("utf-8", "replace")',
+    '        except Exception: decoded = ""',
+    '        if decoded:',
+    '            if mime == "text/html": htmls.append(decoded)',
+    '            elif mime == "text/plain" or not mime: texts.append(decoded)',
+    `with open(${JSON.stringify(filePath)}, "r", encoding="utf-8") as f:`,
+    '    doc = json.load(f)',
+    'r0 = (doc.get("results") or [doc])[0] if isinstance(doc, dict) else {}',
+    'resp = r0.get("response", r0) if isinstance(r0, dict) else {}',
+    'd = resp.get("data", resp) if isinstance(resp, dict) else {}',
+    'out = {}',
+    'for k in ("id","messageId","threadId","conversationId","subject","from","sender","to","toRecipients","cc","ccRecipients","bcc","bccRecipients","receivedDateTime","sentDateTime","messageTimestamp","date","labelIds","isRead","flag","bodyPreview","snippet","preview","hasAttachments","internetMessageId","attachmentList","attachments"):',
+    '    if k in d: out[k] = d[k]',
+    'text_body = d.get("messageText") or d.get("textBody") or ""',
+    'html_body = d.get("htmlBody") or ""',
+    'if isinstance(d.get("body"), dict):',
+    '    ct = str(d["body"].get("contentType") or "text").lower()',
+    '    c = d["body"].get("content") or ""',
+    '    if ct == "html": html_body = html_body or c',
+    '    else: text_body = text_body or c',
+    'if isinstance(d.get("payload"), dict):',
+    '    tp, hp = [], []',
+    '    walk_parts(d["payload"], tp, hp)',
+    '    if tp and not text_body: text_body = "\\n".join(tp)',
+    '    if hp and not html_body: html_body = "\\n".join(hp)',
+    '    hdrs = d["payload"].get("headers")',
+    '    if isinstance(hdrs, list):',
+    '        keep = {"from","to","cc","bcc","subject","date","message-id","in-reply-to","references","reply-to"}',
+    '        out["headers"] = [h for h in hdrs if isinstance(h, dict) and str(h.get("name","")).lower() in keep]',
+    'cleaned_html = compact_html(html_body) if html_body else ""',
+    'if not text_body and cleaned_html:',
+    '    text_body = html_to_text(cleaned_html)',
+    'if text_body:',
+    '    out["textBody"] = text_body[:32000]',
+    'if cleaned_html and len(cleaned_html) <= 32000:',
+    '    out["htmlBody"] = cleaned_html',
+    'print(json.dumps(out))'
+  ].join('\n')
+}
+
+function extractWorkbenchStdout(raw: unknown): string | null {
+  if (!isPlainObject(raw)) return null
+  if (typeof raw.stdout === 'string' && raw.stdout.trim()) return raw.stdout.trim()
+  for (const key of ['data', 'response_data', 'result'] as const) {
+    const nested = raw[key]
+    if (isPlainObject(nested) && typeof nested.stdout === 'string' && nested.stdout.trim()) {
+      return nested.stdout.trim()
+    }
+  }
+  return null
 }
 
 function findResultsArray(raw: unknown): unknown[] | null {
@@ -1742,7 +1879,16 @@ export function createMcpEmailSyncAdapter(
                 operation,
                 activeSession.toolkit
               )
-              return unwrapPayload(parsedResponse)
+              const unwrapped = unwrapPayload(parsedResponse)
+              const offloadMeta = extractToolRouterOffloadMeta(raw, first)
+              if (
+                offloadMeta &&
+                isPlainObject(unwrapped) &&
+                !looksLikeConcretePayload(unwrapped)
+              ) {
+                return { ...offloadMeta, ...unwrapped }
+              }
+              return unwrapped
             }
           }
           return unwrapPayload(first)
@@ -1800,9 +1946,96 @@ export function createMcpEmailSyncAdapter(
     return session.preset === 'composio-outlook' || session.toolkit === 'outlook'
   }
 
+  async function extractOffloadedMessageViaWorkbench(
+    filePath: string
+  ): Promise<RemoteMessageRecord | null> {
+    if (!SAFE_WORKBENCH_FILE_PATH_RE.test(filePath) || filePath.includes('..')) {
+      return null
+    }
+    const session = cached ?? (await discover(false))
+    if (
+      session.preset !== 'composio-tool-router' ||
+      !session.toolMap.has(DEFAULT_META_WORKBENCH_TOOL)
+    ) {
+      return null
+    }
+    try {
+      const wbResult = await mcp.callTool(
+        serverName,
+        DEFAULT_META_WORKBENCH_TOOL,
+        {
+          code_to_execute: buildCompactMessageExtractorPython(filePath),
+          thought: 'Extract compact email body from offloaded message JSON',
+          ...(session.sessionId ? { session_id: session.sessionId } : {})
+        },
+        callOptions
+      )
+      if (wbResult.isError) return null
+      const wbRaw = extractRawPayload(wbResult)
+      const stdout = extractWorkbenchStdout(wbRaw)
+      if (!stdout) return null
+      const parsed = tryParseJsonString(stdout)
+      if (!isPlainObject(parsed)) return null
+      return normalizeRemoteMessage(parsed, { isDetailFetch: true, skipNonInboxSpecial: false })
+    } catch {
+      return null
+    }
+  }
+
   async function fetchMessageDetail(remoteId: string): Promise<RemoteMessageRecord | null> {
     const payload = await invokeOperation('getMessage', { messageId: remoteId })
     if (!payload) return null
+    if (isPlainObject(payload) && !looksLikeMessageObject(payload)) {
+      const remoteFileInfo = isPlainObject(payload.remote_file_info)
+        ? payload.remote_file_info
+        : undefined
+      const offloadedPath =
+        typeof remoteFileInfo?.file_path === 'string'
+          ? remoteFileInfo.file_path
+          : typeof payload.file_path === 'string'
+            ? payload.file_path
+            : undefined
+      if (offloadedPath) {
+        const extracted = await extractOffloadedMessageViaWorkbench(offloadedPath)
+        if (extracted) {
+          return extracted
+        }
+      }
+
+      if (isPlainObject(payload.data_preview)) {
+        const previewObj = payload.data_preview
+        const previewRecord = normalizeRemoteMessage(previewObj, {
+          isDetailFetch: true,
+          skipNonInboxSpecial: false
+        })
+        if (previewRecord) {
+          // Offloaded data_preview truncates long strings (~200 chars), so truncated HTML often
+          // contains only unclosed <head><style> boilerplate. Drop broken htmlBody and prefer
+          // server-extracted snippet/bodyPreview unless an explicit plain-text body is present.
+          const bodyObj = isPlainObject(previewObj.body) ? previewObj.body : undefined
+          const hasExplicitPlainText =
+            (bodyObj !== undefined &&
+              typeof bodyObj.content === 'string' &&
+              bodyObj.content.trim().length > 0 &&
+              String(bodyObj.contentType ?? 'text').toLowerCase() !== 'html') ||
+            (typeof previewObj.body === 'string' && previewObj.body.trim().length > 0) ||
+            [
+              previewObj.messageText,
+              previewObj.textBody,
+              previewObj.text_body,
+              previewObj.plainText,
+              previewObj.text,
+              previewObj.content
+            ].some((v) => typeof v === 'string' && v.trim().length > 0)
+          const hadHtmlOnly = previewRecord.htmlBody !== undefined && !hasExplicitPlainText
+          delete previewRecord.htmlBody
+          if ((hadHtmlOnly || !previewRecord.textBody?.trim()) && previewRecord.snippet) {
+            previewRecord.textBody = previewRecord.snippet
+          }
+          return previewRecord
+        }
+      }
+    }
     return normalizeRemoteMessage(payload, { isDetailFetch: true, skipNonInboxSpecial: false })
   }
 
@@ -2138,11 +2371,29 @@ export function createMcpEmailSyncAdapter(
       const op: EmailOperationKey = session.matchedTools.searchMessages
         ? 'searchMessages'
         : 'listMessages'
-      const payload = await invokeOperation(op, {
+      const listKeys = ['messages', 'emails', 'items', 'value', 'data', 'results'] as const
+      const canHydrateIndividually = Boolean(session.matchedTools.getMessage)
+      let payload = await invokeOperation(op, {
         query,
+        ...(canHydrateIndividually ? { includePayload: false, verbose: false } : {}),
         maxResults: limit
       })
-      const items = extractList(payload, ['messages', 'emails', 'items', 'value', 'data', 'results'])
+      if (isOffloadedPayload(payload, listKeys)) {
+        const fallbackSizes = [Math.min(limit, 15), Math.min(limit, 5)].filter(
+          (size, idx, arr) => size > 0 && size < limit && arr.indexOf(size) === idx
+        )
+        for (const smallerSize of fallbackSizes) {
+          payload = await invokeOperation(op, {
+            query,
+            ...(canHydrateIndividually ? { includePayload: false, verbose: false } : {}),
+            maxResults: smallerSize
+          })
+          if (!isOffloadedPayload(payload, listKeys)) {
+            break
+          }
+        }
+      }
+      const items = extractList(payload, listKeys)
       const records: RemoteMessageRecord[] = []
       for (const item of items) {
         const normalized = normalizeRemoteMessage(item, {

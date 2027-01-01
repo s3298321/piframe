@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type JSX, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX, type MouseEvent } from 'react'
 import DOMPurify from 'dompurify'
-import { Badge, Banner, Button, Icon, LoadingState, StateCard } from '@piframe/ui/react'
+import { quoteSelectionText } from '@piframe/ui/core'
+import { AskAboutPill, Badge, Banner, Button, Icon, LoadingState, StateCard } from '@piframe/ui/react'
 import {
   formatAddressList,
   formatEmailAddress,
@@ -339,8 +340,8 @@ export function sanitizeEmailHtml(
 function ReplyGlyph(): JSX.Element {
   return (
     <svg
-      width="14"
-      height="14"
+      width="13"
+      height="13"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -358,8 +359,8 @@ function ReplyGlyph(): JSX.Element {
 function StarGlyph({ filled }: { filled: boolean }): JSX.Element {
   return (
     <svg
-      width="14"
-      height="14"
+      width="13"
+      height="13"
       viewBox="0 0 24 24"
       fill={filled ? 'currentColor' : 'none'}
       stroke="currentColor"
@@ -371,6 +372,17 @@ function StarGlyph({ filled }: { filled: boolean }): JSX.Element {
       <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
     </svg>
   )
+}
+
+function toElement(node: Node | null): Element | null {
+  if (!node) return null
+  return node instanceof Element ? node : node.parentElement
+}
+
+function isParkedOrInert(el: HTMLElement | null): boolean {
+  if (!el) return true
+  if (!el.isConnected) return true
+  return Boolean(el.closest('[inert], [aria-hidden="true"]'))
 }
 
 export interface ReadingPaneProps {
@@ -385,7 +397,11 @@ export interface ReadingPaneProps {
   onArchive: (thread: EmailThreadSummary) => void
   onTrash: (thread: EmailThreadSummary) => void
   onMoveToInbox: (thread: EmailThreadSummary) => void
-  onAskPi: (thread: EmailThreadSummary, latestMessage: EmailMessageDetail | null) => void
+  onAskSelection: (
+    thread: EmailThreadSummary,
+    message: EmailMessageDetail,
+    selectedText: string
+  ) => void
   onOpenExternal: (url: string) => Promise<void>
 }
 
@@ -469,12 +485,15 @@ function MessageCard({
           {sanitized && sanitized.html ? (
             <div
               className="mail-html-body"
+              data-email-body-message-id={message.id}
               onClick={handleLinkClick}
               // Output is strictly sanitized by DOMPurify + custom attribute/scheme/remote-image scrub.
               dangerouslySetInnerHTML={{ __html: sanitized.html }}
             />
           ) : (
-            <pre className="mail-text-body">{message.textBody}</pre>
+            <pre className="mail-text-body" data-email-body-message-id={message.id}>
+              {message.textBody || message.snippet}
+            </pre>
           )}
 
           {message.attachments && message.attachments.length > 0 && (
@@ -508,12 +527,20 @@ export function ReadingPane({
   onArchive,
   onTrash,
   onMoveToInbox,
-  onAskPi,
+  onAskSelection,
   onOpenExternal
 }: ReadingPaneProps): JSX.Element {
+  const paneRef = useRef<HTMLElement | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
+  const [askOffer, setAskOffer] = useState<{
+    text: string
+    x: number
+    y: number
+    messageId: string
+  } | null>(null)
 
   useEffect(() => {
+    setAskOffer(null)
     if (messages.length > 0) {
       setExpandedIds(new Set([messages[messages.length - 1].id]))
     } else {
@@ -521,14 +548,100 @@ export function ReadingPane({
     }
   }, [thread?.accountId, thread?.threadId, messages.length])
 
+  useEffect(() => {
+    if (!thread) {
+      setAskOffer(null)
+      return
+    }
+
+    const inspectSelection = (): void => {
+      const pane = paneRef.current
+      if (isParkedOrInert(pane)) {
+        setAskOffer(null)
+        return
+      }
+      const selection = window.getSelection()
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        setAskOffer(null)
+        return
+      }
+      const range = selection.getRangeAt(0)
+      const startBody = toElement(range.startContainer)?.closest('[data-email-body-message-id]')
+      const endBody = toElement(range.endContainer)?.closest('[data-email-body-message-id]')
+      if (!startBody || startBody !== endBody || !pane?.contains(startBody)) {
+        setAskOffer(null)
+        return
+      }
+      const messageId = startBody.getAttribute('data-email-body-message-id')
+      if (!messageId) {
+        setAskOffer(null)
+        return
+      }
+      const text = quoteSelectionText(selection).trim()
+      if (!text) {
+        setAskOffer(null)
+        return
+      }
+      const rect = range.getBoundingClientRect()
+      if (rect.width === 0 && rect.height === 0) {
+        setAskOffer(null)
+        return
+      }
+      setAskOffer({
+        text,
+        x: rect.left + rect.width / 2,
+        y: rect.top,
+        messageId
+      })
+    }
+
+    const onMouseUp = (): void => {
+      inspectSelection()
+    }
+
+    const onKeyUp = (event: KeyboardEvent): void => {
+      if (event.shiftKey || event.key === 'Shift') {
+        inspectSelection()
+      }
+    }
+
+    const onSelectionChange = (): void => {
+      if (isParkedOrInert(paneRef.current)) {
+        setAskOffer(null)
+        return
+      }
+      const selection = window.getSelection()
+      if (!selection || selection.isCollapsed) {
+        setAskOffer(null)
+      }
+    }
+
+    const onMouseDown = (event: globalThis.MouseEvent): void => {
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('.pf-ask-about')) return
+      setAskOffer(null)
+    }
+
+    document.addEventListener('mouseup', onMouseUp)
+    document.addEventListener('keyup', onKeyUp)
+    document.addEventListener('selectionchange', onSelectionChange)
+    document.addEventListener('mousedown', onMouseDown)
+    return () => {
+      document.removeEventListener('mouseup', onMouseUp)
+      document.removeEventListener('keyup', onKeyUp)
+      document.removeEventListener('selectionchange', onSelectionChange)
+      document.removeEventListener('mousedown', onMouseDown)
+    }
+  }, [thread])
+
   if (!thread) {
     return (
-      <section className="mail-pane mail-reading-pane" aria-label="Reading pane">
+      <section ref={paneRef} className="mail-pane mail-reading-pane" aria-label="Reading pane">
         <StateCard
           centered
           icon="mail"
           title="Select a conversation"
-          description="Choose a thread from the list to read messages, reply, or ask Pi to draft a response."
+          description="Choose a thread from the list to read messages or reply."
         />
       </section>
     )
@@ -549,8 +662,20 @@ export function ReadingPane({
     })
   }
 
+  const handleAskOffer = (): void => {
+    if (!askOffer) return
+    const targetMessage =
+      messages.find((m) => m.id === askOffer.messageId) ?? latestMessage
+    const selectedText = askOffer.text
+    setAskOffer(null)
+    window.getSelection()?.removeAllRanges()
+    if (targetMessage) {
+      onAskSelection(thread, targetMessage, selectedText)
+    }
+  }
+
   return (
-    <section className="mail-pane mail-reading-pane" aria-label="Reading pane">
+    <section ref={paneRef} className="mail-pane mail-reading-pane" aria-label="Reading pane">
       <div className="mail-reading-header">
         <div className="mail-reading-actions">
           <Button
@@ -596,18 +721,9 @@ export function ReadingPane({
             </Button>
           )}
         </div>
-
-        <Button
-          variant="secondary"
-          size="sm"
-          icon="sparkles"
-          onClick={() => onAskPi(thread, latestMessage)}
-        >
-          Ask Pi
-        </Button>
       </div>
 
-      <div className="mail-reading-scroll">
+      <div className="mail-reading-scroll" onScroll={() => setAskOffer(null)}>
         <div className="mail-reading-subject-block">
           <h2 className="mail-reading-subject">{thread.subject || '(No subject)'}</h2>
           <div className="mail-reading-submeta">
@@ -634,6 +750,17 @@ export function ReadingPane({
           ))
         )}
       </div>
+
+      {askOffer && (
+        <AskAboutPill
+          x={Math.min(
+            Math.max(askOffer.x, 64),
+            Math.max(64, (typeof window !== 'undefined' ? window.innerWidth : 1024) - 64)
+          )}
+          y={Math.max(52, askOffer.y)}
+          onAsk={handleAskOffer}
+        />
+      )}
     </section>
   )
 }

@@ -3,10 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { createStyleManager } from '@piframe/ui/core'
 import { Banner, LoadingState } from '@piframe/ui/react'
 import { subscribeWorkspaceNavigation } from '@piframe/navigation'
-import { formatEmailAddress, htmlToPlainText, makeSnippet } from '../shared/email-utils'
+import { formatEmailAddress } from '../shared/email-utils'
 import type {
   EmailAccountView,
-  EmailDraft,
   EmailFolder,
   EmailMessageDetail,
   EmailNavigationPayload,
@@ -14,7 +13,7 @@ import type {
   EmailViewFilter,
   WorkspaceExtensionContext
 } from '../shared/types'
-import { ComposeDialog, type ComposePrefill } from './components/ComposeDialog'
+import { ComposePane, type ComposePrefill } from './components/ComposePane'
 import { DraftView } from './components/DraftView'
 import { EmailHeader } from './components/EmailHeader'
 import { EmailSidebar } from './components/EmailSidebar'
@@ -101,8 +100,17 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null)
   const [threadMessages, setThreadMessages] = useState<EmailMessageDetail[]>([])
   const [threadLoading, setThreadLoading] = useState(false)
-  const [composeState, setComposeState] = useState<ComposePrefill | null>(null)
+  const [composeState, setComposeState] = useState<{
+    sessionId: number
+    prefill: ComposePrefill
+  } | null>(null)
   const [appliedDefaultView, setAppliedDefaultView] = useState(false)
+  const composeSessionSeqRef = useRef(0)
+
+  const openCompose = useCallback((prefill: ComposePrefill = {}): void => {
+    composeSessionSeqRef.current += 1
+    setComposeState({ sessionId: composeSessionSeqRef.current, prefill })
+  }, [])
 
   const data = useEmailData(ctx, {
     folder,
@@ -244,6 +252,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
 
   const selectThread = useCallback(
     (thread: EmailThreadSummary): void => {
+      setComposeState(null)
       const key = threadSelectionKey(thread)
       if (loadedThreadKeyRef.current !== key) {
         threadFetchSeqRef.current += 1
@@ -263,18 +272,21 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
     [data.uiSettings.markReadOnOpen, data.markRead, data.reportError]
   )
 
-  const openReply = useCallback((message: EmailMessageDetail): void => {
-    setComposeState({
-      isReply: true,
-      accountId: message.accountId,
-      to: [message.from],
-      subject: formatReplySubject(message.subject),
-      body: '',
-      replyToMessageId: message.id,
-      threadId: message.threadId,
-      ...(message.remoteThreadId ? { remoteThreadId: message.remoteThreadId } : {})
-    })
-  }, [])
+  const openReply = useCallback(
+    (message: EmailMessageDetail): void => {
+      openCompose({
+        isReply: true,
+        accountId: message.accountId,
+        to: [message.from],
+        subject: formatReplySubject(message.subject),
+        body: '',
+        replyToMessageId: message.id,
+        threadId: message.threadId,
+        ...(message.remoteThreadId ? { remoteThreadId: message.remoteThreadId } : {})
+      })
+    },
+    [openCompose]
+  )
 
   const handleToggleThreadStar = useCallback(
     (thread: EmailThreadSummary): void => {
@@ -382,55 +394,23 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
     [data.moveFolder, runMoveFolder]
   )
 
-  const handleAskPiThread = useCallback(
-    (thread: EmailThreadSummary, latestMessage: EmailMessageDetail | null): void => {
-      const bodyPreview = latestMessage
-        ? latestMessage.textBody || htmlToPlainText(latestMessage.htmlBody ?? '')
-        : thread.snippet
-      const sender = latestMessage
-        ? formatEmailAddress(latestMessage.from)
-        : thread.participants[0]?.email ?? 'unknown'
-      const date = latestMessage?.date ?? thread.latestDate
+  const handleAskSelection = useCallback(
+    (thread: EmailThreadSummary, message: EmailMessageDetail, selectedText: string): void => {
+      const sender = formatEmailAddress(message.from)
       const contextLines = [
         `accountId: ${thread.accountId}`,
         `threadId: ${thread.threadId}`,
-        latestMessage ? `messageId: ${latestMessage.id}` : null,
+        `messageId: ${message.id}`,
         `from: ${sender}`,
-        `date: ${date}`,
+        `date: ${message.date}`,
         'tools: email_get_thread, email_create_draft, email_archive, email_mark_read'
-      ]
-        .filter(Boolean)
-        .join('\n')
+      ].join('\n')
 
       ctx.chat.askAbout({
-        text: makeSnippet(bodyPreview, 400),
+        text: selectedText,
         source: 'extension',
         meta: {
           label: `Email: ${thread.subject || '(No subject)'}`,
-          context: contextLines
-        }
-      })
-      ctx.chat.openChat()
-    },
-    [ctx.chat]
-  )
-
-  const handleAskPiDraft = useCallback(
-    (draft: EmailDraft): void => {
-      const contextLines = [
-        `draftId: ${draft.id}`,
-        `accountId: ${draft.accountId}`,
-        draft.threadId ? `threadId: ${draft.threadId}` : null,
-        'tools: email_update_draft, email_send, email_get_thread'
-      ]
-        .filter(Boolean)
-        .join('\n')
-
-      ctx.chat.askAbout({
-        text: makeSnippet(draft.body || draft.subject || '(Empty draft)', 400),
-        source: 'extension',
-        meta: {
-          label: `Draft: ${draft.subject || '(No subject)'}`,
           context: contextLines
         }
       })
@@ -503,13 +483,14 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
         setSearchOpen(payload.searchQuery.length > 0)
       }
       if (payload.action === 'compose' || payload.prefill) {
-        setComposeState({
+        openCompose({
           ...(payload.accountId ? { accountId: payload.accountId } : {}),
           ...(payload.prefill ?? {})
         })
         return { ok: true }
       }
       if (payload.action === 'open_draft' || payload.draftId) {
+        setComposeState(null)
         threadFetchSeqRef.current += 1
         loadedThreadKeyRef.current = null
         setThreadMessages([])
@@ -523,6 +504,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
         return { ok: true }
       }
       if (payload.action === 'open_thread' || payload.threadId) {
+        setComposeState(null)
         if (payload.threadId) {
           const match = threadsRef.current.find(
             (thr) =>
@@ -558,7 +540,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
       }
       return { ok: true }
     },
-    [loadThread]
+    [loadThread, openCompose]
   )
 
   // Handle `@piframe/navigation` commands (both wrapped `navigate` and direct action names).
@@ -596,7 +578,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
       const key = event.key
       if (key === 'c' || key === 'C') {
         event.preventDefault()
-        setComposeState({})
+        openCompose({})
       } else if (key === '/') {
         event.preventDefault()
         setSearchOpen(true)
@@ -659,6 +641,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
     selectedThread,
     threadMessages,
     selectThread,
+    openCompose,
     openReply,
     handleArchive,
     handleToggleThreadStar,
@@ -691,6 +674,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
         syncingNow={data.syncingNow}
         onToggleSidebar={() => setSidebarOpen((open) => !open)}
         onFolderChange={(nextFolder) => {
+          setComposeState(null)
           setFolder(nextFolder)
           setAppliedDefaultView(true)
         }}
@@ -704,7 +688,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
           })
         }}
         onSearchChange={setSearchQuery}
-        onCompose={() => setComposeState({})}
+        onCompose={() => openCompose({})}
         onSyncNow={() => {
           void data.syncNow(focusedAccountId ?? undefined)
         }}
@@ -729,6 +713,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
             folderCounts={data.folderCounts}
             totalUnreadCount={totalUnreadCount}
             onSelectAllInboxes={() => {
+              setComposeState(null)
               setFocusedAccountId(null)
               setFolder('inbox')
               setAppliedDefaultView(true)
@@ -739,6 +724,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
             onToggleAccountVisibility={handleToggleAccountVisibility}
             onUpdateAccount={data.updateAccount}
             onSelectFolder={(nextFolder) => {
+              setComposeState(null)
               setFolder(nextFolder)
               setAppliedDefaultView(true)
             }}
@@ -770,6 +756,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
                 searchingRemote={data.searchingRemote}
                 onSelectThread={selectThread}
                 onSelectDraft={(draft) => {
+                  setComposeState(null)
                   threadFetchSeqRef.current += 1
                   loadedThreadKeyRef.current = null
                   setThreadMessages([])
@@ -781,10 +768,22 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
                 onSearchRemote={() => {
                   void data.searchRemote(searchQuery, focusedAccountId ?? undefined)
                 }}
-                onCompose={() => setComposeState({})}
+                onCompose={() => openCompose({})}
               />
 
-              {folder === 'drafts' ? (
+              {composeState ? (
+                <ComposePane
+                  key={composeState.sessionId}
+                  accounts={data.accounts}
+                  defaultAccountId={defaultAccountId}
+                  defaultSignature={data.uiSettings.defaultSignature}
+                  prefill={composeState.prefill}
+                  onCreateDraft={data.createDraft}
+                  onUpdateDraft={data.updateDraft}
+                  onSendDraft={data.sendDraft}
+                  onClose={() => setComposeState(null)}
+                />
+              ) : folder === 'drafts' ? (
                 <DraftView
                   draft={selectedDraft}
                   accounts={data.accounts}
@@ -794,7 +793,6 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
                     await data.deleteDraft(draftId)
                     setSelectedDraftId((prev) => (prev === draftId ? null : prev))
                   }}
-                  onAskPi={handleAskPiDraft}
                 />
               ) : (
                 <ReadingPane
@@ -809,7 +807,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
                   onArchive={handleArchive}
                   onTrash={handleTrash}
                   onMoveToInbox={handleMoveToInbox}
-                  onAskPi={handleAskPiThread}
+                  onAskSelection={handleAskSelection}
                   onOpenExternal={ctx.onOpenExternal}
                 />
               )}
@@ -817,19 +815,6 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
           )}
         </main>
       </div>
-
-      {composeState && (
-        <ComposeDialog
-          accounts={data.accounts}
-          defaultAccountId={defaultAccountId}
-          defaultSignature={data.uiSettings.defaultSignature}
-          prefill={composeState}
-          onCreateDraft={data.createDraft}
-          onUpdateDraft={data.updateDraft}
-          onSendDraft={data.sendDraft}
-          onClose={() => setComposeState(null)}
-        />
-      )}
     </div>
   )
 }

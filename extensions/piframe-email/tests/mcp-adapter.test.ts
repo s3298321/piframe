@@ -2192,4 +2192,528 @@ describe('review hardening regressions', () => {
 
     await expect(adapter.pullMessages({ maxMessages: 50 })).rejects.toThrow(/offload|too large|Max messages/i)
   })
+
+  it('retries with smaller page size when Composio Tool Router offloads listMessages into remote_file_info and data_preview', async () => {
+    const requestedTops: number[] = []
+    const requestedTokens: Array<string | undefined> = []
+
+    const { mcp } = createMockMcp(makeToolRouterTools(), (_server, toolName, args) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session: { id: 'horn' },
+            toolkit_connection_statuses: [
+              { toolkit: 'outlook', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              OUTLOOK_LIST_MESSAGES: {
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    top: { type: 'number' },
+                    filter: { type: 'string' },
+                    page_token: { type: 'string' }
+                  }
+                }
+              },
+              OUTLOOK_GET_MESSAGE: {
+                input_schema: {
+                  type: 'object',
+                  properties: { user_id: { type: 'string' }, message_id: { type: 'string' } }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        const entry = (args?.tools as Array<{ tool_slug: string; arguments: Record<string, unknown> }>)[0]
+        if (entry.tool_slug === 'OUTLOOK_LIST_MESSAGES') {
+          const top = Number(entry.arguments.top)
+          const pageToken = entry.arguments.page_token as string | undefined
+          requestedTops.push(top)
+          requestedTokens.push(pageToken)
+
+          if (top > 15) {
+            return jsonResult({
+              successful: true,
+              data: {
+                results: [
+                  {
+                    tool_slug: 'OUTLOOK_LIST_MESSAGES',
+                    index: 0,
+                    response: {
+                      successful: true,
+                      data_preview: {
+                        value: [
+                          {
+                            id: 'ol_preview_only',
+                            subject: 'Truncated preview sample',
+                            from: { emailAddress: { address: 'a@example.com' } },
+                            bodyPreview: 'Preview sample',
+                            receivedDateTime: '2026-12-30T10:00:00Z',
+                            isRead: true
+                          }
+                        ]
+                      }
+                    },
+                    structure_info: {
+                      data_structure: { type: 'object', properties: { value: { type: 'array' } } },
+                      note: "This shows the complete structure of this tool's response data in the saved file"
+                    },
+                    instruction:
+                      'Use structure_info (schema) and data_preview (samples) to understand the result, then process the remote response file.'
+                  }
+                ],
+                remote_file_info: {
+                  message:
+                    'Complete response was large (18215 tokens). Full data saved to sandbox in /mnt/files/mex/real.json.',
+                  file_path: '/mnt/files/mex/real.json',
+                  filename: 'real.json'
+                }
+              }
+            })
+          }
+
+          if (!pageToken) {
+            return jsonResult({
+              successful: true,
+              data: {
+                results: [
+                  {
+                    tool_slug: 'OUTLOOK_LIST_MESSAGES',
+                    index: 0,
+                    response: {
+                      successful: true,
+                      data: {
+                        next_page_token: 'tok_page_2',
+                        value: [
+                          {
+                            id: 'ol_p1_1',
+                            subject: 'Page 1 Email',
+                            from: { emailAddress: { address: 'alice@example.com', name: 'Alice' } },
+                            bodyPreview: 'First page body preview',
+                            receivedDateTime: '2026-12-31T10:00:00Z',
+                            isRead: false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            })
+          }
+
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'OUTLOOK_LIST_MESSAGES',
+                  index: 0,
+                  response: {
+                    successful: true,
+                    data: {
+                      value: [
+                        {
+                          id: 'ol_p2_1',
+                          subject: 'Page 2 Email',
+                          from: { emailAddress: { address: 'bob@example.com', name: 'Bob' } },
+                          bodyPreview: 'Second page body preview',
+                          receivedDateTime: '2026-12-30T09:00:00Z',
+                          isRead: true
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          })
+        }
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-outlook',
+      toolkit: 'outlook'
+    })
+
+    const pulled = await adapter.pullMessages({ maxMessages: 100, hydrateBodies: false })
+    expect(requestedTops).toEqual([100, 15, 15])
+    expect(requestedTokens).toEqual([undefined, undefined, 'tok_page_2'])
+    expect(pulled.messages.map((m) => m.remoteId)).toEqual(['ol_p1_1', 'ol_p2_1'])
+  })
+
+  it('detects outer remote_file_info offload even when results[0].response omits data_preview', async () => {
+    let attempts = 0
+    const { mcp } = createMockMcp(makeToolRouterTools(), (_server, toolName, args) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session_id: 'warn',
+            toolkit_connection_statuses: [
+              { toolkit: 'gmail', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              GMAIL_FETCH_EMAILS: {
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    user_id: { type: 'string' },
+                    max_results: { type: 'number' },
+                    ids_only: { type: 'boolean' }
+                  }
+                }
+              },
+              GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: {
+                input_schema: {
+                  type: 'object',
+                  properties: { user_id: { type: 'string' }, message_id: { type: 'string' } }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        const entry = (args?.tools as Array<{ tool_slug: string; arguments: Record<string, unknown> }>)[0]
+        if (entry.tool_slug === 'GMAIL_FETCH_EMAILS') {
+          attempts++
+          if (attempts === 1) {
+            return jsonResult({
+              successful: true,
+              data: {
+                results: [
+                  {
+                    tool_slug: 'GMAIL_FETCH_EMAILS',
+                    index: 0,
+                    response: { successful: true }
+                  }
+                ],
+                remote_file_info: {
+                  file_path: '/mnt/files/mex/rule.json',
+                  message: 'Complete response was large (24890 tokens). Full data saved to sandbox.'
+                }
+              }
+            })
+          }
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'GMAIL_FETCH_EMAILS',
+                  index: 0,
+                  response: {
+                    successful: true,
+                    data: {
+                      messages: [
+                        {
+                          messageId: 'gm_outer_1',
+                          threadId: 'gm_thr_outer_1',
+                          labelIds: ['INBOX']
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          })
+        }
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-tool-router',
+      toolkit: 'gmail'
+    })
+
+    const pulled = await adapter.pullMessages({ maxMessages: 100, hydrateBodies: false })
+    expect(attempts).toBe(2)
+    expect(pulled.messages.map((m) => m.remoteId)).toEqual(['gm_outer_1'])
+  })
+
+  it('retries searchMessages with smaller limit when Composio offloads response into data_preview', async () => {
+    const requestedLimits: number[] = []
+    const { mcp } = createMockMcp(makeToolRouterTools(), (_server, toolName, args) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session_id: 'horn',
+            toolkit_connection_statuses: [
+              { toolkit: 'outlook', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              OUTLOOK_SEARCH_MESSAGES: {
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    query: { type: 'string' },
+                    top: { type: 'number' }
+                  }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        const entry = (args?.tools as Array<{ tool_slug: string; arguments: Record<string, unknown> }>)[0]
+        if (entry.tool_slug === 'OUTLOOK_SEARCH_MESSAGES') {
+          const top = Number(entry.arguments.top)
+          requestedLimits.push(top)
+          if (top > 15) {
+            return jsonResult({
+              successful: true,
+              data: {
+                results: [
+                  {
+                    tool_slug: 'OUTLOOK_SEARCH_MESSAGES',
+                    response: {
+                      successful: true,
+                      data_preview: { value: [] }
+                    },
+                    structure_info: { note: 'saved in file' }
+                  }
+                ],
+                remote_file_info: { file_path: '/mnt/files/mex/search.json' }
+              }
+            })
+          }
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'OUTLOOK_SEARCH_MESSAGES',
+                  response: {
+                    successful: true,
+                    data: {
+                      value: [
+                        {
+                          id: 'ol_search_1',
+                          subject: 'Invoice #42',
+                          from: { emailAddress: { address: 'billing@example.com' } },
+                          bodyPreview: 'Your invoice is attached.',
+                          receivedDateTime: '2026-12-30T12:00:00Z',
+                          isRead: true
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          })
+        }
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-outlook',
+      toolkit: 'outlook'
+    })
+
+    const results = await adapter.searchMessages('invoice', 25)
+    expect(requestedLimits).toEqual([25, 15])
+    expect(results).toHaveLength(1)
+    expect(results[0].remoteId).toBe('ol_search_1')
+  })
+
+  it('hydrates getMessage from data_preview without broken HTML when Composio offloads a large single message', async () => {
+    const { mcp } = createMockMcp(makeToolRouterTools(), (_server, toolName, args) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session_id: 'horn',
+            toolkit_connection_statuses: [
+              { toolkit: 'outlook', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              OUTLOOK_GET_MESSAGE: {
+                input_schema: {
+                  type: 'object',
+                  properties: { user_id: { type: 'string' }, message_id: { type: 'string' } }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        const entry = (args?.tools as Array<{ tool_slug: string; arguments: Record<string, unknown> }>)[0]
+        if (entry.tool_slug === 'OUTLOOK_GET_MESSAGE') {
+          return jsonResult({
+            successful: true,
+            data: {
+              results: [
+                {
+                  tool_slug: 'OUTLOOK_GET_MESSAGE',
+                  index: 0,
+                  response: {
+                    successful: true,
+                    data_preview: {
+                      id: 'ol_huge_1',
+                      subject: 'Big Newsletter',
+                      from: { emailAddress: { address: 'news@example.com', name: 'News' } },
+                      bodyPreview: 'Readable summary of the newsletter.',
+                      body: {
+                        contentType: 'html',
+                        content: '<html><head><style>body { margin: 0; font-family: sans-serif; /* truncated...'
+                      },
+                      receivedDateTime: '2026-12-31T08:00:00Z',
+                      isRead: false
+                    }
+                  },
+                  structure_info: { note: 'saved in file' },
+                  instruction: 'Use structure_info and data_preview...'
+                }
+              ],
+              remote_file_info: {
+                file_path: '/mnt/files/mex/flow.json',
+                message: 'Complete response was large (13744 tokens).'
+              }
+            }
+          })
+        }
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-outlook',
+      toolkit: 'outlook'
+    })
+
+    const msg = await adapter.getMessage('ol_huge_1')
+    expect(msg).not.toBeNull()
+    expect(msg).toMatchObject({
+      remoteId: 'ol_huge_1',
+      subject: 'Big Newsletter',
+      textBody: 'Readable summary of the newsletter.'
+    })
+    expect(msg?.htmlBody).toBeUndefined()
+  })
+
+  it('extracts full message body via COMPOSIO_REMOTE_WORKBENCH when getMessage offloads to remote_file_info', async () => {
+    const workbenchCalls: Array<Record<string, unknown>> = []
+    const routerTools: ExtensionMcpToolDescriptor[] = [
+      ...makeToolRouterTools(),
+      {
+        name: 'COMPOSIO_REMOTE_WORKBENCH',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            code_to_execute: { type: 'string' },
+            thought: { type: 'string' },
+            session_id: { type: 'string' }
+          }
+        }
+      }
+    ]
+
+    const { mcp } = createMockMcp(routerTools, (_server, toolName, args) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            session: { id: 'horn' },
+            toolkit_connection_statuses: [
+              { toolkit: 'outlook', has_active_connection: true, status: 'active' }
+            ],
+            tool_schemas: {
+              OUTLOOK_GET_MESSAGE: {
+                input_schema: {
+                  type: 'object',
+                  properties: { user_id: { type: 'string' }, message_id: { type: 'string' } }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        return jsonResult({
+          successful: true,
+          data: {
+            results: [
+              {
+                tool_slug: 'OUTLOOK_GET_MESSAGE',
+                index: 0,
+                response: {
+                  successful: true,
+                  data_preview: {
+                    id: 'ol_wb_1',
+                    subject: 'LinkedIn Job Alert',
+                    bodyPreview: 'Short 200-char preview...'
+                  }
+                },
+                structure_info: { note: 'saved in file' }
+              }
+            ],
+            remote_file_info: {
+              file_path: '/mnt/files/mex/linkedin.json',
+              message: 'Complete response was large (18000 tokens).'
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_REMOTE_WORKBENCH') {
+        workbenchCalls.push(args ?? {})
+        return jsonResult({
+          successful: true,
+          data: {
+            stdout: JSON.stringify({
+              id: 'ol_wb_1',
+              subject: 'LinkedIn Job Alert',
+              from: { emailAddress: { address: 'jobs@linkedin.com', name: 'LinkedIn' } },
+              receivedDateTime: '2026-12-31T16:52:00Z',
+              isRead: false,
+              bodyPreview: 'Short 200-char preview...',
+              textBody: 'Full extracted job listing details from LinkedIn.',
+              htmlBody: '<div><p>Full extracted job listing details from LinkedIn.</p></div>'
+            })
+          }
+        })
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-outlook',
+      toolkit: 'outlook'
+    })
+
+    const msg = await adapter.getMessage('ol_wb_1')
+    expect(workbenchCalls).toHaveLength(1)
+    expect(workbenchCalls[0].session_id).toBe('horn')
+    expect(String(workbenchCalls[0].code_to_execute)).toContain('/mnt/files/mex/linkedin.json')
+    expect(msg).not.toBeNull()
+    expect(msg).toMatchObject({
+      remoteId: 'ol_wb_1',
+      subject: 'LinkedIn Job Alert',
+      textBody: 'Full extracted job listing details from LinkedIn.',
+      htmlBody: '<div><p>Full extracted job listing details from LinkedIn.</p></div>'
+    })
+  })
 })
