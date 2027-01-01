@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { Badge, Button, Icon, StateCard, StatusDot } from '@piframe/ui/react'
+import { Badge, Button, Icon, StateCard } from '@piframe/ui/react'
 import { formatAddressList, formatMessageTimestamp } from '../../shared/email-utils'
 import type {
   EmailAccountView,
@@ -67,7 +67,6 @@ export function ThreadList({
   density,
   threads,
   drafts,
-  accounts,
   selectedThreadKey,
   selectedDraftId,
   searchQuery,
@@ -79,8 +78,6 @@ export function ThreadList({
   onCompose
 }: ThreadListProps): JSX.Element {
   const isDrafts = folder === 'drafts'
-  const showAccountDot = accounts.length > 1
-  const accountById = new Map(accounts.map((acc) => [acc.id, acc]))
   const trimmedQuery = searchQuery.trim()
   const count = isDrafts ? drafts.length : threads.length
 
@@ -126,7 +123,6 @@ export function ThreadList({
           ) : (
             drafts.map((draft) => {
               const selected = selectedDraftId === draft.id
-              const account = accountById.get(draft.accountId)
               const recipients =
                 draft.to.length > 0 ? formatAddressList(draft.to) : 'No recipients yet'
               const statusTone =
@@ -148,13 +144,6 @@ export function ThreadList({
                   >
                     <div className="mail-thread-top">
                       <span className="mail-thread-sender-wrap">
-                        {showAccountDot && account && (
-                          <span
-                            className="mail-thread-account-dot"
-                            style={{ backgroundColor: account.color }}
-                            aria-hidden="true"
-                          />
-                        )}
                         <span className="mail-thread-sender">{recipients}</span>
                       </span>
                       <span className="mail-thread-date">
@@ -210,7 +199,6 @@ export function ThreadList({
             const key = threadSelectionKey(thread)
             const selected = selectedThreadKey === key
             const unread = thread.unreadCount > 0
-            const account = accountById.get(thread.accountId)
             return (
               <div
                 key={key}
@@ -230,14 +218,6 @@ export function ThreadList({
                 >
                   <div className="mail-thread-top">
                     <span className="mail-thread-sender-wrap">
-                      {unread && <StatusDot tone="unread" title="Unread" />}
-                      {showAccountDot && account && (
-                        <span
-                          className="mail-thread-account-dot"
-                          style={{ backgroundColor: account.color }}
-                          aria-hidden="true"
-                        />
-                      )}
                       <span className="mail-thread-sender">{formatParticipants(thread)}</span>
                     </span>
                     <span className="mail-thread-date">

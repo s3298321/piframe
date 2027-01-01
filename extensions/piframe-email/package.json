@@ -1,6 +1,6 @@
 {
   "name": "piframe-email",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Local-first, gitignored multi-account email workspace with generic Composio MCP sync and interactive chat drafts for Pi and piframe",
   "type": "module",
   "license": "MIT",

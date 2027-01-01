@@ -1176,4 +1176,90 @@ describe('piframe-email workspace UI', () => {
     expect(composeInputBlock).toContain('background: transparent')
     expect(composeInputBlock).toContain('border: 0')
   })
+
+  it('uses Outlook-style unread styling without unread or mailbox dots in the thread list while keeping mailbox dots in the sidebar', async () => {
+    const gmailAcc = makeAccount({
+      id: 'acc_gmail',
+      name: 'Gmail',
+      email: 'me@gmail.com',
+      color: '#5ea8ff'
+    })
+    const outlookAcc = makeAccount({
+      id: 'acc_outlook',
+      name: 'Outlook',
+      email: 'me@outlook.fr',
+      color: '#78bd91',
+      isDefault: false
+    })
+    const unreadThread = makeThread({
+      threadId: 'thr_unread',
+      accountId: 'acc_outlook',
+      subject: 'Data Engineer: Bouygues Telecom',
+      unreadCount: 1
+    })
+    const readThread = makeThread({
+      threadId: 'thr_read',
+      accountId: 'acc_gmail',
+      subject: 'AWS Budgets',
+      unreadCount: 0
+    })
+
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'email.getSnapshot') {
+          return makeSnapshot({
+            accounts: [gmailAcc, outlookAcc],
+            threads: [unreadThread, readThread],
+            drafts: [makeDraft({ id: 'draft_1', accountId: 'acc_outlook' })]
+          })
+        }
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    // Sidebar keeps mailbox color dots
+    const sidebarDots = container.querySelectorAll('.mail-sidebar .mail-list-swatch')
+    expect(sidebarDots.length).toBe(2)
+
+    // Middle thread list renders zero unread dots and zero mailbox dots
+    const listPane = container.querySelector('.mail-list-pane')
+    expect(listPane).not.toBeNull()
+    expect(listPane?.querySelector('.pf-status-dot')).toBeNull()
+    expect(listPane?.querySelector('.mail-thread-account-dot')).toBeNull()
+
+    // Unread thread still carries .is-unread class; read thread does not
+    const items = listPane!.querySelectorAll('.mail-thread-item')
+    expect(items).toHaveLength(2)
+    expect(items[0].classList.contains('is-unread')).toBe(true)
+    expect(items[1].classList.contains('is-unread')).toBe(false)
+
+    // Drafts list also renders zero mailbox dots
+    const draftsRadio = Array.from(container.querySelectorAll('[role="radio"]')).find((el) =>
+      el.textContent?.includes('Drafts')
+    ) as HTMLElement | undefined
+    expect(draftsRadio).toBeTruthy()
+    await act(async () => {
+      draftsRadio!.click()
+    })
+    await flushMicrotasks()
+    expect(container.querySelector('.mail-list-pane .mail-thread-account-dot')).toBeNull()
+
+    // Verify Outlook-style unread CSS (blue left bar, bold sender, bold blue subject & date)
+    const cssPath = path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles.css')
+    const css = fs.readFileSync(cssPath, 'utf8')
+    const unreadItemBlock = /\.mail-thread-item\.is-unread\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(unreadItemBlock).toContain('inset 3px 0 0 var(--status-unread)')
+
+    const selectedItemBlock = /\.mail-thread-item\.is-selected\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(selectedItemBlock).not.toContain('inset 3px 0 0')
+
+    expect(css).toMatch(/\.mail-thread-item\.is-unread\s+\.mail-thread-subject[\s\S]*?color:\s*var\(--status-unread\)/)
+    expect(css).toMatch(/\.mail-thread-item\.is-unread\s+\.mail-thread-date[\s\S]*?color:\s*var\(--status-unread\)/)
+  })
 })
