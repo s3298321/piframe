@@ -10,6 +10,7 @@ import type { ThinkingLevel } from '@earendil-works/pi-agent-core'
 import {
   type AssistantMessage,
   getSupportedThinkingLevels,
+  type ImageContent,
   type Usage,
   type UserMessage
 } from '@earendil-works/pi-ai'
@@ -51,6 +52,7 @@ import type {
   PiPackageProgressEvent,
   PiPackageScope,
   PiQueueMode,
+  PiQueueMutationResult,
   PiSessionSearchMatch,
   PiSessionStats,
   PiSessionStatus,
@@ -257,6 +259,8 @@ interface ManagedSession {
   hasAutoTitled: boolean
   userRenamed: boolean
   titleAbortController: AbortController | null
+  suppressQueueUpdates: boolean
+  queuedImages: Map<string, ImageContent[][]>
 }
 
 const ALL_THINKING_LEVELS: PiThinkingLevel[] = [
@@ -1669,6 +1673,12 @@ export class PiSdkService {
               for (const item of imageAttachments) this.media.discard(item.storageName)
             } else {
               this.media.accept(sessionId, imageAttachments, images)
+              if (streamingBehavior === 'steer' || streamingBehavior === 'followUp') {
+                const key = `${streamingBehavior}:${composed}`
+                const bucket = managed.queuedImages.get(key) ?? []
+                bucket.push(images)
+                managed.queuedImages.set(key, bucket)
+              }
             }
           }
           resolve()
@@ -1702,6 +1712,10 @@ export class PiSdkService {
     if (!managed) return
     this.cancelPendingPrompts(managed)
     await managed.session.abort()
+    if (managed.session.pendingMessageCount > 0) {
+      managed.session.clearQueue()
+    }
+    managed.queuedImages.clear()
     this.media.releaseSession(sessionId)
     this.maybeRecycleStaleSession(managed)
   }
@@ -1714,10 +1728,103 @@ export class PiSdkService {
     const managed = this.sessions.get(sessionId)
     if (!managed) return { steering: [], followUp: [] }
     const cleared = managed.session.clearQueue()
+    managed.queuedImages.clear()
     this.media.releaseSession(sessionId)
     this.emit({ sessionId, type: 'queue_update', steering: [], followUp: [] })
     this.maybeRecycleStaleSession(managed)
     return cleared
+  }
+
+  async updateQueuedFollowUp(
+    sessionId: string,
+    index: number,
+    action: 'remove' | 'steer',
+    windowId?: number
+  ): Promise<PiQueueMutationResult> {
+    this.assertSessionAccessible(sessionId, windowId)
+    const managed = this.sessions.get(sessionId)
+    if (!managed) return { removedText: null, steering: [], followUp: [] }
+
+    const currentFollowUp = [...managed.session.getFollowUpMessages()]
+    const currentSteering = [...managed.session.getSteeringMessages()]
+    if (!Number.isInteger(index) || index < 0 || index >= currentFollowUp.length) {
+      return {
+        removedText: null,
+        steering: currentSteering,
+        followUp: currentFollowUp
+      }
+    }
+
+    const takeQueuedImages = (kind: 'steer' | 'followUp', text: string): ImageContent[] | undefined => {
+      const key = `${kind}:${text}`
+      const bucket = managed.queuedImages.get(key)
+      if (!bucket || bucket.length === 0) return undefined
+      const imgs = bucket.shift()
+      if (bucket.length === 0) managed.queuedImages.delete(key)
+      return imgs
+    }
+
+    const putQueuedImages = (
+      kind: 'steer' | 'followUp',
+      text: string,
+      imgs: ImageContent[] | undefined
+    ): void => {
+      if (!imgs || imgs.length === 0) return
+      const key = `${kind}:${text}`
+      const bucket = managed.queuedImages.get(key) ?? []
+      bucket.push(imgs)
+      managed.queuedImages.set(key, bucket)
+    }
+
+    let removedText: string | null = null
+    managed.suppressQueueUpdates = true
+    try {
+      const cleared = managed.session.clearQueue()
+      const steeringWithImages = cleared.steering.map((text) => ({
+        text,
+        images: takeQueuedImages('steer', text)
+      }))
+      const followUpWithImages = cleared.followUp.map((text) => ({
+        text,
+        images: takeQueuedImages('followUp', text)
+      }))
+
+      if (index >= followUpWithImages.length) {
+        // Queue drained concurrently; restore anything that was cleared.
+        for (const item of steeringWithImages) {
+          putQueuedImages('steer', item.text, item.images)
+          await managed.session.steer(item.text, item.images)
+        }
+        for (const item of followUpWithImages) {
+          putQueuedImages('followUp', item.text, item.images)
+          await managed.session.followUp(item.text, item.images)
+        }
+      } else {
+        const [target] = followUpWithImages.splice(index, 1)
+        removedText = target!.text
+
+        for (const item of steeringWithImages) {
+          putQueuedImages('steer', item.text, item.images)
+          await managed.session.steer(item.text, item.images)
+        }
+        if (action === 'steer') {
+          putQueuedImages('steer', target!.text, target!.images)
+          await managed.session.steer(target!.text, target!.images)
+        }
+        for (const item of followUpWithImages) {
+          putQueuedImages('followUp', item.text, item.images)
+          await managed.session.followUp(item.text, item.images)
+        }
+      }
+    } finally {
+      managed.suppressQueueUpdates = false
+    }
+
+    const steering = [...managed.session.getSteeringMessages()]
+    const followUp = [...managed.session.getFollowUpMessages()]
+    this.emit({ sessionId, type: 'queue_update', steering, followUp })
+    this.maybeRecycleStaleSession(managed)
+    return { removedText, steering, followUp }
   }
 
   getPendingExtensionDialog(sessionId: string): PendingExtensionDialog | null {
@@ -1836,6 +1943,8 @@ export class PiSdkService {
       followUpMode: settings.getFollowUpMode(),
       autoCompactionEnabled: settings.getCompactionEnabled(),
       pendingMessageCount: 0,
+      queuedSteering: [],
+      queuedFollowUp: [],
       subscriptionLimits: providerId ? this.subscriptionLimits.get(providerId) : null,
       canRefreshSubscriptionLimits: providerId
         ? this.subscriptionLimits.canRefresh(providerId, rt.isUsingOAuth(providerId))
@@ -2795,7 +2904,9 @@ export class PiSdkService {
       pendingAutoTitle: null,
       hasAutoTitled: hasPriorMessages,
       userRenamed: explicitTitle,
-      titleAbortController: null
+      titleAbortController: null,
+      suppressQueueUpdates: false,
+      queuedImages: new Map()
     }
 
     const uiContext = this.createSessionUiContext(managed)
@@ -3250,6 +3361,10 @@ export class PiSdkService {
       }
 
       case 'queue_update': {
+        if (managed.suppressQueueUpdates) break
+        if (event.steering.length === 0 && event.followUp.length === 0) {
+          managed.queuedImages.clear()
+        }
         this.emit({
           sessionId,
           type: 'queue_update',
@@ -3380,6 +3495,8 @@ export class PiSdkService {
       followUpMode: s.followUpMode,
       autoCompactionEnabled: s.autoCompactionEnabled,
       pendingMessageCount: s.pendingMessageCount,
+      queuedSteering: [...s.getSteeringMessages()],
+      queuedFollowUp: [...s.getFollowUpMessages()],
       stats,
       subscriptionLimits: m?.provider ? this.subscriptionLimits.get(m.provider) : null,
       canRefreshSubscriptionLimits: m?.provider

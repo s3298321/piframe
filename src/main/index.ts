@@ -1494,6 +1494,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.pi.clearQueue, async (event, sessionId: string) =>
     ensurePiService().clearQueue(sessionId, event.sender.id)
   )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.updateQueuedFollowUp,
+    async (event, sessionId: string, index: number, action: 'remove' | 'steer') =>
+      ensurePiService().updateQueuedFollowUp(sessionId, index, action, event.sender.id)
+  )
   ipcMain.handle(IPC_CHANNELS.pi.getPendingExtensionDialog, (_event, sessionId: string) => {
     if (requireProjectManager().getProjectPath() === null) return null
     return ensurePiService().getPendingExtensionDialog(sessionId)
