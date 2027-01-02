@@ -119,4 +119,13 @@ describe('Chat layout CSS constraints', () => {
       /\.chat-turn\s+\.prose\s+a:hover\s*\{[^}]*text-decoration-color:\s*currentColor;/
     )
   })
+
+  it('styles queued follow-up pill with matching 14px composer border radius and dims queued steering turns', () => {
+    const stylesCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    expect(stylesCss).toMatch(/\.sidechat-queue-pill\s*\{[^}]*border-radius:\s*14px;/)
+    expect(stylesCss).toMatch(/\.chat-turn\.user\.queued\s*\{[^}]*opacity:\s*0\.\d+;/)
+  })
 })

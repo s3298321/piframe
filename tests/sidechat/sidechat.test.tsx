@@ -3119,4 +3119,221 @@ describe('SideChatPanel', () => {
       delete (window as unknown as { piframe?: unknown }).piframe
     }
   })
+
+  it('shows steer/follow-up placeholder while streaming, submits followUp on Alt+Enter and steer on Enter, and falls back to normal send when idle', async () => {
+    const send = vi.fn(async () => true)
+    const renderWith = (streaming: boolean): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            projectPath="/tmp/project-shortcuts"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState({ streaming, send })}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    renderWith(true)
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+    expect(textarea.placeholder).toMatch(/^Enter to steer, (Opt|Alt) \+ Enter to follow-up…$/)
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+
+    // Alt+Enter while streaming -> followUp
+    act(() => {
+      setter.call(textarea, 'queued follow up')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true, cancelable: true })
+      )
+      await Promise.resolve()
+    })
+    expect(send).toHaveBeenLastCalledWith(
+      'queued follow up',
+      undefined,
+      undefined,
+      'followUp',
+      expect.any(Function)
+    )
+
+    // Plain Enter while streaming -> steer
+    act(() => {
+      setter.call(textarea, 'immediate steer')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      )
+      await Promise.resolve()
+    })
+    expect(send).toHaveBeenLastCalledWith(
+      'immediate steer',
+      undefined,
+      undefined,
+      'steer',
+      expect.any(Function)
+    )
+
+    // Alt+Enter while idle -> normal send (streamingBehavior: undefined)
+    renderWith(false)
+    act(() => {
+      setter.call(textarea, 'normal prompt')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true, cancelable: true })
+      )
+      await Promise.resolve()
+    })
+    expect(send).toHaveBeenLastCalledWith(
+      'normal prompt',
+      undefined,
+      undefined,
+      undefined,
+      expect.any(Function)
+    )
+  })
+
+  it('renders pending steering messages dimmed AFTER the active thinking/streaming block', () => {
+    act(() => {
+      root.render(
+        <SideChatPanel
+          projectPath="/tmp/project-steer-order"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            streaming: true,
+            streamingThinking: 'Defining batch run state',
+            streamingText: '',
+            queuedSteering: [
+              {
+                id: 'queued-steer:1',
+                role: 'user',
+                text: 'keep it in expressive french',
+                timestamp: 2000
+              }
+            ]
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const partial = container.querySelector<HTMLElement>('.chat-turn.assistant.partial')
+    const queuedSteer = container.querySelector<HTMLElement>('.chat-turn.user.queued')
+    expect(partial).not.toBeNull()
+    expect(queuedSteer).not.toBeNull()
+    expect(queuedSteer!.textContent).toContain('keep it in expressive french')
+    // Queued steering bubble MUST appear AFTER the active assistant thinking/partial turn in DOM order.
+    expect(Boolean(partial!.compareDocumentPosition(queuedSteer!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+  })
+
+  it('renders collapsible queued follow-up pill above composer with Steer, Edit (preserving draft), and Delete actions', async () => {
+    const promoteQueuedFollowUp = vi.fn(async () => true)
+    const removeQueuedFollowUp = vi.fn(async (index: number) =>
+      index === 0 ? 'first queued follow-up' : 'second queued follow-up'
+    )
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          projectPath="/tmp/project-followup-pill"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            streaming: true,
+            queuedFollowUp: [
+              { id: 'queued-followup:1', role: 'user', text: 'first queued follow-up', timestamp: 2000 },
+              { id: 'queued-followup:2', role: 'user', text: 'second queued follow-up', timestamp: 2001 }
+            ],
+            promoteQueuedFollowUp,
+            removeQueuedFollowUp
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const pill = container.querySelector<HTMLElement>('.sidechat-queue-pill')
+    const box = container.querySelector<HTMLElement>('.sidechat-box')
+    expect(pill).not.toBeNull()
+    expect(box).not.toBeNull()
+    expect(Boolean(pill!.compareDocumentPosition(box!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    expect(pill!.textContent).toContain('Queued Messages')
+    expect(pill!.querySelector('.sidechat-queue-count')?.textContent).toBe('2')
+    expect(pill!.textContent).toContain('Sends after agent finishes working')
+    expect(pill!.querySelectorAll('.sidechat-queue-item')).toHaveLength(2)
+
+    // Collapse & re-expand
+    const headerToggle = pill!.querySelector<HTMLButtonElement>('.sidechat-queue-head')!
+    expect(headerToggle.getAttribute('aria-expanded')).toBe('true')
+    act(() => {
+      headerToggle.click()
+    })
+    expect(headerToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(pill!.querySelectorAll('.sidechat-queue-item')).toHaveLength(0)
+    act(() => {
+      headerToggle.click()
+    })
+    expect(pill!.querySelectorAll('.sidechat-queue-item')).toHaveLength(2)
+
+    // Steer now button on row 1
+    const steerBtn = pill!.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Send as steering message"]'
+    )[1]!
+    await act(async () => {
+      steerBtn.click()
+      await Promise.resolve()
+    })
+    expect(promoteQueuedFollowUp).toHaveBeenCalledWith(1)
+
+    // Delete button on row 1
+    const deleteBtn = pill!.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Remove queued message"]'
+    )[1]!
+    await act(async () => {
+      deleteBtn.click()
+      await Promise.resolve()
+    })
+    expect(removeQueuedFollowUp).toHaveBeenCalledWith(1)
+
+    // Edit button on row 0 while composer already has draft text -> preserves existing draft + appends with newline
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    act(() => {
+      setter.call(textarea, 'existing draft')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const editBtn = pill!.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Edit queued message"]'
+    )[0]!
+    await act(async () => {
+      editBtn.click()
+      await Promise.resolve()
+    })
+    expect(removeQueuedFollowUp).toHaveBeenCalledWith(0)
+    expect(textarea.value).toBe('existing draft\nfirst queued follow-up')
+  })
 })
