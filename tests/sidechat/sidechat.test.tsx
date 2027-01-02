@@ -55,6 +55,8 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     activeId,
     activeSession: session,
     messages: [],
+    queuedSteering: [],
+    queuedFollowUp: [],
     streamingText: null,
     streamingThinking: null,
     liveTools: [],
@@ -89,6 +91,8 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     deleteSession: vi.fn(async () => undefined),
     send: vi.fn(async () => true),
     abort: vi.fn(async () => undefined),
+    removeQueuedFollowUp: vi.fn(async () => null),
+    promoteQueuedFollowUp: vi.fn(async () => false),
     respondExtensionDialog: vi.fn(async () => true),
     respondChatBlockRequest: vi.fn(async () => true),
     dismissExtensionNotification: vi.fn(),
@@ -2881,6 +2885,237 @@ describe('SideChatPanel', () => {
         await Promise.resolve()
       })
       HTMLElement.prototype.animate = originalAnimate
+      delete (window as unknown as { piframe?: unknown }).piframe
+    }
+  })
+
+  it('tracks queuedSteering and queuedFollowUp separately from settled messages, reconciles queue_update FIFO, and supports remove/promote', async () => {
+    const session = makeSession({ id: 'session-queue-1', status: 'working' })
+    let emitEvent: ((ev: PiStreamEvent) => void) | null = null
+    const sendMessage = vi.fn(async () => undefined)
+    const updateQueuedFollowUp = vi.fn(
+      async (_sid: string, index: number, action: 'remove' | 'steer') => {
+        if (action === 'remove' && index === 0) {
+          return {
+            removedText: 'follow-up 1',
+            steering: ['steer 2'],
+            followUp: ['follow-up 2']
+          }
+        }
+        return {
+          removedText: 'follow-up 2',
+          steering: ['steer 2', 'follow-up 2'],
+          followUp: []
+        }
+      }
+    )
+
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => makeReadyEnvironment()),
+        listSessions: vi.fn(async () => [session]),
+        getSessionMessages: vi.fn(async () => [
+          { id: 'u-init', role: 'user', text: 'start task', timestamp: 900 }
+        ]),
+        getPendingExtensionDialog: vi.fn(async () => null),
+        getPendingChatBlockRequest: vi.fn(async () => null),
+        listModels: vi.fn(async () => [
+          {
+            provider: 'openai',
+            id: 'gpt-5',
+            name: 'GPT-5',
+            reasoning: true,
+            input: ['text', 'image'],
+            contextWindow: 200000,
+            maxTokens: 8192,
+            available: true
+          }
+        ]),
+        listCommands: vi.fn(async () => []),
+        getLiveState: vi.fn(async () => ({
+          sessionId: session.id,
+          sessionFile: session.sessionFile,
+          model: null,
+          thinkingLevel: 'medium' as const,
+          availableThinkingLevels: ['medium' as const],
+          isStreaming: true,
+          isCompacting: false,
+          steeringMode: 'one-at-a-time' as const,
+          followUpMode: 'one-at-a-time' as const,
+          autoCompactionEnabled: true,
+          pendingMessageCount: 0,
+          queuedSteering: [],
+          queuedFollowUp: []
+        })),
+        claimSession: vi.fn(async () => ({ claimed: true, ownerWindowId: 1 })),
+        setViewedSession: vi.fn(async () => undefined),
+        sendMessage,
+        updateQueuedFollowUp,
+        onEvent: (cb: (ev: PiStreamEvent) => void) => {
+          emitEvent = cb
+          return () => {
+            emitEvent = null
+          }
+        }
+      }
+    }
+
+    let latestChat: PiChatState | null = null
+    function Harness(): null {
+      latestChat = usePiChat('/tmp/project-queues', true)
+      return null
+    }
+
+    try {
+      await act(async () => {
+        root.render(<Harness />)
+        await Promise.resolve()
+        await new Promise((r) => setTimeout(r, 0))
+      })
+
+      expect(emitEvent).not.toBeNull()
+      expect(latestChat!.messages).toHaveLength(1)
+      expect(latestChat!.queuedSteering).toEqual([])
+      expect(latestChat!.queuedFollowUp).toEqual([])
+
+      // 1. Send 2 steering messages while streaming -> both sit in queuedSteering, NOT messages
+      await act(async () => {
+        await latestChat!.send('steer 1', undefined, undefined, 'steer')
+        await latestChat!.send('steer 2', undefined, undefined, 'steer')
+      })
+      expect(latestChat!.messages).toHaveLength(1)
+      expect(latestChat!.queuedSteering.map((m) => m.text)).toEqual(['steer 1', 'steer 2'])
+
+      // 2. Pi drains steer 1 (one-at-a-time) via queue_update + message_end -> steer 2 stays queued
+      await act(async () => {
+        emitEvent!({
+          sessionId: session.id,
+          type: 'queue_update',
+          steering: ['steer 2'],
+          followUp: []
+        })
+        emitEvent!({
+          sessionId: session.id,
+          type: 'message_end',
+          message: { id: 'u-steer-1', role: 'user', text: 'steer 1', timestamp: 1100 }
+        })
+      })
+      expect(latestChat!.messages.map((m) => m.text)).toEqual(['start task', 'steer 1'])
+      expect(latestChat!.queuedSteering.map((m) => m.text)).toEqual(['steer 2'])
+
+      // 3. Send 2 follow-up messages -> both sit in queuedFollowUp, NOT messages
+      await act(async () => {
+        await latestChat!.send('follow-up 1', undefined, undefined, 'followUp')
+        await latestChat!.send('follow-up 2', undefined, undefined, 'followUp')
+      })
+      expect(latestChat!.messages.map((m) => m.text)).toEqual(['start task', 'steer 1'])
+      expect(latestChat!.queuedFollowUp.map((m) => m.text)).toEqual(['follow-up 1', 'follow-up 2'])
+
+      // 4. Remove follow-up 1 -> returns its display text and updates queuedFollowUp
+      let removed: string | null = null
+      await act(async () => {
+        removed = await latestChat!.removeQueuedFollowUp(0)
+      })
+      expect(removed).toBe('follow-up 1')
+      expect(updateQueuedFollowUp).toHaveBeenCalledWith(session.id, 0, 'remove')
+      expect(latestChat!.queuedFollowUp.map((m) => m.text)).toEqual(['follow-up 2'])
+
+      // 5. Promote follow-up 2 to steer -> moves to queuedSteering
+      let promoted = false
+      await act(async () => {
+        promoted = await latestChat!.promoteQueuedFollowUp(0)
+      })
+      expect(promoted).toBe(true)
+      expect(updateQueuedFollowUp).toHaveBeenCalledWith(session.id, 0, 'steer')
+      expect(latestChat!.queuedFollowUp).toEqual([])
+      expect(latestChat!.queuedSteering.map((m) => m.text)).toEqual(['steer 2', 'follow-up 2'])
+
+      // 6. agent_end clears both queues
+      await act(async () => {
+        emitEvent!({ sessionId: session.id, type: 'agent_end' })
+      })
+      expect(latestChat!.queuedSteering).toEqual([])
+      expect(latestChat!.queuedFollowUp).toEqual([])
+    } finally {
+      await act(async () => {
+        root.render(null)
+        await Promise.resolve()
+      })
+      delete (window as unknown as { piframe?: unknown }).piframe
+    }
+  })
+
+  it('hydrates queuedSteering and queuedFollowUp from getLiveState when opening an active session', async () => {
+    const s1 = makeSession({ id: 'session-idle-1', status: 'idle' })
+    const s2 = makeSession({ id: 'session-queued-2', status: 'working' })
+
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => makeReadyEnvironment()),
+        listSessions: vi.fn(async () => [s1, s2]),
+        getSessionMessages: vi.fn(async () => []),
+        getPendingExtensionDialog: vi.fn(async () => null),
+        getPendingChatBlockRequest: vi.fn(async () => null),
+        listModels: vi.fn(async () => [
+          {
+            provider: 'openai',
+            id: 'gpt-5',
+            name: 'GPT-5',
+            reasoning: true,
+            input: ['text', 'image'],
+            contextWindow: 200000,
+            maxTokens: 8192,
+            available: true
+          }
+        ]),
+        listCommands: vi.fn(async () => []),
+        getLiveState: vi.fn(async (sid?: string) => ({
+          sessionId: sid ?? s1.id,
+          sessionFile: sid === s2.id ? s2.sessionFile : s1.sessionFile,
+          model: null,
+          thinkingLevel: 'medium' as const,
+          availableThinkingLevels: ['medium' as const],
+          isStreaming: sid === s2.id,
+          isCompacting: false,
+          steeringMode: 'one-at-a-time' as const,
+          followUpMode: 'one-at-a-time' as const,
+          autoCompactionEnabled: true,
+          pendingMessageCount: sid === s2.id ? 2 : 0,
+          queuedSteering: sid === s2.id ? ['keep it brief'] : [],
+          queuedFollowUp: sid === s2.id ? ['then run tests'] : []
+        })),
+        claimSession: vi.fn(async () => ({ claimed: true, ownerWindowId: 1 })),
+        setViewedSession: vi.fn(async () => undefined),
+        onEvent: () => () => undefined
+      }
+    }
+
+    let latestChat: PiChatState | null = null
+    function Harness(): null {
+      latestChat = usePiChat('/tmp/project-hydrate-queues', true)
+      return null
+    }
+
+    try {
+      await act(async () => {
+        root.render(<Harness />)
+        await Promise.resolve()
+        await new Promise((r) => setTimeout(r, 0))
+      })
+
+      await act(async () => {
+        latestChat!.openSession(s2.id)
+        await Promise.resolve()
+        await new Promise((r) => setTimeout(r, 0))
+      })
+
+      expect(latestChat!.queuedSteering.map((m) => m.text)).toEqual(['keep it brief'])
+      expect(latestChat!.queuedFollowUp.map((m) => m.text)).toEqual(['then run tests'])
+    } finally {
+      await act(async () => {
+        root.render(null)
+        await Promise.resolve()
+      })
       delete (window as unknown as { piframe?: unknown }).piframe
     }
   })

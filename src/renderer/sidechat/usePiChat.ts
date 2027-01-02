@@ -33,8 +33,30 @@ function sortSessions(list: PiSessionSummary[]): PiSessionSummary[] {
 const TICK_MS = 100
 const DRAFT_PREFIX = 'draft:'
 const OPTIMISTIC_PREFIX = 'optimistic:'
+const QUEUED_STEER_PREFIX = 'queued-steer:'
+const QUEUED_FOLLOWUP_PREFIX = 'queued-followup:'
 let draftCounter = 0
 let optimisticCounter = 0
+
+function reconcileQueuedMessages(
+  prev: PiChatMessage[],
+  incoming: readonly string[],
+  prefix: string
+): PiChatMessage[] {
+  if (incoming.length === 0) return prev.length === 0 ? prev : []
+  if (incoming.length === prev.length) return prev
+  if (incoming.length < prev.length) {
+    return prev.slice(prev.length - incoming.length)
+  }
+  const now = Date.now()
+  const extra: PiChatMessage[] = incoming.slice(prev.length).map((text, idx) => ({
+    id: `${prefix}${++optimisticCounter}`,
+    role: 'user',
+    text,
+    timestamp: now + idx
+  }))
+  return [...prev, ...extra]
+}
 
 export const isDraftSession = (id: string | null | undefined): boolean =>
   Boolean(id?.startsWith(DRAFT_PREFIX))
@@ -61,6 +83,8 @@ export interface PiChatState {
   activeSession: PiSessionSummary | null
   lastMaterialized?: { from: string; to: string } | null
   messages: PiChatMessage[]
+  queuedSteering: PiChatMessage[]
+  queuedFollowUp: PiChatMessage[]
   streamingText: string | null
   streamingThinking: string | null
   liveTools: PiToolActivity[]
@@ -91,6 +115,8 @@ export interface PiChatState {
     onTarget?: (id: string) => void
   ) => Promise<boolean>
   abort: () => Promise<void>
+  removeQueuedFollowUp: (index: number) => Promise<string | null>
+  promoteQueuedFollowUp: (index: number) => Promise<boolean>
   respondExtensionDialog: (requestId: string, response: ExtensionDialogResponse) => Promise<boolean>
   respondChatBlockRequest: (requestId: string, response: ChatBlockResponse) => Promise<boolean>
   dismissExtensionNotification: (id: string) => void
@@ -164,6 +190,8 @@ export function usePiChat(
   const [streamingText, setStreamingText] = useState<string | null>(null)
   const [streamingThinking, setStreamingThinking] = useState<string | null>(null)
   const [liveTools, setLiveTools] = useState<PiToolActivity[]>([])
+  const [queuedSteering, setQueuedSteering] = useState<PiChatMessage[]>([])
+  const [queuedFollowUp, setQueuedFollowUp] = useState<PiChatMessage[]>([])
   const [pendingExtensionDialog, setPendingExtensionDialog] =
     useState<PendingExtensionDialog | null>(null)
   const [pendingChatBlockRequest, setPendingChatBlockRequest] =
@@ -183,6 +211,8 @@ export function usePiChat(
   const textBuffers = useRef(new Map<string, string>())
   const thinkingBuffers = useRef(new Map<string, string>())
   const toolsBySession = useRef(new Map<string, PiToolActivity[]>())
+  const queuedSteeringBySession = useRef(new Map<string, PiChatMessage[]>())
+  const queuedFollowUpBySession = useRef(new Map<string, PiChatMessage[]>())
   const activeTextRuns = useRef(new Set<string>())
   const streamStartSeqRef = useRef(new Map<string, number>())
   const streamStartCounterRef = useRef(0)
@@ -262,15 +292,33 @@ export function usePiChat(
     }
   }, [])
 
+  const setSessionQueues = useCallback(
+    (sid: string, steering: PiChatMessage[], followUp: PiChatMessage[]): void => {
+      if (steering.length > 0) queuedSteeringBySession.current.set(sid, steering)
+      else queuedSteeringBySession.current.delete(sid)
+      if (followUp.length > 0) queuedFollowUpBySession.current.set(sid, followUp)
+      else queuedFollowUpBySession.current.delete(sid)
+      if (activeRef.current === sid) {
+        setQueuedSteering(steering)
+        setQueuedFollowUp(followUp)
+      }
+    },
+    []
+  )
+
   const clearStreamBuffers = useCallback((sid: string): void => {
     activeTextRuns.current.delete(sid)
     textBuffers.current.delete(sid)
     thinkingBuffers.current.delete(sid)
     toolsBySession.current.delete(sid)
+    queuedSteeringBySession.current.delete(sid)
+    queuedFollowUpBySession.current.delete(sid)
     if (activeRef.current === sid) {
       setStreamingText((current) => (current === null ? current : null))
       setStreamingThinking((current) => (current === null ? current : null))
       setLiveTools((current) => (current.length === 0 ? current : []))
+      setQueuedSteering((current) => (current.length === 0 ? current : []))
+      setQueuedFollowUp((current) => (current.length === 0 ? current : []))
     }
   }, [])
 
@@ -341,11 +389,28 @@ export function usePiChat(
       ])
       setModels(modelList)
       setExtensionCommands(cmds)
-      if (live) setLiveState(live)
+      if (live) {
+        setLiveState(live)
+        if (targetId && live.sessionId === targetId) {
+          if (live.queuedSteering !== undefined || live.queuedFollowUp !== undefined) {
+            const nextSteering = reconcileQueuedMessages(
+              queuedSteeringBySession.current.get(targetId) ?? [],
+              live.queuedSteering ?? [],
+              QUEUED_STEER_PREFIX
+            )
+            const nextFollowUp = reconcileQueuedMessages(
+              queuedFollowUpBySession.current.get(targetId) ?? [],
+              live.queuedFollowUp ?? [],
+              QUEUED_FOLLOWUP_PREFIX
+            )
+            setSessionQueues(targetId, nextSteering, nextFollowUp)
+          }
+        }
+      }
       setVoiceProviders(voiceList)
       setDictationProviders(dictationList)
     },
-    []
+    [setSessionQueues]
   )
 
   const refreshCatalog = useCallback(async (): Promise<void> => {
@@ -384,6 +449,8 @@ export function usePiChat(
       setStreamingText(null)
       setStreamingThinking(null)
       setLiveTools([])
+      setQueuedSteering([])
+      setQueuedFollowUp([])
       setPendingExtensionDialog(null)
       setPendingChatBlockRequest(null)
       setExtensionNotifications([])
@@ -394,6 +461,8 @@ export function usePiChat(
     setStreamingText(textBuffers.current.get(id) ?? null)
     setStreamingThinking(thinkingBuffers.current.get(id) ?? null)
     setLiveTools(toolsBySession.current.get(id) ?? [])
+    setQueuedSteering(queuedSteeringBySession.current.get(id) ?? [])
+    setQueuedFollowUp(queuedFollowUpBySession.current.get(id) ?? [])
     setPendingExtensionDialog(pendingDialogsBySession.current.get(id) ?? null)
     setPendingChatBlockRequest(pendingChatBlocksBySession.current.get(id) ?? null)
     setExtensionNotifications(notificationsBySession.current.get(id) ?? [])
@@ -640,6 +709,21 @@ export function usePiChat(
           break
         }
 
+        case 'queue_update': {
+          const nextSteering = reconcileQueuedMessages(
+            queuedSteeringBySession.current.get(sid) ?? [],
+            event.steering,
+            QUEUED_STEER_PREFIX
+          )
+          const nextFollowUp = reconcileQueuedMessages(
+            queuedFollowUpBySession.current.get(sid) ?? [],
+            event.followUp,
+            QUEUED_FOLLOWUP_PREFIX
+          )
+          setSessionQueues(sid, nextSteering, nextFollowUp)
+          break
+        }
+
         case 'extension_dialog': {
           if (event.pending) {
             pendingDialogsBySession.current.set(sid, event.pending)
@@ -818,7 +902,7 @@ export function usePiChat(
       }
       notificationTimers.current.clear()
     }
-  }, [clearSessionStreamState, loadMessages, makeDraft, setCurrentDraft, syncVisibleStream])
+  }, [clearSessionStreamState, loadMessages, makeDraft, setCurrentDraft, setSessionQueues, syncVisibleStream])
 
   const startNew = useCallback((): void => {
     setError(null)
@@ -872,6 +956,18 @@ export function usePiChat(
           .then((live) => {
             if (live && !live.isStreaming && (streamStartSeqRef.current.get(id) ?? 0) <= openSeq) {
               clearSessionStreamState(id)
+            } else if (live && (live.queuedSteering !== undefined || live.queuedFollowUp !== undefined)) {
+              const nextSteering = reconcileQueuedMessages(
+                queuedSteeringBySession.current.get(id) ?? [],
+                live.queuedSteering ?? [],
+                QUEUED_STEER_PREFIX
+              )
+              const nextFollowUp = reconcileQueuedMessages(
+                queuedFollowUpBySession.current.get(id) ?? [],
+                live.queuedFollowUp ?? [],
+                QUEUED_FOLLOWUP_PREFIX
+              )
+              setSessionQueues(id, nextSteering, nextFollowUp)
             }
             if (live && activeRef.current === id) {
               setLiveState(live)
@@ -888,7 +984,8 @@ export function usePiChat(
       refreshSessions,
       loadMessages,
       loadPendingExtensionDialog,
-      clearSessionStreamState
+      clearSessionStreamState,
+      setSessionQueues
     ]
   )
 
@@ -1014,7 +1111,13 @@ export function usePiChat(
       if (sendingRef.current) return false
       const currentId = activeRef.current
       if (!currentId) return false
-      const optimisticId = `${OPTIMISTIC_PREFIX}${++optimisticCounter}`
+      const optimisticPrefix =
+        streamingBehavior === 'steer'
+          ? QUEUED_STEER_PREFIX
+          : streamingBehavior === 'followUp'
+            ? QUEUED_FOLLOWUP_PREFIX
+            : OPTIMISTIC_PREFIX
+      const optimisticId = `${optimisticPrefix}${++optimisticCounter}`
       let targetId = currentId
       sendingRef.current = true
       setError(null)
@@ -1039,11 +1142,21 @@ export function usePiChat(
           timestamp: Date.now()
         }
 
-        setMessagesBySession((current) => {
-          const next = new Map(current)
-          next.set(targetId, [...(current.get(targetId) ?? []), optimisticMessage])
-          return next
-        })
+        if (streamingBehavior === 'steer') {
+          const prevSteering = queuedSteeringBySession.current.get(targetId) ?? []
+          const prevFollowUp = queuedFollowUpBySession.current.get(targetId) ?? []
+          setSessionQueues(targetId, [...prevSteering, optimisticMessage], prevFollowUp)
+        } else if (streamingBehavior === 'followUp') {
+          const prevSteering = queuedSteeringBySession.current.get(targetId) ?? []
+          const prevFollowUp = queuedFollowUpBySession.current.get(targetId) ?? []
+          setSessionQueues(targetId, prevSteering, [...prevFollowUp, optimisticMessage])
+        } else {
+          setMessagesBySession((current) => {
+            const next = new Map(current)
+            next.set(targetId, [...(current.get(targetId) ?? []), optimisticMessage])
+            return next
+          })
+        }
 
         await window.piframe.pi.sendMessage(
           targetId,
@@ -1054,18 +1167,109 @@ export function usePiChat(
         )
         return true
       } catch (err) {
-        setMessagesBySession(current => {
-          const list = current.get(targetId)
-          if (!list) return current
-          return new Map(current).set(targetId, list.filter(message => message.id !== optimisticId))
-        })
+        if (streamingBehavior === 'steer') {
+          const prevSteering = queuedSteeringBySession.current.get(targetId) ?? []
+          const prevFollowUp = queuedFollowUpBySession.current.get(targetId) ?? []
+          setSessionQueues(
+            targetId,
+            prevSteering.filter((message) => message.id !== optimisticId),
+            prevFollowUp
+          )
+        } else if (streamingBehavior === 'followUp') {
+          const prevSteering = queuedSteeringBySession.current.get(targetId) ?? []
+          const prevFollowUp = queuedFollowUpBySession.current.get(targetId) ?? []
+          setSessionQueues(
+            targetId,
+            prevSteering,
+            prevFollowUp.filter((message) => message.id !== optimisticId)
+          )
+        } else {
+          setMessagesBySession(current => {
+            const list = current.get(targetId)
+            if (!list) return current
+            return new Map(current).set(targetId, list.filter(message => message.id !== optimisticId))
+          })
+        }
         setError((err as Error).message)
         return false
       } finally {
         sendingRef.current = false
       }
     },
-    [ensureMaterialized]
+    [ensureMaterialized, setSessionQueues]
+  )
+
+  const removeQueuedFollowUp = useCallback(
+    async (index: number): Promise<string | null> => {
+      const id = activeRef.current
+      if (!id || isDraftSession(id)) return null
+      const updater = window.piframe.pi.updateQueuedFollowUp
+      if (typeof updater !== 'function') return null
+      const localItem = (queuedFollowUpBySession.current.get(id) ?? [])[index]
+      try {
+        const result = await updater(id, index, 'remove')
+        const prevSteering = queuedSteeringBySession.current.get(id) ?? []
+        const prevFollowUp = queuedFollowUpBySession.current.get(id) ?? []
+        const prunedFollowUp =
+          result.removedText !== null && index >= 0 && index < prevFollowUp.length
+            ? prevFollowUp.filter((_, i) => i !== index)
+            : prevFollowUp
+        setSessionQueues(
+          id,
+          reconcileQueuedMessages(prevSteering, result.steering, QUEUED_STEER_PREFIX),
+          reconcileQueuedMessages(prunedFollowUp, result.followUp, QUEUED_FOLLOWUP_PREFIX)
+        )
+        if (result.removedText === null) return null
+        return localItem?.text ?? result.removedText
+      } catch (err) {
+        setError((err as Error).message)
+        return null
+      }
+    },
+    [setSessionQueues]
+  )
+
+  const promoteQueuedFollowUp = useCallback(
+    async (index: number): Promise<boolean> => {
+      const id = activeRef.current
+      if (!id || isDraftSession(id)) return false
+      const updater = window.piframe.pi.updateQueuedFollowUp
+      if (typeof updater !== 'function') return false
+      const localItem = (queuedFollowUpBySession.current.get(id) ?? [])[index]
+      try {
+        const result = await updater(id, index, 'steer')
+        const prevSteering = queuedSteeringBySession.current.get(id) ?? []
+        const prevFollowUp = queuedFollowUpBySession.current.get(id) ?? []
+        const nextLocalFollowUp =
+          result.removedText !== null && index >= 0 && index < prevFollowUp.length
+            ? prevFollowUp.filter((_, i) => i !== index)
+            : prevFollowUp
+        const nextLocalSteering =
+          result.removedText !== null
+            ? [
+                ...prevSteering,
+                localItem
+                  ? { ...localItem, id: `${QUEUED_STEER_PREFIX}${++optimisticCounter}` }
+                  : {
+                      id: `${QUEUED_STEER_PREFIX}${++optimisticCounter}`,
+                      role: 'user' as const,
+                      text: result.removedText,
+                      timestamp: Date.now()
+                    }
+              ]
+            : prevSteering
+        setSessionQueues(
+          id,
+          reconcileQueuedMessages(nextLocalSteering, result.steering, QUEUED_STEER_PREFIX),
+          reconcileQueuedMessages(nextLocalFollowUp, result.followUp, QUEUED_FOLLOWUP_PREFIX)
+        )
+        return result.removedText !== null
+      } catch (err) {
+        setError((err as Error).message)
+        return false
+      }
+    },
+    [setSessionQueues]
   )
 
   const abort = useCallback(async (): Promise<void> => {
@@ -1193,6 +1397,8 @@ export function usePiChat(
     activeSession,
     lastMaterialized,
     messages,
+    queuedSteering,
+    queuedFollowUp,
     streamingText,
     streamingThinking,
     liveTools,
@@ -1217,6 +1423,8 @@ export function usePiChat(
     deleteSession,
     send,
     abort,
+    removeQueuedFollowUp,
+    promoteQueuedFollowUp,
     respondExtensionDialog,
     respondChatBlockRequest,
     dismissExtensionNotification,
