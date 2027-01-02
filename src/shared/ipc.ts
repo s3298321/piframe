@@ -60,6 +60,7 @@ import type {
   PiPackageScope,
   PiProviderInfo,
   PiQueueMode,
+  PiQueueMutationResult,
   PiSessionSearchMatch,
   PiSessionSummary,
   PiSkillDescriptor,
@@ -209,6 +210,7 @@ export const IPC_CHANNELS = {
     sendMessage: 'pi:sendMessage',
     abort: 'pi:abort',
     clearQueue: 'pi:clearQueue',
+    updateQueuedFollowUp: 'pi:updateQueuedFollowUp',
     getPendingExtensionDialog: 'pi:getPendingExtensionDialog',
     respondExtensionDialog: 'pi:respondExtensionDialog',
     getPendingChatBlockRequest: 'pi:getPendingChatBlockRequest',
@@ -461,6 +463,11 @@ export interface PiframeApi {
     ) => Promise<void>
     abort: (sessionId: string) => Promise<void>
     clearQueue: (sessionId: string) => Promise<{ steering: string[]; followUp: string[] }>
+    updateQueuedFollowUp: (
+      sessionId: string,
+      index: number,
+      action: 'remove' | 'steer'
+    ) => Promise<PiQueueMutationResult>
     getPendingExtensionDialog: (sessionId: string) => Promise<PendingExtensionDialog | null>
     respondExtensionDialog: (
       sessionId: string,

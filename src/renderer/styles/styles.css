@@ -778,7 +778,7 @@ button.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
 .sidechat-sessions-header:focus-within {
   border-color: var(--accent);
 }
-:root[data-reduced-transparency='true'] :is(.sidebar-header, .writing-sidebar-search input[type=search], .sidechat-header, .sidechat-sessions-header, .sidechat-note, .chat-bubble, .sidechat-box, .left-ribbon-btn.active) {
+:root[data-reduced-transparency='true'] :is(.sidebar-header, .writing-sidebar-search input[type=search], .sidechat-header, .sidechat-sessions-header, .sidechat-note, .chat-bubble, .sidechat-queue-pill, .sidechat-box, .left-ribbon-btn.active) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -792,6 +792,7 @@ button.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
   .sidechat-sessions-header,
   .sidechat-note,
   .chat-bubble,
+  .sidechat-queue-pill,
   .sidechat-box,
   .left-ribbon .left-ribbon-btn.active {
     backdrop-filter: none;
@@ -1153,6 +1154,10 @@ button.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
 
 .chat-turn { margin: 0 0 1.1rem; font-size: calc(0.9rem * var(--reading-scale, 1)); line-height: 1.55; }
 .chat-turn.user { display: flex; flex-direction: column; align-items: flex-end; }
+.chat-turn.user.queued {
+  opacity: 0.52;
+  transition: opacity 160ms ease;
+}
 .chat-bubble {
   max-width: 88%; min-width: 0;
   padding: 0.5rem 0.8rem;
@@ -1219,6 +1224,131 @@ button.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
   width: 100%;
   max-width: var(--chat-content-max-width, 690px);
   margin-inline: auto;
+}
+.sidechat-queue-pill {
+  margin-bottom: 0.45rem;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: inset 0 1px 0 var(--pill-highlight), var(--pill-shadow);
+  backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.08));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.08));
+  border-radius: 14px;
+  overflow: hidden;
+}
+.sidechat-queue-head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.52rem 0.8rem;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.76rem;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.sidechat-queue-head:hover {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+.sidechat-queue-head:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent-ring);
+}
+.sidechat-queue-title {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.sidechat-queue-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--fg);
+  font-size: 0.68rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.sidechat-queue-hint {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.73rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidechat-queue-chevron {
+  flex-shrink: 0;
+  color: var(--muted);
+  transform: rotate(-90deg);
+  transition: transform 150ms ease;
+}
+.sidechat-queue-chevron.expanded {
+  transform: rotate(0deg);
+}
+.sidechat-queue-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0.45rem 0.42rem;
+  gap: 0.15rem;
+}
+.sidechat-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.28rem 0.35rem;
+  border-radius: var(--pf-radius-md, 8px);
+}
+.sidechat-queue-item:hover {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+.sidechat-queue-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidechat-queue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex-shrink: 0;
+}
+.sidechat-queue-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--pf-radius-sm, 6px);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sidechat-queue-btn:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+.sidechat-queue-btn.danger:hover {
+  color: var(--err);
+  background: var(--err-bg);
+}
+.sidechat-queue-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 .sidechat-box {
   background: var(--pill-bg);

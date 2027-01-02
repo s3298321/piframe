@@ -684,9 +684,17 @@ export interface PiLiveState {
   followUpMode: PiQueueMode
   autoCompactionEnabled: boolean
   pendingMessageCount: number
+  queuedSteering?: string[]
+  queuedFollowUp?: string[]
   stats?: PiSessionStats
   subscriptionLimits?: ProviderSubscriptionLimits | null
   canRefreshSubscriptionLimits?: boolean
+}
+
+export interface PiQueueMutationResult {
+  removedText: string | null
+  steering: string[]
+  followUp: string[]
 }
 
 export type ExtensionDialogKind = 'select' | 'confirm' | 'input' | 'editor'

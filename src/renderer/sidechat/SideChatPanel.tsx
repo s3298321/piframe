@@ -16,6 +16,7 @@ import type {
   PiModelInfo,
   PiQueueMode,
   PiSessionSummary,
+  PiStreamingBehavior,
   PiThinkingLevel,
   PiToolActivity,
   ProviderSubscriptionLimits,
@@ -268,6 +269,158 @@ function AttachIcon(): JSX.Element {
         strokeLinejoin="round"
       />
     </svg>
+  )
+}
+
+function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return true
+  return /mac/i.test(navigator.platform || navigator.userAgent || '')
+}
+
+function QueueSteerIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path
+        d="M3 8h10M9 4l4 4-4 4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function QueueEditIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path
+        d="M11.5 2.5a1.5 1.5 0 0 1 2.12 2.12L6.2 12.04l-3 .78.78-3 7.52-7.32Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function QueueDeleteIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path
+        d="M3.2 4.5h9.6M6 4.5V3.1c0-.33.27-.6.6-.6h2.8c.33 0 .6.27.6.6v1.4m-5.2 0 .5 8.1c.02.5.43.9.93.9h3.54c.5 0 .91-.4.93-.9l.5-8.1M6.8 7.2v4M9.2 7.2v4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function QueueChevronIcon({ expanded }: { expanded: boolean }): JSX.Element {
+  return (
+    <svg
+      className={`sidechat-queue-chevron${expanded ? ' expanded' : ''}`}
+      viewBox="0 0 12 12"
+      width="12"
+      height="12"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M2.5 4.25 6 7.75l3.5-3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function QueuedFollowUpPill({
+  items,
+  onSteer,
+  onEdit,
+  onDelete
+}: {
+  items: PiChatMessage[]
+  onSteer: (index: number) => void
+  onEdit: (index: number) => void
+  onDelete: (index: number) => void
+}): JSX.Element | null {
+  const [expanded, setExpanded] = useState(true)
+  if (items.length === 0) return null
+
+  return (
+    <div className="sidechat-queue-pill" role="region" aria-label="Queued follow-up messages">
+      <button
+        type="button"
+        className="sidechat-queue-head"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        <span className="sidechat-queue-title">Queued Messages</span>
+        <span className="sidechat-queue-count">{items.length}</span>
+        <span className="sidechat-queue-hint">Sends after agent finishes working</span>
+        <QueueChevronIcon expanded={expanded} />
+      </button>
+      {expanded && (
+        <div className="sidechat-queue-list">
+          {items.map((item, index) => {
+            const label =
+              item.text.trim() ||
+              (item.attachments && item.attachments.length > 0
+                ? `[${item.attachments.length} attachment${item.attachments.length === 1 ? '' : 's'}]`
+                : item.quote
+                  ? item.quote.text
+                  : '(Empty message)')
+            return (
+              <div key={item.id} className="sidechat-queue-item">
+                <span className="sidechat-queue-text" title={label}>
+                  {label}
+                </span>
+                <div className="sidechat-queue-actions">
+                  <button
+                    type="button"
+                    className="sidechat-queue-btn"
+                    title="Send as steering message"
+                    aria-label="Send as steering message"
+                    onClick={() => onSteer(index)}
+                  >
+                    <QueueSteerIcon />
+                  </button>
+                  <button
+                    type="button"
+                    className="sidechat-queue-btn"
+                    title="Edit queued message"
+                    aria-label="Edit queued message"
+                    onClick={() => onEdit(index)}
+                  >
+                    <QueueEditIcon />
+                  </button>
+                  <button
+                    type="button"
+                    className="sidechat-queue-btn danger"
+                    title="Remove queued message"
+                    aria-label="Remove queued message"
+                    onClick={() => onDelete(index)}
+                  >
+                    <QueueDeleteIcon />
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -1785,6 +1938,7 @@ export default function SideChatPanel({
       chat.streamingThinking,
       visibleLiveTools.length,
       runningLiveTools.length,
+      chat.queuedSteering.length,
       answering,
       chat.pendingChatBlockRequest?.requestId,
       chat.pendingExtensionDialog?.requestId,
@@ -2133,7 +2287,7 @@ export default function SideChatPanel({
     [piReady, stageFiles]
   )
 
-  const submit = useCallback(async (): Promise<void> => {
+  const submit = useCallback(async (mode?: PiStreamingBehavior): Promise<void> => {
     if (dictation.locked()) return
     const text = draft.trim()
     const attachedMedia = pendingAttachments
@@ -2149,9 +2303,11 @@ export default function SideChatPanel({
       return
     }
     const attachedQuote = quote ?? undefined
-    const streamingBehavior = answering ? 'steer' : undefined
+    const streamingBehavior = answering ? (mode ?? 'steer') : undefined
     submittingRef.current = true
-    jumpToLatest()
+    if (streamingBehavior !== 'followUp') {
+      jumpToLatest()
+    }
     setDraft('')
     setMediaNotice(null)
     if (attachedMedia.length > 0) {
@@ -2193,6 +2349,37 @@ export default function SideChatPanel({
     chat,
     onQuoteClear
   ])
+
+  const activeIdRef = useRef<string | null>(chat.activeId)
+  activeIdRef.current = chat.activeId
+
+  const handleEditQueuedFollowUp = useCallback(
+    async (index: number): Promise<void> => {
+      const targetSessionId = chat.activeId
+      if (!targetSessionId) return
+      const removed = await chat.removeQueuedFollowUp(index)
+      if (!removed) return
+      if (removed.text.length > 0) {
+        setDraft(
+          (current) => (current.trim().length > 0 ? `${current}\n${removed.text}` : removed.text),
+          targetSessionId
+        )
+      }
+      if (removed.attachments && removed.attachments.length > 0) {
+        setAttachmentsBySession((current) => ({
+          ...current,
+          [targetSessionId]: [...removed.attachments!, ...(current[targetSessionId] ?? [])]
+        }))
+      }
+      if (activeIdRef.current === targetSessionId) {
+        if (removed.quote && !quote) {
+          onAskAbout(removed.quote)
+        }
+        field.current?.focus()
+      }
+    },
+    [chat, setDraft, quote, onAskAbout]
+  )
 
   const modelsByProvider = useMemo(() => {
     const map = new Map<string, PiModelInfo[]>()
@@ -2814,6 +3001,27 @@ export default function SideChatPanel({
               )
             })()}
 
+            {chat.queuedSteering.map((queued) => (
+              <div
+                key={queued.id}
+                className="chat-turn user queued"
+                data-queued="steering"
+                aria-label="Queued steering message"
+              >
+                <div className="chat-bubble">
+                  {queued.quote && <QuoteCard quote={queued.quote} />}
+                  {queued.attachments && queued.attachments.length > 0 && (
+                    <MessageAttachments
+                      attachments={queued.attachments}
+                      onOpenImage={setLightboxImage}
+                      onOpenProjectFile={onOpenProjectFile}
+                    />
+                  )}
+                  {queued.text && <div className="chat-body">{queued.text}</div>}
+                </div>
+              </div>
+            ))}
+
             {chat.extensionNotifications.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', margin: '0.4rem 0' }}>
                 {chat.extensionNotifications.map((note) => (
@@ -2997,6 +3205,18 @@ export default function SideChatPanel({
             )}
           </div>
         )}
+        <QueuedFollowUpPill
+          items={chat.queuedFollowUp}
+          onSteer={(index) => {
+            void chat.promoteQueuedFollowUp(index)
+          }}
+          onEdit={(index) => {
+            void handleEditQueuedFollowUp(index)
+          }}
+          onDelete={(index) => {
+            void chat.removeQueuedFollowUp(index)
+          }}
+        />
         <div
           className={`sidechat-box${!piReady ? ' disabled' : ''}`}
           data-dictation={dictation.phase}
@@ -3042,7 +3262,9 @@ export default function SideChatPanel({
                         ? 'Ask about the attached file…'
                         : 'Ask about the attached files…'
                     : answering
-                      ? 'Send a steering message…'
+                      ? isMacPlatform()
+                        ? 'Enter to steer, Opt + Enter to follow-up…'
+                        : 'Enter to steer, Alt + Enter to follow-up…'
                       : 'Ask anything, / for commands…'
               }
               onChange={(event) => {
@@ -3080,7 +3302,7 @@ export default function SideChatPanel({
                 }
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault()
-                  void submit()
+                  void submit(event.altKey ? 'followUp' : undefined)
                 }
               }}
             />

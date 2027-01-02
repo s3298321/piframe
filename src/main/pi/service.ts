@@ -10,6 +10,7 @@ import type { ThinkingLevel } from '@earendil-works/pi-agent-core'
 import {
   type AssistantMessage,
   getSupportedThinkingLevels,
+  type ImageContent,
   type Usage,
   type UserMessage
 } from '@earendil-works/pi-ai'
@@ -51,6 +52,7 @@ import type {
   PiPackageProgressEvent,
   PiPackageScope,
   PiQueueMode,
+  PiQueueMutationResult,
   PiSessionSearchMatch,
   PiSessionStats,
   PiSessionStatus,
@@ -257,6 +259,9 @@ interface ManagedSession {
   hasAutoTitled: boolean
   userRenamed: boolean
   titleAbortController: AbortController | null
+  suppressQueueUpdates: boolean
+  queueMutationChain: Promise<void>
+  queuedImages: Map<string, Array<{ images: ImageContent[]; storageNames: string[] }>>
 }
 
 const ALL_THINKING_LEVELS: PiThinkingLevel[] = [
@@ -1669,7 +1674,34 @@ export class PiSdkService {
               for (const item of imageAttachments) this.media.discard(item.storageName)
             } else {
               this.media.accept(sessionId, imageAttachments, images)
+              if (
+                disposition === 'queued' &&
+                (streamingBehavior === 'steer' || streamingBehavior === 'followUp')
+              ) {
+                const actualText =
+                  streamingBehavior === 'steer'
+                    ? managed.session.getSteeringMessages().at(-1) ?? composed
+                    : managed.session.getFollowUpMessages().at(-1) ?? composed
+                const key = `${streamingBehavior}:${actualText}`
+                const bucket = managed.queuedImages.get(key) ?? []
+                bucket.push({
+                  images,
+                  storageNames: imageAttachments.map((item) => item.storageName)
+                })
+                managed.queuedImages.set(key, bucket)
+              }
             }
+          }
+          if (
+            (streamingBehavior === 'steer' || streamingBehavior === 'followUp') &&
+            disposition !== 'queued'
+          ) {
+            this.emit({
+              sessionId,
+              type: 'queue_update',
+              steering: [...managed.session.getSteeringMessages()],
+              followUp: [...managed.session.getFollowUpMessages()]
+            })
           }
           resolve()
         }
@@ -1702,6 +1734,10 @@ export class PiSdkService {
     if (!managed) return
     this.cancelPendingPrompts(managed)
     await managed.session.abort()
+    if (managed.session.pendingMessageCount > 0) {
+      managed.session.clearQueue()
+    }
+    managed.queuedImages.clear()
     this.media.releaseSession(sessionId)
     this.maybeRecycleStaleSession(managed)
   }
@@ -1714,10 +1750,156 @@ export class PiSdkService {
     const managed = this.sessions.get(sessionId)
     if (!managed) return { steering: [], followUp: [] }
     const cleared = managed.session.clearQueue()
+    managed.queuedImages.clear()
     this.media.releaseSession(sessionId)
     this.emit({ sessionId, type: 'queue_update', steering: [], followUp: [] })
     this.maybeRecycleStaleSession(managed)
     return cleared
+  }
+
+  async updateQueuedFollowUp(
+    sessionId: string,
+    index: number,
+    action: 'remove' | 'steer',
+    windowId?: number
+  ): Promise<PiQueueMutationResult> {
+    this.assertSessionAccessible(sessionId, windowId)
+    const managed = this.sessions.get(sessionId)
+    if (!managed) return { removedText: null, steering: [], followUp: [] }
+
+    let result: PiQueueMutationResult = { removedText: null, steering: [], followUp: [] }
+    const next = managed.queueMutationChain.then(async () => {
+      result = await this.runUpdateQueuedFollowUp(managed, sessionId, index, action)
+    })
+    managed.queueMutationChain = next.catch(() => undefined)
+    await next
+    return result
+  }
+
+  private async runUpdateQueuedFollowUp(
+    managed: ManagedSession,
+    sessionId: string,
+    index: number,
+    action: 'remove' | 'steer'
+  ): Promise<PiQueueMutationResult> {
+    const currentFollowUp = [...managed.session.getFollowUpMessages()]
+    const currentSteering = [...managed.session.getSteeringMessages()]
+    if (!Number.isInteger(index) || index < 0 || index >= currentFollowUp.length) {
+      return {
+        removedText: null,
+        steering: currentSteering,
+        followUp: currentFollowUp
+      }
+    }
+
+    type QueuedImageEntry = { images: ImageContent[]; storageNames: string[] }
+    const takeQueuedEntry = (kind: 'steer' | 'followUp', text: string): QueuedImageEntry | undefined => {
+      const key = `${kind}:${text}`
+      const bucket = managed.queuedImages.get(key)
+      if (!bucket || bucket.length === 0) return undefined
+      const entry = bucket.shift()
+      if (bucket.length === 0) managed.queuedImages.delete(key)
+      return entry
+    }
+
+    const putQueuedEntry = (
+      kind: 'steer' | 'followUp',
+      text: string,
+      entry: QueuedImageEntry | undefined
+    ): void => {
+      if (!entry || entry.images.length === 0) return
+      const key = `${kind}:${text}`
+      const bucket = managed.queuedImages.get(key) ?? []
+      bucket.push(entry)
+      managed.queuedImages.set(key, bucket)
+    }
+
+    const requeueItem = async (
+      kind: 'steer' | 'followUp',
+      text: string,
+      entry: QueuedImageEntry | undefined
+    ): Promise<void> => {
+      putQueuedEntry(kind, text, entry)
+      if (managed.session.isStreaming) {
+        await managed.session.prompt(text, {
+          ...(entry?.images ? { images: entry.images } : {}),
+          streamingBehavior: kind,
+          expandPromptTemplates: false
+        })
+      } else if (kind === 'steer') {
+        await managed.session.steer(text, entry?.images)
+      } else {
+        await managed.session.followUp(text, entry?.images)
+      }
+    }
+
+    let removedText: string | null = null
+    let promotedIdleTarget: { text: string; entry?: QueuedImageEntry } | null = null
+    managed.suppressQueueUpdates = true
+    try {
+      const cleared = managed.session.clearQueue()
+      const steeringWithMeta = cleared.steering.map((text) => ({
+        text,
+        entry: takeQueuedEntry('steer', text)
+      }))
+      const followUpWithMeta = cleared.followUp.map((text) => ({
+        text,
+        entry: takeQueuedEntry('followUp', text)
+      }))
+
+      if (index >= followUpWithMeta.length) {
+        for (const item of steeringWithMeta) {
+          await requeueItem('steer', item.text, item.entry)
+        }
+        for (const item of followUpWithMeta) {
+          await requeueItem('followUp', item.text, item.entry)
+        }
+      } else {
+        const [target] = followUpWithMeta.splice(index, 1)
+        removedText = target!.text
+
+        for (const item of steeringWithMeta) {
+          await requeueItem('steer', item.text, item.entry)
+        }
+        if (action === 'steer') {
+          if (managed.session.isStreaming) {
+            await requeueItem('steer', target!.text, target!.entry)
+          } else {
+            promotedIdleTarget = { text: target!.text, entry: target!.entry }
+          }
+        } else if (target!.entry) {
+          for (const storageName of target!.entry.storageNames) {
+            this.media.discard(storageName)
+          }
+        }
+        for (const item of followUpWithMeta) {
+          await requeueItem('followUp', item.text, item.entry)
+        }
+      }
+    } finally {
+      managed.suppressQueueUpdates = false
+      const steering = [...managed.session.getSteeringMessages()]
+      const followUp = [...managed.session.getFollowUpMessages()]
+      this.emit({ sessionId, type: 'queue_update', steering, followUp })
+    }
+
+    if (promotedIdleTarget) {
+      const { text, entry } = promotedIdleTarget as { text: string; entry?: QueuedImageEntry }
+      void managed.session
+        .prompt(text, {
+          ...(entry?.images ? { images: entry.images } : {}),
+          expandPromptTemplates: false
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err)
+          this.emit({ sessionId, type: 'error', message })
+        })
+    }
+
+    const steering = [...managed.session.getSteeringMessages()]
+    const followUp = [...managed.session.getFollowUpMessages()]
+    this.maybeRecycleStaleSession(managed)
+    return { removedText, steering, followUp }
   }
 
   getPendingExtensionDialog(sessionId: string): PendingExtensionDialog | null {
@@ -1836,6 +2018,8 @@ export class PiSdkService {
       followUpMode: settings.getFollowUpMode(),
       autoCompactionEnabled: settings.getCompactionEnabled(),
       pendingMessageCount: 0,
+      queuedSteering: [],
+      queuedFollowUp: [],
       subscriptionLimits: providerId ? this.subscriptionLimits.get(providerId) : null,
       canRefreshSubscriptionLimits: providerId
         ? this.subscriptionLimits.canRefresh(providerId, rt.isUsingOAuth(providerId))
@@ -2795,7 +2979,10 @@ export class PiSdkService {
       pendingAutoTitle: null,
       hasAutoTitled: hasPriorMessages,
       userRenamed: explicitTitle,
-      titleAbortController: null
+      titleAbortController: null,
+      suppressQueueUpdates: false,
+      queueMutationChain: Promise.resolve(),
+      queuedImages: new Map()
     }
 
     const uiContext = this.createSessionUiContext(managed)
@@ -3070,6 +3257,11 @@ export class PiSdkService {
       case 'agent_end': {
         managed.busy = false
         if (!this.resolveSessionFile(sessionId)) return
+        if (managed.session.pendingMessageCount > 0) {
+          managed.session.clearQueue()
+          managed.queuedImages.clear()
+          this.media.releaseSession(sessionId)
+        }
         this.cancelPendingPrompts(managed)
         this.emit({ sessionId, type: 'agent_end' })
         const unread = !this.isSessionViewed(sessionId) ? 'unread' : 'idle'
@@ -3250,6 +3442,25 @@ export class PiSdkService {
       }
 
       case 'queue_update': {
+        if (managed.suppressQueueUpdates) break
+        // Prune tracked queued images for drained items so stale images never leak onto later messages.
+        const activeCounts = new Map<string, number>()
+        for (const text of event.steering) {
+          const k = `steer:${text}`
+          activeCounts.set(k, (activeCounts.get(k) ?? 0) + 1)
+        }
+        for (const text of event.followUp) {
+          const k = `followUp:${text}`
+          activeCounts.set(k, (activeCounts.get(k) ?? 0) + 1)
+        }
+        for (const [key, bucket] of managed.queuedImages.entries()) {
+          const keep = activeCounts.get(key) ?? 0
+          if (keep <= 0) {
+            managed.queuedImages.delete(key)
+          } else if (bucket.length > keep) {
+            bucket.splice(0, bucket.length - keep)
+          }
+        }
         this.emit({
           sessionId,
           type: 'queue_update',
@@ -3380,6 +3591,8 @@ export class PiSdkService {
       followUpMode: s.followUpMode,
       autoCompactionEnabled: s.autoCompactionEnabled,
       pendingMessageCount: s.pendingMessageCount,
+      queuedSteering: [...s.getSteeringMessages()],
+      queuedFollowUp: [...s.getFollowUpMessages()],
       stats,
       subscriptionLimits: m?.provider ? this.subscriptionLimits.get(m.provider) : null,
       canRefreshSubscriptionLimits: m?.provider

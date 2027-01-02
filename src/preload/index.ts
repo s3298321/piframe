@@ -303,6 +303,8 @@ const api: PiframeApi = {
       ),
     abort: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.abort, sessionId),
     clearQueue: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.clearQueue, sessionId),
+    updateQueuedFollowUp: (sessionId: string, index: number, action: 'remove' | 'steer') =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.updateQueuedFollowUp, sessionId, index, action),
     getPendingExtensionDialog: (sessionId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.getPendingExtensionDialog, sessionId),
     respondExtensionDialog: (
