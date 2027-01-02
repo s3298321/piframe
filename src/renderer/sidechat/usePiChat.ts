@@ -38,24 +38,64 @@ const QUEUED_FOLLOWUP_PREFIX = 'queued-followup:'
 let draftCounter = 0
 let optimisticCounter = 0
 
+function matchesQueuedText(msg: PiChatMessage, raw: string): boolean {
+  if (msg.text === raw) return true
+  const trimmed = msg.text.trim()
+  if (trimmed.length > 0 && raw.endsWith(trimmed)) return true
+  return false
+}
+
 function reconcileQueuedMessages(
   prev: PiChatMessage[],
   incoming: readonly string[],
-  prefix: string
+  prefix: string,
+  fallbackPool: readonly PiChatMessage[] = []
 ): PiChatMessage[] {
   if (incoming.length === 0) return prev.length === 0 ? prev : []
-  if (incoming.length === prev.length) return prev
-  if (incoming.length < prev.length) {
-    return prev.slice(prev.length - incoming.length)
-  }
+  const usedPrev = new Set<number>()
+  const usedFallback = new Set<number>()
   const now = Date.now()
-  const extra: PiChatMessage[] = incoming.slice(prev.length).map((text, idx) => ({
-    id: `${prefix}${++optimisticCounter}`,
-    role: 'user',
-    text,
-    timestamp: now + idx
-  }))
-  return [...prev, ...extra]
+  const result: PiChatMessage[] = []
+
+  for (let i = 0; i < incoming.length; i += 1) {
+    const raw = incoming[i]!
+    let matched: PiChatMessage | null = null
+
+    for (let j = 0; j < prev.length; j += 1) {
+      if (usedPrev.has(j)) continue
+      if (matchesQueuedText(prev[j]!, raw)) {
+        usedPrev.add(j)
+        matched = prev[j]!
+        break
+      }
+    }
+
+    if (!matched && fallbackPool.length > 0) {
+      for (let j = 0; j < fallbackPool.length; j += 1) {
+        if (usedFallback.has(j)) continue
+        if (matchesQueuedText(fallbackPool[j]!, raw)) {
+          usedFallback.add(j)
+          matched = {
+            ...fallbackPool[j]!,
+            id: `${prefix}${++optimisticCounter}`
+          }
+          break
+        }
+      }
+    }
+
+    if (matched) {
+      result.push(matched)
+    } else {
+      result.push({
+        id: `${prefix}${++optimisticCounter}`,
+        role: 'user',
+        text: raw,
+        timestamp: now + i
+      })
+    }
+  }
+  return result
 }
 
 export const isDraftSession = (id: string | null | undefined): boolean =>
@@ -115,7 +155,7 @@ export interface PiChatState {
     onTarget?: (id: string) => void
   ) => Promise<boolean>
   abort: () => Promise<void>
-  removeQueuedFollowUp: (index: number) => Promise<string | null>
+  removeQueuedFollowUp: (index: number) => Promise<PiChatMessage | null>
   promoteQueuedFollowUp: (index: number) => Promise<boolean>
   respondExtensionDialog: (requestId: string, response: ExtensionDialogResponse) => Promise<boolean>
   respondChatBlockRequest: (requestId: string, response: ChatBlockResponse) => Promise<boolean>
@@ -213,6 +253,7 @@ export function usePiChat(
   const toolsBySession = useRef(new Map<string, PiToolActivity[]>())
   const queuedSteeringBySession = useRef(new Map<string, PiChatMessage[]>())
   const queuedFollowUpBySession = useRef(new Map<string, PiChatMessage[]>())
+  const queueEpochBySession = useRef(new Map<string, number>())
   const activeTextRuns = useRef(new Set<string>())
   const streamStartSeqRef = useRef(new Map<string, number>())
   const streamStartCounterRef = useRef(0)
@@ -294,6 +335,7 @@ export function usePiChat(
 
   const setSessionQueues = useCallback(
     (sid: string, steering: PiChatMessage[], followUp: PiChatMessage[]): void => {
+      queueEpochBySession.current.set(sid, (queueEpochBySession.current.get(sid) ?? 0) + 1)
       if (steering.length > 0) queuedSteeringBySession.current.set(sid, steering)
       else queuedSteeringBySession.current.delete(sid)
       if (followUp.length > 0) queuedFollowUpBySession.current.set(sid, followUp)
@@ -311,6 +353,7 @@ export function usePiChat(
     textBuffers.current.delete(sid)
     thinkingBuffers.current.delete(sid)
     toolsBySession.current.delete(sid)
+    queueEpochBySession.current.set(sid, (queueEpochBySession.current.get(sid) ?? 0) + 1)
     queuedSteeringBySession.current.delete(sid)
     queuedFollowUpBySession.current.delete(sid)
     if (activeRef.current === sid) {
@@ -376,6 +419,7 @@ export function usePiChat(
       const env = envOverride ?? (await window.piframe.pi.getEnvironment())
       setPiEnvironment(env)
       const targetId = sessionId && !isDraftSession(sessionId) ? sessionId : undefined
+      const queueEpochBefore = targetId ? (queueEpochBySession.current.get(targetId) ?? 0) : 0
       const [modelList, cmds, live, voiceList, dictationList] = await Promise.all([
         window.piframe.pi.listModels(targetId).catch(() => [] as PiModelInfo[]),
         window.piframe.pi.listCommands(targetId).catch(() => [] as ExtensionCommandInfo[]),
@@ -391,20 +435,26 @@ export function usePiChat(
       setExtensionCommands(cmds)
       if (live) {
         setLiveState(live)
-        if (targetId && live.sessionId === targetId) {
-          if (live.queuedSteering !== undefined || live.queuedFollowUp !== undefined) {
-            const nextSteering = reconcileQueuedMessages(
-              queuedSteeringBySession.current.get(targetId) ?? [],
-              live.queuedSteering ?? [],
-              QUEUED_STEER_PREFIX
-            )
-            const nextFollowUp = reconcileQueuedMessages(
-              queuedFollowUpBySession.current.get(targetId) ?? [],
-              live.queuedFollowUp ?? [],
-              QUEUED_FOLLOWUP_PREFIX
-            )
-            setSessionQueues(targetId, nextSteering, nextFollowUp)
-          }
+        if (
+          targetId &&
+          live.sessionId === targetId &&
+          (queueEpochBySession.current.get(targetId) ?? 0) === queueEpochBefore &&
+          (live.queuedSteering !== undefined || live.queuedFollowUp !== undefined)
+        ) {
+          const prevSteering = queuedSteeringBySession.current.get(targetId) ?? []
+          const prevFollowUp = queuedFollowUpBySession.current.get(targetId) ?? []
+          const nextSteering = reconcileQueuedMessages(
+            prevSteering,
+            live.queuedSteering ?? [],
+            QUEUED_STEER_PREFIX,
+            prevFollowUp
+          )
+          const nextFollowUp = reconcileQueuedMessages(
+            prevFollowUp,
+            live.queuedFollowUp ?? [],
+            QUEUED_FOLLOWUP_PREFIX
+          )
+          setSessionQueues(targetId, nextSteering, nextFollowUp)
         }
       }
       setVoiceProviders(voiceList)
@@ -710,13 +760,16 @@ export function usePiChat(
         }
 
         case 'queue_update': {
+          const prevSteering = queuedSteeringBySession.current.get(sid) ?? []
+          const prevFollowUp = queuedFollowUpBySession.current.get(sid) ?? []
           const nextSteering = reconcileQueuedMessages(
-            queuedSteeringBySession.current.get(sid) ?? [],
+            prevSteering,
             event.steering,
-            QUEUED_STEER_PREFIX
+            QUEUED_STEER_PREFIX,
+            prevFollowUp
           )
           const nextFollowUp = reconcileQueuedMessages(
-            queuedFollowUpBySession.current.get(sid) ?? [],
+            prevFollowUp,
             event.followUp,
             QUEUED_FOLLOWUP_PREFIX
           )
@@ -951,19 +1004,28 @@ export function usePiChat(
       void loadPendingExtensionDialog(id)
       if (typeof window.piframe.pi.getLiveState === 'function') {
         const openSeq = streamStartCounterRef.current
+        const openQueueEpoch = queueEpochBySession.current.get(id) ?? 0
         void window.piframe.pi
           .getLiveState(id)
           .then((live) => {
             if (live && !live.isStreaming && (streamStartSeqRef.current.get(id) ?? 0) <= openSeq) {
               clearSessionStreamState(id)
-            } else if (live && (live.queuedSteering !== undefined || live.queuedFollowUp !== undefined)) {
+            }
+            if (
+              live &&
+              (queueEpochBySession.current.get(id) ?? 0) === openQueueEpoch &&
+              (live.queuedSteering !== undefined || live.queuedFollowUp !== undefined)
+            ) {
+              const prevSteering = queuedSteeringBySession.current.get(id) ?? []
+              const prevFollowUp = queuedFollowUpBySession.current.get(id) ?? []
               const nextSteering = reconcileQueuedMessages(
-                queuedSteeringBySession.current.get(id) ?? [],
+                prevSteering,
                 live.queuedSteering ?? [],
-                QUEUED_STEER_PREFIX
+                QUEUED_STEER_PREFIX,
+                prevFollowUp
               )
               const nextFollowUp = reconcileQueuedMessages(
-                queuedFollowUpBySession.current.get(id) ?? [],
+                prevFollowUp,
                 live.queuedFollowUp ?? [],
                 QUEUED_FOLLOWUP_PREFIX
               )
@@ -1200,27 +1262,30 @@ export function usePiChat(
   )
 
   const removeQueuedFollowUp = useCallback(
-    async (index: number): Promise<string | null> => {
+    async (index: number): Promise<PiChatMessage | null> => {
       const id = activeRef.current
       if (!id || isDraftSession(id)) return null
       const updater = window.piframe.pi.updateQueuedFollowUp
       if (typeof updater !== 'function') return null
-      const localItem = (queuedFollowUpBySession.current.get(id) ?? [])[index]
+      const localItem = (queuedFollowUpBySession.current.get(id) ?? [])[index] ?? null
       try {
         const result = await updater(id, index, 'remove')
         const prevSteering = queuedSteeringBySession.current.get(id) ?? []
         const prevFollowUp = queuedFollowUpBySession.current.get(id) ?? []
-        const prunedFollowUp =
-          result.removedText !== null && index >= 0 && index < prevFollowUp.length
-            ? prevFollowUp.filter((_, i) => i !== index)
-            : prevFollowUp
         setSessionQueues(
           id,
-          reconcileQueuedMessages(prevSteering, result.steering, QUEUED_STEER_PREFIX),
-          reconcileQueuedMessages(prunedFollowUp, result.followUp, QUEUED_FOLLOWUP_PREFIX)
+          reconcileQueuedMessages(prevSteering, result.steering, QUEUED_STEER_PREFIX, prevFollowUp),
+          reconcileQueuedMessages(prevFollowUp, result.followUp, QUEUED_FOLLOWUP_PREFIX)
         )
         if (result.removedText === null) return null
-        return localItem?.text ?? result.removedText
+        return (
+          localItem ?? {
+            id: `${QUEUED_FOLLOWUP_PREFIX}${++optimisticCounter}`,
+            role: 'user',
+            text: result.removedText,
+            timestamp: Date.now()
+          }
+        )
       } catch (err) {
         setError((err as Error).message)
         return null
@@ -1235,33 +1300,16 @@ export function usePiChat(
       if (!id || isDraftSession(id)) return false
       const updater = window.piframe.pi.updateQueuedFollowUp
       if (typeof updater !== 'function') return false
-      const localItem = (queuedFollowUpBySession.current.get(id) ?? [])[index]
+      const localItem = (queuedFollowUpBySession.current.get(id) ?? [])[index] ?? null
       try {
         const result = await updater(id, index, 'steer')
         const prevSteering = queuedSteeringBySession.current.get(id) ?? []
         const prevFollowUp = queuedFollowUpBySession.current.get(id) ?? []
-        const nextLocalFollowUp =
-          result.removedText !== null && index >= 0 && index < prevFollowUp.length
-            ? prevFollowUp.filter((_, i) => i !== index)
-            : prevFollowUp
-        const nextLocalSteering =
-          result.removedText !== null
-            ? [
-                ...prevSteering,
-                localItem
-                  ? { ...localItem, id: `${QUEUED_STEER_PREFIX}${++optimisticCounter}` }
-                  : {
-                      id: `${QUEUED_STEER_PREFIX}${++optimisticCounter}`,
-                      role: 'user' as const,
-                      text: result.removedText,
-                      timestamp: Date.now()
-                    }
-              ]
-            : prevSteering
+        const fallbackPool = localItem ? [localItem, ...prevFollowUp] : prevFollowUp
         setSessionQueues(
           id,
-          reconcileQueuedMessages(nextLocalSteering, result.steering, QUEUED_STEER_PREFIX),
-          reconcileQueuedMessages(nextLocalFollowUp, result.followUp, QUEUED_FOLLOWUP_PREFIX)
+          reconcileQueuedMessages(prevSteering, result.steering, QUEUED_STEER_PREFIX, fallbackPool),
+          reconcileQueuedMessages(prevFollowUp, result.followUp, QUEUED_FOLLOWUP_PREFIX)
         )
         return result.removedText !== null
       } catch (err) {

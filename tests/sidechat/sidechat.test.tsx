@@ -3011,12 +3011,11 @@ describe('SideChatPanel', () => {
       expect(latestChat!.messages.map((m) => m.text)).toEqual(['start task', 'steer 1'])
       expect(latestChat!.queuedFollowUp.map((m) => m.text)).toEqual(['follow-up 1', 'follow-up 2'])
 
-      // 4. Remove follow-up 1 -> returns its display text and updates queuedFollowUp
-      let removed: string | null = null
+      // 4. Remove follow-up 1 -> returns its display message and updates queuedFollowUp
       await act(async () => {
-        removed = await latestChat!.removeQueuedFollowUp(0)
+        const removed = await latestChat!.removeQueuedFollowUp(0)
+        expect(removed?.text).toBe('follow-up 1')
       })
-      expect(removed).toBe('follow-up 1')
       expect(updateQueuedFollowUp).toHaveBeenCalledWith(session.id, 0, 'remove')
       expect(latestChat!.queuedFollowUp.map((m) => m.text)).toEqual(['follow-up 2'])
 
@@ -3247,9 +3246,12 @@ describe('SideChatPanel', () => {
 
   it('renders collapsible queued follow-up pill above composer with Steer, Edit (preserving draft), and Delete actions', async () => {
     const promoteQueuedFollowUp = vi.fn(async () => true)
-    const removeQueuedFollowUp = vi.fn(async (index: number) =>
-      index === 0 ? 'first queued follow-up' : 'second queued follow-up'
-    )
+    const removeQueuedFollowUp = vi.fn(async (index: number) => ({
+      id: `queued-followup:${index + 1}`,
+      role: 'user' as const,
+      text: index === 0 ? 'first queued follow-up' : 'second queued follow-up',
+      timestamp: 2000 + index
+    }))
 
     act(() => {
       root.render(
@@ -3335,5 +3337,306 @@ describe('SideChatPanel', () => {
     })
     expect(removeQueuedFollowUp).toHaveBeenCalledWith(0)
     expect(textarea.value).toBe('existing draft\nfirst queued follow-up')
+  })
+
+  it('reconciles middle delete and follow-up promotion cleanly when queue_update arrives BEFORE updateQueuedFollowUp resolves', async () => {
+    const session = makeSession({ id: 'session-queue-race', status: 'working' })
+    let emitEvent: ((ev: PiStreamEvent) => void) | null = null
+    const sendMessage = vi.fn(async () => undefined)
+    const updateQueuedFollowUp = vi.fn(
+      async (sid: string, index: number, action: 'remove' | 'steer') => {
+        if (action === 'remove' && index === 1) {
+          // Real main-process ordering: queue_update arrives BEFORE IPC promise resolves!
+          emitEvent?.({
+            sessionId: sid,
+            type: 'queue_update',
+            steering: ['S1'],
+            followUp: ['A', 'C']
+          })
+          return { removedText: 'B', steering: ['S1'], followUp: ['A', 'C'] }
+        }
+        // Promote index 0 ('A') from ['A', 'C'] while steering is ['S1']
+        emitEvent?.({
+          sessionId: sid,
+          type: 'queue_update',
+          steering: ['S1', 'A'],
+          followUp: ['C']
+        })
+        return { removedText: 'A', steering: ['S1', 'A'], followUp: ['C'] }
+      }
+    )
+
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => makeReadyEnvironment()),
+        listSessions: vi.fn(async () => [session]),
+        getSessionMessages: vi.fn(async () => []),
+        getPendingExtensionDialog: vi.fn(async () => null),
+        getPendingChatBlockRequest: vi.fn(async () => null),
+        listModels: vi.fn(async () => [
+          {
+            provider: 'openai',
+            id: 'gpt-5',
+            name: 'GPT-5',
+            reasoning: true,
+            input: ['text', 'image'],
+            contextWindow: 200000,
+            maxTokens: 8192,
+            available: true
+          }
+        ]),
+        listCommands: vi.fn(async () => []),
+        getLiveState: vi.fn(async () => ({
+          sessionId: session.id,
+          sessionFile: session.sessionFile,
+          model: null,
+          thinkingLevel: 'medium' as const,
+          availableThinkingLevels: ['medium' as const],
+          isStreaming: true,
+          isCompacting: false,
+          steeringMode: 'one-at-a-time' as const,
+          followUpMode: 'one-at-a-time' as const,
+          autoCompactionEnabled: true,
+          pendingMessageCount: 0,
+          queuedSteering: [],
+          queuedFollowUp: []
+        })),
+        claimSession: vi.fn(async () => ({ claimed: true, ownerWindowId: 1 })),
+        setViewedSession: vi.fn(async () => undefined),
+        sendMessage,
+        updateQueuedFollowUp,
+        onEvent: (cb: (ev: PiStreamEvent) => void) => {
+          emitEvent = cb
+          return () => {
+            emitEvent = null
+          }
+        }
+      }
+    }
+
+    let latestChat: PiChatState | null = null
+    function Harness(): null {
+      latestChat = usePiChat('/tmp/project-queue-race', true)
+      return null
+    }
+
+    try {
+      await act(async () => {
+        root.render(<Harness />)
+        await Promise.resolve()
+        await new Promise((r) => setTimeout(r, 0))
+      })
+
+      await act(async () => {
+        await latestChat!.send('S1', undefined, undefined, 'steer')
+        await latestChat!.send('A', { text: 'quoted A', source: 'answer' }, undefined, 'followUp')
+        await latestChat!.send('B', undefined, undefined, 'followUp')
+        await latestChat!.send('C', { text: 'quoted C', source: 'answer' }, undefined, 'followUp')
+      })
+
+      // Delete middle item B (index 1) -> must keep A and C (NOT B and C!)
+      await act(async () => {
+        const removed = await latestChat!.removeQueuedFollowUp(1)
+        expect(removed?.text).toBe('B')
+      })
+      expect(latestChat!.queuedSteering.map((m) => m.text)).toEqual(['S1'])
+      expect(latestChat!.queuedFollowUp.map((m) => m.text)).toEqual(['A', 'C'])
+      expect(latestChat!.queuedFollowUp[0]!.quote?.text).toBe('quoted A')
+      expect(latestChat!.queuedFollowUp[1]!.quote?.text).toBe('quoted C')
+
+      // Promote A (index 0) -> must produce steering=['S1', 'A'] (preserving A's quote) and followUp=['C'] (preserving C's quote)
+      await act(async () => {
+        const ok = await latestChat!.promoteQueuedFollowUp(0)
+        expect(ok).toBe(true)
+      })
+      expect(latestChat!.queuedSteering.map((m) => m.text)).toEqual(['S1', 'A'])
+      expect(latestChat!.queuedSteering[1]!.quote?.text).toBe('quoted A')
+      expect(latestChat!.queuedFollowUp.map((m) => m.text)).toEqual(['C'])
+      expect(latestChat!.queuedFollowUp[0]!.quote?.text).toBe('quoted C')
+    } finally {
+      await act(async () => {
+        root.render(null)
+        await Promise.resolve()
+      })
+      delete (window as unknown as { piframe?: unknown }).piframe
+    }
+  })
+
+  it('ignores stale out-of-order getLiveState queue snapshots after newer queue_update events', async () => {
+    const s1 = makeSession({ id: 'session-epoch-1', status: 'working' })
+    let emitEvent: ((ev: PiStreamEvent) => void) | null = null
+    let resolveSlowLiveState!: (state: unknown) => void
+
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => makeReadyEnvironment()),
+        listSessions: vi.fn(async () => [s1]),
+        getSessionMessages: vi.fn(async () => []),
+        getPendingExtensionDialog: vi.fn(async () => null),
+        getPendingChatBlockRequest: vi.fn(async () => null),
+        listModels: vi.fn(async () => [
+          {
+            provider: 'openai',
+            id: 'gpt-5',
+            name: 'GPT-5',
+            reasoning: true,
+            input: ['text', 'image'],
+            contextWindow: 200000,
+            maxTokens: 8192,
+            available: true
+          }
+        ]),
+        listCommands: vi.fn(async () => []),
+        getLiveState: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveSlowLiveState = resolve
+            })
+        ),
+        claimSession: vi.fn(async () => ({ claimed: true, ownerWindowId: 1 })),
+        setViewedSession: vi.fn(async () => undefined),
+        onEvent: (cb: (ev: PiStreamEvent) => void) => {
+          emitEvent = cb
+          return () => {
+            emitEvent = null
+          }
+        }
+      }
+    }
+
+    let latestChat: PiChatState | null = null
+    function Harness(): null {
+      latestChat = usePiChat('/tmp/project-queue-epoch', true)
+      return null
+    }
+
+    try {
+      await act(async () => {
+        root.render(<Harness />)
+        await Promise.resolve()
+        await new Promise((r) => setTimeout(r, 0))
+      })
+
+      // Newer queue_update arrives BEFORE slow getLiveState resolves
+      await act(async () => {
+        emitEvent!({
+          sessionId: s1.id,
+          type: 'queue_update',
+          steering: ['fresh steer'],
+          followUp: ['fresh followUp']
+        })
+      })
+      expect(latestChat!.queuedSteering.map((m) => m.text)).toEqual(['fresh steer'])
+      expect(latestChat!.queuedFollowUp.map((m) => m.text)).toEqual(['fresh followUp'])
+
+      // Stale getLiveState resolves with empty queues -> MUST NOT overwrite newer queue_update
+      await act(async () => {
+        resolveSlowLiveState({
+          sessionId: s1.id,
+          sessionFile: s1.sessionFile,
+          model: null,
+          thinkingLevel: 'medium',
+          availableThinkingLevels: ['medium'],
+          isStreaming: true,
+          isCompacting: false,
+          steeringMode: 'one-at-a-time',
+          followUpMode: 'one-at-a-time',
+          autoCompactionEnabled: true,
+          pendingMessageCount: 0,
+          queuedSteering: [],
+          queuedFollowUp: []
+        })
+        await Promise.resolve()
+      })
+
+      expect(latestChat!.queuedSteering.map((m) => m.text)).toEqual(['fresh steer'])
+      expect(latestChat!.queuedFollowUp.map((m) => m.text)).toEqual(['fresh followUp'])
+    } finally {
+      await act(async () => {
+        root.render(null)
+        await Promise.resolve()
+      })
+      delete (window as unknown as { piframe?: unknown }).piframe
+    }
+  })
+
+  it('restores quote and pins draft to originating session when editing a queued follow-up', async () => {
+    const onAskAbout = vi.fn()
+    let resolveRemove!: (item: PiChatMessage | null) => void
+    const removeQueuedFollowUp = vi.fn(
+      () =>
+        new Promise<PiChatMessage | null>((resolve) => {
+          resolveRemove = resolve
+        })
+    )
+    const s1 = makeSession({ id: 'sess-edit-1' })
+    const s2 = makeSession({ id: 'sess-edit-2' })
+
+    const renderSession = (activeSession: PiSessionSummary): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            projectPath="/tmp/project-edit-pin"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState({
+              sessions: [s1, s2],
+              activeId: activeSession.id,
+              activeSession,
+              streaming: true,
+              queuedFollowUp:
+                activeSession.id === s1.id
+                  ? [
+                      {
+                        id: 'qf-1',
+                        role: 'user',
+                        text: 'edited text',
+                        quote: { text: 'important quote', source: 'answer' },
+                        timestamp: 1000
+                      }
+                    ]
+                  : [],
+              removeQueuedFollowUp
+            })}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={onAskAbout}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    renderSession(s1)
+    const editBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Edit queued message"]'
+    )!
+    act(() => {
+      editBtn.click()
+    })
+
+    // User switches to session 2 while IPC is in flight
+    renderSession(s2)
+
+    await act(async () => {
+      resolveRemove({
+        id: 'qf-1',
+        role: 'user',
+        text: 'edited text',
+        quote: { text: 'important quote', source: 'answer' },
+        timestamp: 1000
+      })
+      await Promise.resolve()
+    })
+
+    // Session 2's composer MUST NOT receive session 1's edited follow-up text!
+    const textareaS2 = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+    expect(textareaS2.value).toBe('')
+    // Switching back to session 1 shows the restored draft text
+    renderSession(s1)
+    const textareaS1 = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+    expect(textareaS1.value).toBe('edited text')
   })
 })

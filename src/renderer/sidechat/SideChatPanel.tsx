@@ -2350,14 +2350,35 @@ export default function SideChatPanel({
     onQuoteClear
   ])
 
+  const activeIdRef = useRef<string | null>(chat.activeId)
+  activeIdRef.current = chat.activeId
+
   const handleEditQueuedFollowUp = useCallback(
     async (index: number): Promise<void> => {
+      const targetSessionId = chat.activeId
+      if (!targetSessionId) return
       const removed = await chat.removeQueuedFollowUp(index)
-      if (removed === null) return
-      setDraft((current) => (current.trim().length > 0 ? `${current}\n${removed}` : removed))
-      field.current?.focus()
+      if (!removed) return
+      if (removed.text.length > 0) {
+        setDraft(
+          (current) => (current.trim().length > 0 ? `${current}\n${removed.text}` : removed.text),
+          targetSessionId
+        )
+      }
+      if (removed.attachments && removed.attachments.length > 0) {
+        setAttachmentsBySession((current) => ({
+          ...current,
+          [targetSessionId]: [...removed.attachments!, ...(current[targetSessionId] ?? [])]
+        }))
+      }
+      if (activeIdRef.current === targetSessionId) {
+        if (removed.quote && !quote) {
+          onAskAbout(removed.quote)
+        }
+        field.current?.focus()
+      }
     },
-    [chat, setDraft]
+    [chat, setDraft, quote, onAskAbout]
   )
 
   const modelsByProvider = useMemo(() => {

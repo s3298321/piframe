@@ -98,9 +98,19 @@ describe('PiSdkService steering & follow-up queue management', () => {
     expect(state?.queuedFollowUp).toEqual(['follow A', 'follow C'])
   })
 
-  it('promotes a queued follow-up to the steering queue cleanly', async () => {
+  it('promotes a queued follow-up to the steering queue cleanly while streaming', async () => {
     const created = await service.createSession()
     await seedQueues(created.id, ['steer one'], ['follow A', 'follow B'])
+    const managed = (
+      service as unknown as {
+        sessions: Map<string, { session: Record<string, unknown> }>
+      }
+    ).sessions.get(created.id)!
+    // Simulate an active streaming run so steering queues into the active run.
+    Object.defineProperty(managed.session, 'isStreaming', {
+      configurable: true,
+      get: () => true
+    })
 
     const queueEvents: Array<{ steering: string[]; followUp: string[] }> = []
     const unsub = service.onEvent((ev: PiStreamEvent) => {
@@ -162,5 +172,93 @@ describe('PiSdkService steering & follow-up queue management', () => {
     const state = await service.getLiveState(created.id)
     expect(state?.queuedSteering).toEqual([])
     expect(state?.queuedFollowUp).toEqual([])
+  })
+
+  it('starts a turn via prompt() instead of orphaning when promoting a follow-up after session became idle', async () => {
+    const created = await service.createSession()
+    await seedQueues(created.id, [], ['run tests now', 'then build'])
+
+    const managed = (
+      service as unknown as {
+        sessions: Map<string, { session: { prompt: (...args: unknown[]) => Promise<void> } }>
+      }
+    ).sessions.get(created.id)!
+    const promptCalls: Array<{ text: string; options: unknown }> = []
+    managed.session.prompt = async (text: unknown, options: unknown) => {
+      promptCalls.push({ text: String(text), options })
+    }
+
+    const result = await service.updateQueuedFollowUp(created.id, 0, 'steer')
+    expect(result.removedText).toBe('run tests now')
+    expect(result.steering).toEqual([])
+    expect(result.followUp).toEqual(['then build'])
+    expect(promptCalls).toHaveLength(1)
+    expect(promptCalls[0]!.text).toBe('run tests now')
+    expect(promptCalls[0]!.options).toMatchObject({ expandPromptTemplates: false })
+  })
+
+  it('clears leftover queued messages when agent_end fires after an error turn', async () => {
+    const created = await service.createSession()
+    await seedQueues(created.id, ['steer leftover'], ['followUp leftover'])
+
+    const queueEvents: Array<{ steering: string[]; followUp: string[] }> = []
+    const unsub = service.onEvent((ev: PiStreamEvent) => {
+      if (ev.sessionId === created.id && ev.type === 'queue_update') {
+        queueEvents.push({ steering: [...ev.steering], followUp: [...ev.followUp] })
+      }
+    })
+
+    const managed = (
+      service as unknown as {
+        sessions: Map<string, { session: { _emit: (ev: unknown) => void } }>
+      }
+    ).sessions.get(created.id)!
+    managed.session._emit({ type: 'agent_end', messages: [] })
+    unsub()
+
+    expect(queueEvents.at(-1)).toEqual({ steering: [], followUp: [] })
+    const state = await service.getLiveState(created.id)
+    expect(state?.queuedSteering).toEqual([])
+    expect(state?.queuedFollowUp).toEqual([])
+  })
+
+  it('serializes concurrent updateQueuedFollowUp calls so items are not dropped or duplicated', async () => {
+    const created = await service.createSession()
+    await seedQueues(created.id, ['steer 0'], ['follow A', 'follow B', 'follow C'])
+
+    const [r1, r2] = await Promise.all([
+      service.updateQueuedFollowUp(created.id, 0, 'remove'),
+      service.updateQueuedFollowUp(created.id, 0, 'remove')
+    ])
+
+    expect(r1.removedText).toBe('follow A')
+    expect(r2.removedText).toBe('follow B')
+    const state = await service.getLiveState(created.id)
+    expect(state?.queuedSteering).toEqual(['steer 0'])
+    expect(state?.queuedFollowUp).toEqual(['follow C'])
+  })
+
+  it('emits queue_update when sendMessage with steeringBehavior starts immediately instead of queueing', async () => {
+    const created = await service.createSession()
+    const managed = (
+      service as unknown as {
+        sessions: Map<string, { session: { prompt: (text: string, opts?: { preflightResult?: (d: string) => void }) => Promise<void> } }>
+      }
+    ).sessions.get(created.id)!
+    managed.session.prompt = async (_text, opts) => {
+      opts?.preflightResult?.('started')
+    }
+
+    const queueEvents: Array<{ steering: string[]; followUp: string[] }> = []
+    const unsub = service.onEvent((ev: PiStreamEvent) => {
+      if (ev.sessionId === created.id && ev.type === 'queue_update') {
+        queueEvents.push({ steering: [...ev.steering], followUp: [...ev.followUp] })
+      }
+    })
+
+    await service.sendMessage(created.id, 'just missed turn', undefined, undefined, 'steer')
+    unsub()
+
+    expect(queueEvents).toEqual([{ steering: [], followUp: [] }])
   })
 })
