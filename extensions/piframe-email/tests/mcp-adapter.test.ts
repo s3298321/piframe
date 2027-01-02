@@ -2997,4 +2997,106 @@ describe('review hardening regressions', () => {
       labels: ['INBOX', 'UNREAD']
     })
   })
+
+  it('surfaces nested per-tool errors and toolkit auth errors from COMPOSIO_MULTI_EXECUTE_TOOL wrapper failures', async () => {
+    const routerTools: ExtensionMcpToolDescriptor[] = [
+      {
+        name: 'COMPOSIO_SEARCH_TOOLS',
+        inputSchema: { type: 'object', properties: { queries: { type: 'array' } } }
+      },
+      {
+        name: 'COMPOSIO_MULTI_EXECUTE_TOOL',
+        inputSchema: {
+          type: 'object',
+          properties: { tools: { type: 'array' }, session_id: { type: 'string' } }
+        }
+      }
+    ]
+
+    let nextPayload: Record<string, unknown> = {}
+
+    const { mcp } = createMockMcp(routerTools, async (_server, toolName) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonResult({
+          data: {
+            session_id: 'sess_mail_err',
+            tool_schemas: {
+              GMAIL_FETCH_EMAILS: {
+                tool_slug: 'GMAIL_FETCH_EMAILS',
+                input_schema: {
+                  type: 'object',
+                  properties: { max_results: { type: 'number' } }
+                }
+              }
+            }
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        return jsonResult(nextPayload)
+      }
+      throw new Error(`Unexpected call: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-tool-router',
+      toolkit: 'gmail'
+    })
+
+    nextPayload = {
+      successful: false,
+      error: '1 out of 1 tools failed',
+      data: {
+        results: [
+          {
+            tool_slug: 'GMAIL_FETCH_EMAILS',
+            response: {
+              successful: false,
+              error: 'Gmail API 400: Invalid query parameter'
+            }
+          }
+        ]
+      }
+    }
+    await expect(adapter.pullMessages({ maxMessages: 10 })).rejects.toThrow(
+      'Gmail API 400: Invalid query parameter'
+    )
+
+    nextPayload = {
+      successful: false,
+      error: '1 out of 1 tools failed',
+      data: {
+        results: [
+          {
+            tool_slug: 'GMAIL_FETCH_EMAILS',
+            error: 'Invalid tool arguments'
+          }
+        ]
+      }
+    }
+    await expect(adapter.pullMessages({ maxMessages: 10 })).rejects.toThrow(
+      'Invalid tool arguments'
+    )
+
+    nextPayload = {
+      successful: false,
+      error: '1 out of 1 tools failed',
+      data: {
+        results: [
+          {
+            tool_slug: 'GMAIL_FETCH_EMAILS',
+            response: {
+              successful: false,
+              error: 'No active connection for gmail'
+            }
+          }
+        ]
+      }
+    }
+    await expect(adapter.pullMessages({ maxMessages: 10 })).rejects.toThrow(
+      EmailSyncAuthRequiredError
+    )
+  })
 })

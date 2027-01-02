@@ -236,14 +236,27 @@ function looksLikeMessageObject(obj: Record<string, unknown>): boolean {
   )
 }
 
-function extractErrorTextFromObject(obj: Record<string, unknown>): string | null {
+function extractErrorTextFromObject(obj: Record<string, unknown>, depth = 0): string | null {
+  if (depth > 4) return null
   for (const key of ['error', 'error_message', 'errorMessage', 'message', 'detail', 'reason']) {
     const val = obj[key]
     if (typeof val === 'string' && val.trim().length > 0) {
       return val.trim()
     }
     if (isPlainObject(val)) {
-      const inner = extractErrorTextFromObject(val)
+      const inner = extractErrorTextFromObject(val, depth + 1)
+      if (inner) return inner
+    }
+  }
+  for (const wrapperKey of ['data', 'response_data', 'response']) {
+    const nested = obj[wrapperKey]
+    if (
+      isPlainObject(nested) &&
+      !Array.isArray(nested.results) &&
+      !looksLikeMessageListContainer(nested) &&
+      !looksLikeMessageObject(nested)
+    ) {
+      const inner = extractErrorTextFromObject(nested, depth + 1)
       if (inner) return inner
     }
   }
@@ -1898,22 +1911,71 @@ export function createMcpEmailSyncAdapter(
         }
 
         const raw = extractRawPayload(result)
-        handleEnvelopeFailure(raw, result.isError === true, operation, activeSession.toolkit)
+        const targetToolkit = activeSession.toolkit ?? requestedToolkit
+        const outerFailed =
+          result.isError === true ||
+          (isPlainObject(raw) && (raw.successful === false || raw.success === false))
+
+        const outerAuthErr = detectToolkitAuthError(raw, outerFailed, targetToolkit)
+        if (outerAuthErr) throw outerAuthErr
 
         const results = findResultsArray(raw)
         if (results && results.length > 0) {
           const first = results[0]
           if (isPlainObject(first)) {
-            handleEnvelopeFailure(first, Boolean(first.error), operation, activeSession.toolkit)
             const parsedResponse = tryParseJsonString(first.response)
-            if (isPlainObject(parsedResponse)) {
-              handleEnvelopeFailure(
-                parsedResponse,
-                parsedResponse.successful === false || parsedResponse.success === false,
-                operation,
-                activeSession.toolkit
-              )
-              const unwrapped = unwrapPayload(parsedResponse)
+            const firstResp = isPlainObject(parsedResponse) ? parsedResponse : null
+            const firstRespFailed =
+              firstResp !== null &&
+              (firstResp.successful === false ||
+                firstResp.success === false ||
+                Boolean(firstResp.error) ||
+                (outerFailed && firstResp.successful !== true && firstResp.success !== true))
+
+            if (firstResp) {
+              const respAuthErr = detectToolkitAuthError(firstResp, firstRespFailed, targetToolkit)
+              if (respAuthErr) {
+                throw new EmailSyncAuthRequiredError(respAuthErr.message, {
+                  layer: respAuthErr.layer,
+                  connectUrl: respAuthErr.connectUrl ?? findConnectUrl(first) ?? findConnectUrl(raw)
+                })
+              }
+              if (firstRespFailed && extractErrorTextFromObject(firstResp)) {
+                handleEnvelopeFailure(firstResp, true, operation, activeSession.toolkit)
+              }
+            }
+
+            const firstFailed =
+              Boolean(first.error) ||
+              first.successful === false ||
+              first.success === false ||
+              (outerFailed && first.successful !== true && first.success !== true && !firstResp)
+
+            const firstAuthErr = detectToolkitAuthError(
+              first,
+              firstFailed || firstRespFailed,
+              targetToolkit
+            )
+            if (firstAuthErr) {
+              throw new EmailSyncAuthRequiredError(firstAuthErr.message, {
+                layer: firstAuthErr.layer,
+                connectUrl: firstAuthErr.connectUrl ?? findConnectUrl(raw)
+              })
+            }
+
+            if ((firstFailed || firstRespFailed) && extractErrorTextFromObject(first)) {
+              handleEnvelopeFailure(first, true, operation, activeSession.toolkit)
+            }
+
+            handleEnvelopeFailure(
+              raw,
+              outerFailed || firstFailed || firstRespFailed,
+              operation,
+              activeSession.toolkit
+            )
+
+            if (firstResp) {
+              const unwrapped = unwrapPayload(firstResp)
               const offloadMeta = extractToolRouterOffloadMeta(raw, first)
               if (
                 offloadMeta &&
@@ -1924,10 +1986,13 @@ export function createMcpEmailSyncAdapter(
               }
               return unwrapped
             }
+          } else {
+            handleEnvelopeFailure(raw, outerFailed, operation, activeSession.toolkit)
           }
           return unwrapPayload(first)
         }
 
+        handleEnvelopeFailure(raw, outerFailed, operation, activeSession.toolkit)
         return unwrapPayload(raw)
       }
 

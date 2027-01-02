@@ -156,14 +156,27 @@ function findConnectUrl(value: unknown, depth = 0): string | undefined {
   return undefined
 }
 
-function extractErrorTextFromObject(obj: Record<string, unknown>): string | null {
+function extractErrorTextFromObject(obj: Record<string, unknown>, depth = 0): string | null {
+  if (depth > 4) return null
   for (const key of ['error', 'error_message', 'errorMessage', 'message', 'detail', 'reason']) {
     const val = obj[key]
     if (typeof val === 'string' && val.trim().length > 0) {
       return val.trim()
     }
     if (isPlainObject(val)) {
-      const inner = extractErrorTextFromObject(val)
+      const inner = extractErrorTextFromObject(val, depth + 1)
+      if (inner) return inner
+    }
+  }
+  for (const wrapperKey of ['data', 'response_data', 'response']) {
+    const nested = obj[wrapperKey]
+    if (
+      isPlainObject(nested) &&
+      !Array.isArray(nested.items) &&
+      !Array.isArray(nested.events) &&
+      !Array.isArray(nested.results)
+    ) {
+      const inner = extractErrorTextFromObject(nested, depth + 1)
       if (inner) return inner
     }
   }
@@ -541,7 +554,59 @@ function extractInnerToolSchemas(raw: unknown): Map<string, ExtensionMcpToolDesc
   return map
 }
 
-function normalizeRfc5545DateValue(raw: string): string {
+function getTimeZoneOffsetMinutesForWallClock(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+  timeZone: string
+): number | null {
+  try {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    })
+    const wallMsForUtc = (utcMs: number): number => {
+      const parts = dtf.formatToParts(new Date(utcMs))
+      const num = (type: string): number =>
+        Number(parts.find((p) => p.type === type)?.value ?? '0')
+      const h = num('hour') === 24 ? 0 : num('hour')
+      return Date.UTC(num('year'), num('month') - 1, num('day'), h, num('minute'), num('second'))
+    }
+    const approxUtcMs = Date.UTC(year, month - 1, day, hour, minute, second)
+    const offset1 = wallMsForUtc(approxUtcMs) - approxUtcMs
+    const candidateUtcMs = approxUtcMs - offset1
+    const offset2 = wallMsForUtc(candidateUtcMs) - candidateUtcMs
+    return Math.round(offset2 / 60_000)
+  } catch {
+    return null
+  }
+}
+
+function formatOffsetMinutes(offsetMin: number): string {
+  const sign = offsetMin < 0 ? '-' : '+'
+  const abs = Math.abs(offsetMin)
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0')
+  const mm = String(abs % 60).padStart(2, '0')
+  return `${sign}${hh}:${mm}`
+}
+
+function extractRfc5545Tzid(paramSegment: string): string | undefined {
+  const match = /(?:^|;)TZID=([^;:]+)/i.exec(paramSegment)
+  if (!match) return undefined
+  const tzid = match[1].trim().replace(/^"(.*)"$/, '$1').trim()
+  return tzid || undefined
+}
+
+function normalizeRfc5545DateValue(raw: string, tzid?: string): string {
   const trimmed = raw.trim()
   const dateMatch = /^(\d{4})(\d{2})(\d{2})$/.exec(trimmed)
   if (dateMatch) {
@@ -549,7 +614,24 @@ function normalizeRfc5545DateValue(raw: string): string {
   }
   const dtMatch = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/.exec(trimmed)
   if (dtMatch) {
-    return `${dtMatch[1]}-${dtMatch[2]}-${dtMatch[3]}T${dtMatch[4]}:${dtMatch[5]}:${dtMatch[6]}${dtMatch[7] ?? ''}`
+    const base = `${dtMatch[1]}-${dtMatch[2]}-${dtMatch[3]}T${dtMatch[4]}:${dtMatch[5]}:${dtMatch[6]}`
+    if (dtMatch[7]) return `${base}Z`
+    if (tzid) {
+      if (/^(?:utc|etc\/utc|gmt|z)$/i.test(tzid)) return `${base}Z`
+      const offsetMin = getTimeZoneOffsetMinutesForWallClock(
+        Number(dtMatch[1]),
+        Number(dtMatch[2]),
+        Number(dtMatch[3]),
+        Number(dtMatch[4]),
+        Number(dtMatch[5]),
+        Number(dtMatch[6]),
+        tzid
+      )
+      if (offsetMin !== null) {
+        return `${base}${formatOffsetMinutes(offsetMin)}`
+      }
+    }
+    return base
   }
   return trimmed
 }
@@ -578,6 +660,7 @@ function parseRecurrence(raw: unknown): CalendarRecurrence | undefined {
   if (lines.length === 0) return undefined
 
   let rrule: string | undefined
+  let parsedTimezone: string | undefined
   const exdates: string[] = []
   const rdates: string[] = []
 
@@ -588,15 +671,19 @@ function parseRecurrence(raw: unknown): CalendarRecurrence | undefined {
     } else if (/^EXDATE[:;]/i.test(trimmed)) {
       const colonIdx = trimmed.indexOf(':')
       if (colonIdx !== -1) {
+        const tzid = extractRfc5545Tzid(trimmed.slice(6, colonIdx))
+        if (tzid && !parsedTimezone) parsedTimezone = tzid
         for (const part of trimmed.slice(colonIdx + 1).split(',')) {
-          if (part.trim()) exdates.push(normalizeRfc5545DateValue(part))
+          if (part.trim()) exdates.push(normalizeRfc5545DateValue(part, tzid))
         }
       }
     } else if (/^RDATE[:;]/i.test(trimmed)) {
       const colonIdx = trimmed.indexOf(':')
       if (colonIdx !== -1) {
+        const tzid = extractRfc5545Tzid(trimmed.slice(5, colonIdx))
+        if (tzid && !parsedTimezone) parsedTimezone = tzid
         for (const part of trimmed.slice(colonIdx + 1).split(',')) {
-          if (part.trim()) rdates.push(normalizeRfc5545DateValue(part))
+          if (part.trim()) rdates.push(normalizeRfc5545DateValue(part, tzid))
         }
       }
     } else if (!rrule && /^FREQ=/i.test(trimmed)) {
@@ -608,7 +695,8 @@ function parseRecurrence(raw: unknown): CalendarRecurrence | undefined {
   return {
     rrule,
     ...(exdates.length > 0 ? { exdates } : {}),
-    ...(rdates.length > 0 ? { rdates } : {})
+    ...(rdates.length > 0 ? { rdates } : {}),
+    ...(parsedTimezone ? { timezone: parsedTimezone } : {})
   }
 }
 
@@ -1112,25 +1200,75 @@ export function createMcpCalendarSyncAdapter(
         }
 
         const raw = extractRawPayload(result)
-        handleEnvelopeFailure(raw, result.isError === true, operation)
+        const outerFailed =
+          result.isError === true ||
+          (isPlainObject(raw) && (raw.successful === false || raw.success === false))
+
+        const outerAuthErr = detectToolkitAuthError(raw, outerFailed)
+        if (outerAuthErr) throw outerAuthErr
 
         const results = findResultsArray(raw)
         if (results && results.length > 0) {
           const first = results[0]
           if (isPlainObject(first)) {
-            handleEnvelopeFailure(first, Boolean(first.error), operation)
-            if (isPlainObject(first.response)) {
-              handleEnvelopeFailure(
-                first.response,
-                first.response.successful === false || first.response.success === false,
-                operation
-              )
-              return unwrapPayload(first.response)
+            const firstResp = isPlainObject(first.response) ? first.response : null
+            const firstRespFailed =
+              firstResp !== null &&
+              (firstResp.successful === false ||
+                firstResp.success === false ||
+                Boolean(firstResp.error) ||
+                (outerFailed && firstResp.successful !== true && firstResp.success !== true))
+
+            if (firstResp) {
+              const respAuthErr = detectToolkitAuthError(firstResp, firstRespFailed)
+              if (respAuthErr) {
+                throw new CalendarSyncAuthRequiredError(respAuthErr.message, {
+                  layer: respAuthErr.layer,
+                  connectUrl: respAuthErr.connectUrl ?? findConnectUrl(first) ?? findConnectUrl(raw)
+                })
+              }
+              if (
+                firstRespFailed &&
+                ((operation === 'listEvents' && isSyncTokenExpiredError(firstResp)) ||
+                  Boolean(extractErrorTextFromObject(firstResp)))
+              ) {
+                handleEnvelopeFailure(firstResp, true, operation)
+              }
             }
+
+            const firstFailed =
+              Boolean(first.error) ||
+              first.successful === false ||
+              first.success === false ||
+              (outerFailed && first.successful !== true && first.success !== true && !firstResp)
+
+            const firstAuthErr = detectToolkitAuthError(first, firstFailed || firstRespFailed)
+            if (firstAuthErr) {
+              throw new CalendarSyncAuthRequiredError(firstAuthErr.message, {
+                layer: firstAuthErr.layer,
+                connectUrl: firstAuthErr.connectUrl ?? findConnectUrl(raw)
+              })
+            }
+
+            if (
+              (firstFailed || firstRespFailed) &&
+              ((operation === 'listEvents' && isSyncTokenExpiredError(first)) ||
+                Boolean(extractErrorTextFromObject(first)))
+            ) {
+              handleEnvelopeFailure(first, true, operation)
+            }
+
+            handleEnvelopeFailure(raw, outerFailed || firstFailed || firstRespFailed, operation)
+            if (firstResp) {
+              return unwrapPayload(firstResp)
+            }
+          } else {
+            handleEnvelopeFailure(raw, outerFailed, operation)
           }
           return unwrapPayload(first)
         }
 
+        handleEnvelopeFailure(raw, outerFailed, operation)
         return unwrapPayload(raw)
       }
 
