@@ -1458,4 +1458,270 @@ describe('createMcpCalendarSyncAdapter', () => {
       session_id: 'sess_no_url'
     })
   })
+
+  it('formats offset-bearing exdates and rdates as valid RFC 5545 with TZID or UTC', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        calendar_id: { type: 'string' },
+        summary: { type: 'string' },
+        start_datetime: { type: 'string' },
+        end_datetime: { type: 'string' },
+        timezone: { type: 'string' },
+        recurrence: { type: 'array', items: { type: 'string' } }
+      }
+    }
+
+    const withTzArgs = buildSchemaMappedArgs('createEvent', schema, {
+      calendarId: 'primary',
+      event: makeSampleEvent({
+        start: '2027-03-31T09:00:00+02:00',
+        end: '2027-03-31T17:00:00+02:00',
+        timezone: 'Europe/Paris',
+        recurrence: {
+          rrule: 'FREQ=WEEKLY;BYDAY=WE,TH,FR;UNTIL=20270531T215959Z',
+          exdates: ['2027-05-06T09:00:00+02:00', '2027-05-14T07:00:00Z'],
+          rdates: ['2027-05-04T09:00:00+02:00'],
+          timezone: 'Europe/Paris'
+        }
+      })
+    })
+
+    expect(withTzArgs.recurrence).toEqual([
+      'RRULE:FREQ=WEEKLY;BYDAY=WE,TH,FR;UNTIL=20270531T215959Z',
+      'EXDATE;TZID=Europe/Paris:20270506T090000,20270514T090000',
+      'RDATE;TZID=Europe/Paris:20270504T090000'
+    ])
+
+    const utcArgs = buildSchemaMappedArgs('createEvent', schema, {
+      calendarId: 'primary',
+      event: makeSampleEvent({
+        start: '2027-03-31T09:00:00+02:00',
+        end: '2027-03-31T17:00:00+02:00',
+        timezone: undefined,
+        recurrence: {
+          rrule: 'FREQ=WEEKLY;BYDAY=WE,TH,FR',
+          exdates: ['2027-05-06T09:00:00+02:00']
+        }
+      })
+    })
+
+    expect(utcArgs.recurrence).toEqual([
+      'RRULE:FREQ=WEEKLY;BYDAY=WE,TH,FR',
+      'EXDATE:20270506T070000Z'
+    ])
+
+    const allDayArgs = buildSchemaMappedArgs('createEvent', schema, {
+      calendarId: 'primary',
+      event: makeSampleEvent({
+        allDay: true,
+        start: '2027-01-01',
+        end: '2027-01-02',
+        timezone: 'Europe/Paris',
+        recurrence: {
+          rrule: 'FREQ=YEARLY',
+          exdates: ['2028-01-01']
+        }
+      })
+    })
+
+    expect(allDayArgs.recurrence).toEqual([
+      'RRULE:FREQ=YEARLY',
+      'EXDATE;VALUE=DATE:20280101'
+    ])
+  })
+
+  it('surfaces nested per-tool error, 410 sync-token expiry, and toolkit auth errors from COMPOSIO_MULTI_EXECUTE_TOOL wrapper failures', async () => {
+    const routerTools: ExtensionMcpToolDescriptor[] = [
+      {
+        name: 'COMPOSIO_SEARCH_TOOLS',
+        inputSchema: { type: 'object', properties: { queries: { type: 'array' } } }
+      },
+      {
+        name: 'COMPOSIO_MULTI_EXECUTE_TOOL',
+        inputSchema: { type: 'object', properties: { tools: { type: 'array' }, session_id: { type: 'string' } } }
+      }
+    ]
+
+    let nextCreatePayload: Record<string, unknown> = {}
+    let nextListPayload: Record<string, unknown> = {}
+
+    const mcp = makeMockMcp(routerTools, async (_server, toolName, args) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonTextResult({
+          data: {
+            session_id: 'sess_err',
+            tool_schemas: {
+              GOOGLECALENDAR_EVENTS_LIST: {
+                tool_slug: 'GOOGLECALENDAR_EVENTS_LIST',
+                input_schema: {
+                  type: 'object',
+                  properties: { calendar_id: { type: 'string' }, sync_token: { type: 'string' } }
+                }
+              },
+              GOOGLECALENDAR_CREATE_EVENT: {
+                tool_slug: 'GOOGLECALENDAR_CREATE_EVENT',
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    calendar_id: { type: 'string' },
+                    summary: { type: 'string' },
+                    start_datetime: { type: 'string' },
+                    end_datetime: { type: 'string' }
+                  }
+                }
+              }
+            }
+          }
+        })
+      }
+
+      if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        const slug = (args?.tools as Array<{ tool_slug: string }>)[0]?.tool_slug
+        if (slug === 'GOOGLECALENDAR_CREATE_EVENT') {
+          return jsonTextResult(nextCreatePayload)
+        }
+        if (slug === 'GOOGLECALENDAR_EVENTS_LIST') {
+          return jsonTextResult(nextListPayload)
+        }
+      }
+      throw new Error(`Unexpected tool: ${toolName}`)
+    })
+
+    const adapter = createMcpCalendarSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'auto'
+    })
+
+    // 1. Nested response.error surfaces instead of generic "1 out of 1 tools failed"
+    nextCreatePayload = {
+      successful: false,
+      error: '1 out of 1 tools failed',
+      data: {
+        results: [
+          {
+            tool_slug: 'GOOGLECALENDAR_CREATE_EVENT',
+            response: {
+              successful: false,
+              error: 'Google Calendar API 400: Invalid recurrence rule'
+            }
+          }
+        ]
+      }
+    }
+    await expect(adapter.createEvent('primary', makeSampleEvent())).rejects.toThrow(
+      'Google Calendar API 400: Invalid recurrence rule'
+    )
+
+    // 2. Nested results[0].error (without response) surfaces
+    nextCreatePayload = {
+      successful: false,
+      error: '1 out of 1 tools failed',
+      data: {
+        results: [
+          {
+            tool_slug: 'GOOGLECALENDAR_CREATE_EVENT',
+            error: 'Invalid arguments: recurrence must be RFC 5545'
+          }
+        ]
+      }
+    }
+    await expect(adapter.createEvent('primary', makeSampleEvent())).rejects.toThrow(
+      'Invalid arguments: recurrence must be RFC 5545'
+    )
+
+    // 3. Nested 410 sync token expiry triggers fullSyncRequired instead of generic error
+    nextListPayload = {
+      successful: false,
+      error: '1 out of 1 tools failed',
+      data: {
+        results: [
+          {
+            tool_slug: 'GOOGLECALENDAR_EVENTS_LIST',
+            response: {
+              successful: false,
+              error: '410 Sync token is no longer valid, a full sync is required.'
+            }
+          }
+        ]
+      }
+    }
+    await expect(
+      adapter.pullChanges({ remoteCalendarId: 'primary', syncToken: 'stale_tok' })
+    ).resolves.toEqual({ events: [], fullSyncRequired: true })
+
+    // 4. Nested toolkit auth failure surfaces CalendarSyncAuthRequiredError
+    nextCreatePayload = {
+      successful: false,
+      error: '1 out of 1 tools failed',
+      data: {
+        results: [
+          {
+            tool_slug: 'GOOGLECALENDAR_CREATE_EVENT',
+            response: {
+              successful: false,
+              error: 'No active connection for googlecalendar'
+            }
+          }
+        ]
+      }
+    }
+    await expect(adapter.createEvent('primary', makeSampleEvent())).rejects.toThrow(
+      CalendarSyncAuthRequiredError
+    )
+
+    // 5. Fallback to outer wrapper error when inner result carries no error text
+    nextCreatePayload = {
+      successful: false,
+      error: '1 out of 1 tools failed',
+      data: {
+        results: [
+          {
+            tool_slug: 'GOOGLECALENDAR_CREATE_EVENT',
+            response: { successful: false }
+          }
+        ]
+      }
+    }
+    await expect(adapter.createEvent('primary', makeSampleEvent())).rejects.toThrow(
+      '1 out of 1 tools failed'
+    )
+  })
+
+  it('parses TZID-qualified EXDATE from remote recurrence into an offset-bearing ISO timestamp', async () => {
+    const mcp = makeMockMcp(DIRECT_TOOLS, async (_server, toolName) => {
+      if (toolName === 'GOOGLECALENDAR_EVENTS_LIST') {
+        return jsonTextResult({
+          items: [
+            {
+              id: 'g_tzid_exdate',
+              summary: 'Office time',
+              start: { dateTime: '2027-03-31T09:00:00+02:00', timeZone: 'Europe/Paris' },
+              end: { dateTime: '2027-03-31T17:00:00+02:00', timeZone: 'Europe/Paris' },
+              recurrence: [
+                'RRULE:FREQ=WEEKLY;BYDAY=WE,TH,FR;UNTIL=20270531T215959Z',
+                'EXDATE;TZID=Europe/Paris:20270506T090000'
+              ]
+            }
+          ]
+        })
+      }
+      throw new Error(`Unexpected tool: ${toolName}`)
+    })
+
+    const adapter = createMcpCalendarSyncAdapter({
+      mcp,
+      serverName: 'gcal',
+      preset: 'auto'
+    })
+
+    const pulled = await adapter.pullChanges({ remoteCalendarId: 'primary' })
+    expect(pulled.events).toHaveLength(1)
+    expect(pulled.events[0].recurrence).toEqual({
+      rrule: 'FREQ=WEEKLY;BYDAY=WE,TH,FR;UNTIL=20270531T215959Z',
+      exdates: ['2027-05-06T09:00:00+02:00'],
+      timezone: 'Europe/Paris'
+    })
+  })
 })

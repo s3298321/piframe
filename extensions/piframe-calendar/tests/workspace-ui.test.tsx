@@ -1449,6 +1449,45 @@ describe('piframe-calendar settings tab', () => {
 })
 
 describe('piframe-calendar stylesheet rules', () => {
+  it('aligns and spaces the sync status dot inside Button .pf-btn-label without clipping', async () => {
+    const { default: mountWorkspace } = await import('../src/renderer/index')
+    const errorStatus: CalendarSyncStatusSnapshot = {
+      ...DEFAULT_SYNC_STATUS,
+      state: 'error',
+      enabled: true,
+      serverName: 'google-calendar',
+      lastError: 'Connection failed'
+    }
+
+    const harness = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'calendar.getSnapshot') return makeSnapshot({ syncStatus: errorStatus })
+        if (method === 'calendar.setActiveContext') return null
+        if (method === 'calendar.getSyncStatus') return errorStatus
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountWorkspace(container, harness.ctx)
+      await flushMicrotasks()
+    })
+
+    const syncBtn = container.querySelector('.cal-sync-trigger') as HTMLButtonElement | null
+    expect(syncBtn).not.toBeNull()
+    const labelWrap = syncBtn?.querySelector('.pf-btn-label')
+    expect(labelWrap).not.toBeNull()
+    expect(labelWrap?.querySelector('.pf-status-dot.pf-status-dot--err')).not.toBeNull()
+
+    const cssPath = path.resolve(import.meta.dirname, '../src/renderer/styles.css')
+    const css = fs.readFileSync(cssPath, 'utf8')
+    const labelBlock = /\.cal-sync-trigger\s+\.pf-btn-label\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(labelBlock).toContain('display: inline-flex')
+    expect(labelBlock).toContain('align-items: center')
+    expect(labelBlock).toMatch(/gap:\s*\d+px/)
+    expect(labelBlock).toContain('overflow: visible')
+  })
+
   it('enforces unified glass-shell tokens, zero opaque var(--card) slabs, bordered filled buttons, padding-box clip, and :where() resets', () => {
     const cssPath = path.resolve(import.meta.dirname, '../src/renderer/styles.css')
     const css = fs.readFileSync(cssPath, 'utf8')

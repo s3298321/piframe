@@ -152,18 +152,94 @@ function isStringPropertySchema(schema: Record<string, unknown> | undefined): bo
   return false
 }
 
-function compactIsoDateToRfc5545(value: string, allDay: boolean): string {
+function resolveRecurrenceTzid(tz: string | undefined): string | null {
+  const trimmed = tz?.trim()
+  if (!trimmed || /^(?:utc|etc\/utc|gmt|z)$/i.test(trimmed)) return null
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: trimmed })
+    return trimmed
+  } catch {
+    return null
+  }
+}
+
+function formatUtcMsToRfc5545Utc(ms: number): string {
+  const d = new Date(ms)
+  const y = String(d.getUTCFullYear()).padStart(4, '0')
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
+  const h = String(d.getUTCHours()).padStart(2, '0')
+  const min = String(d.getUTCMinutes()).padStart(2, '0')
+  const s = String(d.getUTCSeconds()).padStart(2, '0')
+  return `${y}${m}${day}T${h}${min}${s}Z`
+}
+
+function formatUtcMsToRfc5545InTimeZone(ms: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date(ms))
+  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '00'
+  const hour = get('hour') === '24' ? '00' : get('hour')
+  return `${get('year')}${get('month')}${get('day')}T${hour}${get('minute')}${get('second')}`
+}
+
+function compactIsoDateToRfc5545(
+  value: string,
+  allDay: boolean,
+  tzid: string | null = null
+): string {
   const trimmed = value.trim()
   if (allDay) {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
     return match ? `${match[1]}${match[2]}${match[3]}` : trimmed
   }
-  const dtMatch = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z)?$/.exec(
+
+  const zonedIsoMatch =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/i.exec(
+      trimmed
+    )
+  if (zonedIsoMatch) {
+    const normalizedOffset =
+      zonedIsoMatch[7].length === 5 && /^[+-]\d{4}$/.test(zonedIsoMatch[7])
+        ? `${zonedIsoMatch[7].slice(0, 3)}:${zonedIsoMatch[7].slice(3)}`
+        : zonedIsoMatch[7].toUpperCase()
+    const iso = `${zonedIsoMatch[1]}-${zonedIsoMatch[2]}-${zonedIsoMatch[3]}T${zonedIsoMatch[4]}:${zonedIsoMatch[5]}:${zonedIsoMatch[6] ?? '00'}${normalizedOffset}`
+    const ms = Date.parse(iso)
+    if (Number.isFinite(ms)) {
+      return tzid ? formatUtcMsToRfc5545InTimeZone(ms, tzid) : formatUtcMsToRfc5545Utc(ms)
+    }
+  }
+
+  const compactUtcMatch = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/i.exec(trimmed)
+  if (compactUtcMatch) {
+    if (!tzid) return trimmed.toUpperCase()
+    const ms = Date.UTC(
+      Number(compactUtcMatch[1]),
+      Number(compactUtcMatch[2]) - 1,
+      Number(compactUtcMatch[3]),
+      Number(compactUtcMatch[4]),
+      Number(compactUtcMatch[5]),
+      Number(compactUtcMatch[6])
+    )
+    return formatUtcMsToRfc5545InTimeZone(ms, tzid)
+  }
+
+  const floatingMatch = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?$/.exec(
     trimmed
   )
-  if (!dtMatch) return trimmed
-  const sec = dtMatch[6] ?? '00'
-  return `${dtMatch[1]}${dtMatch[2]}${dtMatch[3]}T${dtMatch[4]}${dtMatch[5]}${sec}${dtMatch[7] ?? ''}`
+  if (floatingMatch) {
+    const sec = floatingMatch[6] ?? '00'
+    return `${floatingMatch[1]}${floatingMatch[2]}${floatingMatch[3]}T${floatingMatch[4]}${floatingMatch[5]}${sec}`
+  }
+
+  return trimmed
 }
 
 function formatRecurrenceLines(event: CalendarEvent): string[] {
@@ -171,22 +247,33 @@ function formatRecurrenceLines(event: CalendarEvent): string[] {
   const rawRule = event.recurrence.rrule.trim()
   const rruleLine = /^RRULE:/i.test(rawRule) ? rawRule : `RRULE:${rawRule}`
   const lines = [rruleLine]
+  const tzid = !event.allDay
+    ? resolveRecurrenceTzid(event.recurrence.timezone ?? event.timezone)
+    : null
 
   if (event.recurrence.exdates && event.recurrence.exdates.length > 0) {
-    const formatted = event.recurrence.exdates.map((d) => compactIsoDateToRfc5545(d, event.allDay))
+    const formatted = event.recurrence.exdates.map((d) =>
+      compactIsoDateToRfc5545(d, event.allDay, tzid)
+    )
     lines.push(
       event.allDay
         ? `EXDATE;VALUE=DATE:${formatted.join(',')}`
-        : `EXDATE:${formatted.join(',')}`
+        : tzid
+          ? `EXDATE;TZID=${tzid}:${formatted.join(',')}`
+          : `EXDATE:${formatted.join(',')}`
     )
   }
 
   if (event.recurrence.rdates && event.recurrence.rdates.length > 0) {
-    const formatted = event.recurrence.rdates.map((d) => compactIsoDateToRfc5545(d, event.allDay))
+    const formatted = event.recurrence.rdates.map((d) =>
+      compactIsoDateToRfc5545(d, event.allDay, tzid)
+    )
     lines.push(
       event.allDay
         ? `RDATE;VALUE=DATE:${formatted.join(',')}`
-        : `RDATE:${formatted.join(',')}`
+        : tzid
+          ? `RDATE;TZID=${tzid}:${formatted.join(',')}`
+          : `RDATE:${formatted.join(',')}`
     )
   }
 

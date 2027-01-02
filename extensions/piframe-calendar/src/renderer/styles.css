@@ -231,6 +231,13 @@
   gap: 6px;
 }
 
+.cal-sync-trigger .pf-btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
+}
+
 .cal-banner-strip {
   flex: none;
   padding: 0 16px 10px;
